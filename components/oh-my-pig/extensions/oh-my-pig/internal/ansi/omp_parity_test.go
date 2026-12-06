@@ -328,11 +328,36 @@ func TestOmpParity_CompactThinkingLevelAndBandGauge(t *testing.T) {
 	if got := StripANSI(bandLines[0]); !strings.Contains(got, "⬢ Proof 1 · ◑ med") {
 		t.Errorf("statusLine.compactThinkingLevel=false not honoured via Setting hook: %q", got)
 	}
-	if installs := h.editorInstallCalls(); installs != 0 {
-		t.Errorf("expected 0 ui.editor.install calls (PiG stock editor kept), got %d", installs)
+	if installs := h.editorInstallCalls(); installs != 1 {
+		t.Errorf("expected 1 ui.editor.install call (ompBandEditor), got %d", installs)
 	}
 	if n := h.setEditorTextCalls(); n != 0 {
 		t.Errorf("ui.setEditorText called %d times, want 0", n)
+	}
+}
+
+func TestOmpBandEditorStripsBordersAndShowsSubBadge(t *testing.T) {
+	if !isHorizontalBorderRow("────────────────────────────────────") {
+		t.Errorf("expected plain rule to be detected as horizontal border")
+	}
+	if !isHorizontalBorderRow("─── ↑ 3 more ───") {
+		t.Errorf("expected scroll border to be detected as horizontal border")
+	}
+	if isHorizontalBorderRow("╰─ hello world") {
+		t.Errorf("prompt row must not be detected as horizontal border")
+	}
+	// Verify (sub) badge renders when UsingSub is true and EstimatedCost is 0.
+	band := RenderStatusBand(sdk.UITheme{}, StatusLineData{
+		ModelName:      "GPT-6.1 Sol",
+		ModelReasoning: true,
+		ThinkingLevel:  "medium",
+		Cwd:            "/Users/kinsy/piggy",
+		GitBranch:      "main",
+		UsingSub:       true,
+		ContextWindow:  1100000,
+	}, 100)
+	if plain := StripANSI(band); !strings.Contains(plain, "(sub)") {
+		t.Errorf("expected (sub) badge in status band, got %q", plain)
 	}
 }
 

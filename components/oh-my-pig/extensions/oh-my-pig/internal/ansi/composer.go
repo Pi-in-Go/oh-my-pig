@@ -599,3 +599,97 @@ func RenderStatusBand(theme sdk.UITheme, d StatusLineData, width int) string {
 	gauge := p.buildContextGaugeFill(gapWidth, d, embedContext)
 	return clampRow(leftGroup.String()+gauge, width)
 }
+
+// ompBandEditor wraps PiG's default editor to match omp's band composer style
+// (`packages/tui/src/components/composer/band.ts`):
+//   - Strips the stock editor's top and bottom horizontal `────` border rules
+//     (the filled powerline `omp-status-band` directly above serves as the top
+//     chrome row, and there is no bottom bar).
+//   - Anchors the first prompt line with omp's curved `╰─ ` cue (and aligns
+//     continuation lines beneath it with 3 spaces).
+//   - Preserves all native input, `/` & `@` autocomplete popups, history,
+//     bracketed paste, and `/quit` / Ctrl+C / Ctrl+D handling by delegating
+//     everything except border chrome to the embedded `*sdk.Editor`.
+type ompBandEditor struct {
+	*sdk.Editor
+	ctx sdk.Context
+}
+
+func newOmpBandEditor(base *sdk.Editor, ctx sdk.Context) *ompBandEditor {
+	return &ompBandEditor{Editor: base, ctx: ctx}
+}
+
+// isHorizontalBorderRow reports whether plain is a full-width stock editor
+// border line (`────...` or `─── ↑ N more ───` / `─── ↓ N more ───`).
+func isHorizontalBorderRow(line string) bool {
+	plain := strings.TrimSpace(StripANSI(line))
+	if plain == "" {
+		return false
+	}
+	hasDash := false
+	for _, r := range plain {
+		if r == '─' {
+			hasDash = true
+			continue
+		}
+		if r == ' ' || r == '↑' || r == '↓' || (r >= '0' && r <= '9') || strings.ContainsRune("more.", r) {
+			continue
+		}
+		return false
+	}
+	return hasDash
+}
+
+// Render transforms PiG's stock editor rows into omp's unboxed `╰─ ` prompt.
+func (e *ompBandEditor) Render(width int) ([]string, error) {
+	const gutterWidth = 3 // "╰─ "
+	innerW := width - gutterWidth
+	if innerW < 4 {
+		return e.Editor.Render(width)
+	}
+	lines, err := e.Editor.Render(innerW)
+	if err != nil || len(lines) == 0 {
+		return lines, err
+	}
+
+	// Locate top and bottom border rows emitted by tui.Editor.Render:
+	//   lines[0]            = top border (`────`)
+	//   lines[1..botIdx-1]  = visible editor content rows
+	//   lines[botIdx]       = bottom border (`────`)
+	//   lines[botIdx+1..]   = optional slash/file autocomplete popup rows
+	startIdx := 0
+	if isHorizontalBorderRow(lines[0]) {
+		startIdx = 1
+	}
+	botIdx := len(lines)
+	for i := startIdx; i < len(lines); i++ {
+		if isHorizontalBorderRow(lines[i]) {
+			botIdx = i
+			break
+		}
+	}
+
+	p := paletteFromTheme(e.ctx.UITheme())
+	gutter := "╰─ "
+	if !noColorActive() {
+		gutter = p.fg("dim", "╰─ ")
+	}
+	cont := "   "
+
+	out := make([]string, 0, len(lines))
+	for i := startIdx; i < botIdx; i++ {
+		prefix := cont
+		if i == startIdx {
+			prefix = gutter
+		}
+		out = append(out, clampRow(prefix+lines[i], width))
+	}
+	if len(out) == 0 {
+		out = append(out, clampRow(gutter, width))
+	}
+	// Preserve any autocomplete popup rows below the prompt verbatim (indented to match).
+	for i := botIdx + 1; i < len(lines); i++ {
+		out = append(out, clampRow(cont+lines[i], width))
+	}
+	return out, nil
+}

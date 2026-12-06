@@ -599,7 +599,7 @@ func RenderWelcomeLines(theme sdk.UITheme, version string, width int, tipIndex i
 		measure := min(welcomeTipMeasure, max(10, room))
 		tipLine := "Tip: " + tip
 		if !noColor {
-			tipLine = p.fg("accent", "Tip: ") + p.fg("muted", tip)
+			tipLine = "\x1b[3m" + p.fg("accent", "Tip: ") + p.fg("muted", tip) + "\x1b[23m"
 		}
 		wrapped := wrapAnsi(tipLine, measure)
 		lines = append(lines, "")
@@ -659,6 +659,7 @@ type StatusLineData struct {
 	ContextWindow        int
 	ContextPercent       *float64
 	EstimatedCost        float64
+	UsingSub             bool
 	Working              bool
 	WorkingMessage       string
 	WorkingStartedAt     time.Time
@@ -933,7 +934,7 @@ func buildStatusLineLeftSegments(p palette, d StatusLineData, includeContext boo
 		ids = append(ids, "context_pct")
 	}
 
-	// 8. cost
+	// 8. cost / subscription indicator
 	if d.EstimatedCost > 0 {
 		costTok := "statusLineCost"
 		if p.fgAnsi(costTok) == "" {
@@ -941,8 +942,10 @@ func buildStatusLineLeftSegments(p palette, d StatusLineData, includeContext boo
 		}
 		parts = append(parts, p.fg(costTok, fmt.Sprintf("$%.2f", d.EstimatedCost)))
 		ids = append(ids, "cost")
+	} else if d.UsingSub {
+		parts = append(parts, p.fg("muted", "(sub)"))
+		ids = append(ids, "cost")
 	}
-
 	return parts, ids
 }
 
@@ -1247,6 +1250,7 @@ func (s *chromeState) onSurfaceChange(native bool) {
 				_ = c.SetHeaderRenderer(nil)
 				_ = c.SetFooterRenderer(nil)
 				_ = c.SetWidgetRenderer(statusBandWidgetKey, nil)
+				_ = c.SetEditorComponent(nil)
 				c.SetWorkingVisible(true)
 			}
 			if pinnedErr != "" {
@@ -1479,11 +1483,14 @@ func (s *chromeState) installTerminalHeaderFooter(ctx sdk.Context) {
 	ctx.SetWorkingVisible(false)
 	// Draw omp's status band (with embedded context gauge, working row, and
 	// pinned provider error banner) in an above-editor widget (`omp-status-band`)
-	// directly above PiG's own stock editor (no Context.SetEditorComponent).
+	// directly above omp's unboxed `╰─ ` band-composer editor.
 	// Install a zero-row footer renderer to suppress PiG's duplicate stock
 	// footer while still observing host FooterData changes (git branch, `/plan`).
 	_ = ctx.SetWidgetRenderer(statusBandWidgetKey, func(width int) []string {
 		return RenderStatusBandWidget(ctx.UITheme(), s.snapshot(ctx), width)
+	})
+	_ = ctx.SetEditorComponent(func(base *sdk.Editor) sdk.EditorComponent {
+		return newOmpBandEditor(base, ctx)
 	})
 	_ = ctx.SetFooterRenderer(func(_ int) []string {
 		s.onFooterDataChanged(ctx)
@@ -1724,9 +1731,11 @@ func (s *chromeState) updateModel(ctx sdk.Context) bool {
 		Reasoning:           model.Reasoning,
 		ThinkingLevels:      levels,
 	})
+	usingSub := model.InputCostPer1M == 0 && model.OutputCostPer1M == 0 && model.Provider != ""
 	s.mu.Lock()
 	s.data.ModelName = shown
 	s.data.ModelReasoning = model.Reasoning
+	s.data.UsingSub = usingSub
 	s.inCostPer1M = model.InputCostPer1M
 	s.outCostPer1M = model.OutputCostPer1M
 	s.cacheReadPer1M = model.CacheReadCostPer1M

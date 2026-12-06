@@ -1076,8 +1076,8 @@ func TestStatusLineRepaintsOnDataChanges(t *testing.T) {
 	if n := h.setEditorTextCalls(); n != 0 {
 		t.Fatalf("ui.setEditorText called %d times, want 0 (repaints must never touch editor text)", n)
 	}
-	if installs := h.editorInstallCalls(); installs != 0 {
-		t.Fatalf("ui.editor.install count = %d, want 0 (no delegated editor component)", installs)
+	if installs := h.editorInstallCalls(); installs != 1 {
+		t.Fatalf("ui.editor.install count = %d, want 1 (installed once for ompBandEditor, never reinstalled on repaint)", installs)
 	}
 }
 
@@ -1530,8 +1530,8 @@ func TestSessionReloadClearsTombstone(t *testing.T) {
 	if !strings.Contains(StripANSI(strings.Join(lastLines, "\n")), "Opus Reload") {
 		t.Fatalf("reloaded band missing new model: %v", lastLines)
 	}
-	if installs := h2.editorInstallCalls(); installs != 0 {
-		t.Fatalf("reloaded session ui.editor.install count = %d, want 0", installs)
+	if installs := h2.editorInstallCalls(); installs != 1 {
+		t.Fatalf("reloaded session ui.editor.install count = %d, want 1", installs)
 	}
 	if n := h2.setEditorTextCalls(); n != 0 {
 		t.Fatalf("reloaded session ui.setEditorText called %d times, want 0", n)
