@@ -663,7 +663,7 @@ func RenderWelcomeLines(theme sdk.UITheme, version string, width int, tipIndex i
 		measure := min(welcomeTipMeasure, max(10, room))
 		tipLine := "Tip: " + tip
 		if !noColor {
-			tipLine = "\x1b[3m" + p.fg("accent", "Tip: ") + p.fg("muted", tip) + "\x1b[23m"
+			tipLine = "\x1b[3m" + p.fg("customMessageLabel", "Tip: ") + p.fg("muted", tip) + "\x1b[23m"
 		}
 		wrapped := wrapAnsi(tipLine, measure)
 		lines = append(lines, "")
