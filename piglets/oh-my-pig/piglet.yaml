@@ -39,3 +39,4 @@ discovery:
 settings:
   tuiMode: regular
   quietStartup: header
+  startupNoticeStyle: framed
