@@ -9,19 +9,15 @@ import (
 	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
 )
 
-// ompTitaniumTheme defines omp v19.1.1's default dark theme ("titanium") from
-// packages/tui/src/theme/defaults.json (`theme.dark` default in
+// ompTitaniumTheme defines omp v19.4.7's default dark theme ("titanium") from
+// packages/tui/src/theme/data/defaults.json (`theme.dark` default in
 // packages/coding-agent/src/modes/settings.ts:65-67).
 //
-// PiG's extension SDK does not allow extensions or Piglets to register a custom
-// theme palette or override host-owned elements (user bubbles, assistant
-// markdown), and PiG's built-in `system` theme falls back to 16-color indexed
-// tokens when a terminal does not answer OSC 10/11 queries. For everything
-// rendered by `internal/ansi` (tool cards, welcome banner, status band,
-// composer gutter, working row), `palette` applies omp's titanium palette when
-// the host theme is dark or unspecified, respecting the host's color mode
-// (`truecolor` vs `256color`) and falling back to the host's `UITheme` on light
-// themes.
+// For everything rendered by `internal/ansi` (tool cards, welcome banner,
+// status band, composer gutter, working row), `palette` applies omp's titanium
+// palette when the host theme is dark or unspecified, respecting the host's
+// color mode (`truecolor` vs `256color`) and falling back to the host's
+// `UITheme` on light themes.
 
 type rgbTriplet struct {
 	r, g, b uint8
@@ -33,16 +29,16 @@ var titaniumFgColors = map[string]rgbTriplet{
 	"borderAccent":        {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
 	"borderMuted":         {0x1f, 0x25, 0x2d}, //              #1f252d
 	"success":             {0x00, 0xff, 0x88}, // readoutGreen #00ff88
-	"error":               {0xff, 0x47, 0x57}, // alertRed     #ff4757
+	"error":               {0xff, 0x59, 0x63}, // alertRed     #ff5963
 	"warning":             {0xff, 0xb3, 0x47}, // warningAmber #ffb347
 	"muted":               {0x9c, 0xa3, 0xb0}, // dimAluminum  #9ca3b0
-	"dim":                 {0x6b, 0x72, 0x80}, //              #6b7280
+	"dim":                 {0x8d, 0x94, 0xa3}, //              #8d94a3
 	"thinkingText":        {0x9c, 0xa3, 0xb0}, // dimAluminum  #9ca3b0
-	"customMessageLabel":  {0xd4, 0xc0, 0x90}, // titaniumGold #d4c090
+	"customMessageLabel":  {0xdc, 0xbe, 0x73}, // titaniumGold #dcbe73
 	"toolOutput":          {0x9c, 0xa3, 0xb0}, // dimAluminum  #9ca3b0
 	"mdHeading":           {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
 	"mdLink":              {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
-	"mdLinkUrl":           {0x00, 0x82, 0xb3}, // deepBlue     #0082b3
+	"mdLinkUrl":           {0x34, 0x9d, 0xd0}, // linkBlue     #349dd0
 	"mdCode":              {0x00, 0xff, 0x88}, // readoutGreen #00ff88
 	"mdCodeBlock":         {0x9c, 0xa3, 0xb0}, // dimAluminum  #9ca3b0
 	"mdCodeBlockBorder":   {0x2a, 0x30, 0x38}, // subtleGray   #2a3038
@@ -51,25 +47,25 @@ var titaniumFgColors = map[string]rgbTriplet{
 	"mdHr":                {0x2a, 0x30, 0x38}, // subtleGray   #2a3038
 	"mdListBullet":        {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
 	"toolDiffAdded":       {0x00, 0xff, 0x88}, // readoutGreen #00ff88
-	"toolDiffRemoved":     {0xff, 0x47, 0x57}, // alertRed     #ff4757
+	"toolDiffRemoved":     {0xff, 0x59, 0x63}, // alertRed     #ff5963
 	"toolDiffContext":     {0x9c, 0xa3, 0xb0}, // dimAluminum  #9ca3b0
 	"link":                {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
-	"syntaxComment":       {0x6b, 0x72, 0x80}, //              #6b7280
+	"syntaxComment":       {0x8d, 0x94, 0xa3}, //              #8d94a3
 	"syntaxKeyword":       {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
 	"syntaxFunction":      {0x00, 0xff, 0x88}, // readoutGreen #00ff88
 	"syntaxVariable":      {0xe8, 0xec, 0xf4}, // brightAluminum #e8ecf4
-	"syntaxString":        {0xd4, 0xc0, 0x90}, // titaniumGold #d4c090
+	"syntaxString":        {0xdc, 0xbe, 0x73}, // titaniumGold #dcbe73
 	"syntaxNumber":        {0xff, 0xb3, 0x47}, // warningAmber #ffb347
 	"syntaxType":          {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
 	"syntaxOperator":      {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
 	"syntaxPunctuation":   {0x9c, 0xa3, 0xb0}, // dimAluminum  #9ca3b0
-	"thinkingOff":         {0x4a, 0x50, 0x58}, //              #4a5058
-	"thinkingMinimal":     {0x5a, 0x60, 0x68}, //              #5a6068
-	"thinkingLow":         {0x6a, 0x70, 0x78}, //              #6a7078
+	"thinkingOff":         {0x8d, 0x94, 0xa3}, //              #8d94a3
+	"thinkingMinimal":     {0x95, 0x9c, 0xab}, //              #959cab
+	"thinkingLow":         {0x34, 0x9d, 0xd0}, // linkBlue     #349dd0
 	"thinkingMedium":      {0x9c, 0xa3, 0xb0}, // dimAluminum  #9ca3b0
 	"thinkingHigh":        {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
-	"thinkingXhigh":       {0xd4, 0xc0, 0x90}, // titaniumGold #d4c090
-	"thinkingMax":         {0xd4, 0xc0, 0x90}, // titaniumGold #d4c090
+	"thinkingXhigh":       {0xdc, 0xbe, 0x73}, // titaniumGold #dcbe73
+	"thinkingMax":         {0xdc, 0xbe, 0x73}, // titaniumGold #dcbe73
 	"bashMode":            {0x00, 0xff, 0x88}, // readoutGreen #00ff88
 	"statusLineSep":       {0x2a, 0x30, 0x38}, // subtleGray   #2a3038
 	"statusLineModel":     {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
@@ -77,12 +73,12 @@ var titaniumFgColors = map[string]rgbTriplet{
 	"statusLineGitClean":  {0x00, 0xff, 0x88}, // readoutGreen #00ff88
 	"statusLineGitDirty":  {0xff, 0xb3, 0x47}, // warningAmber #ffb347
 	"statusLineContext":   {0x9c, 0xa3, 0xb0}, // dimAluminum  #9ca3b0
-	"statusLineSpend":     {0xd4, 0xc0, 0x90}, // titaniumGold #d4c090
+	"statusLineSpend":     {0xdc, 0xbe, 0x73}, // titaniumGold #dcbe73
 	"statusLineStaged":    {0x00, 0xff, 0x88}, // readoutGreen #00ff88
 	"statusLineDirty":     {0xff, 0xb3, 0x47}, // warningAmber #ffb347
 	"statusLineUntracked": {0x9c, 0xa3, 0xb0}, // dimAluminum  #9ca3b0
-	"statusLineOutput":    {0x00, 0x82, 0xb3}, // deepBlue     #0082b3
-	"statusLineCost":      {0xd4, 0xc0, 0x90}, // titaniumGold #d4c090
+	"statusLineOutput":    {0x34, 0x9d, 0xd0}, // linkBlue     #349dd0
+	"statusLineCost":      {0xdc, 0xbe, 0x73}, // titaniumGold #dcbe73
 	"statusLineSubagents": {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
 	"pythonMode":          {0xf0, 0xc0, 0x40}, //              #f0c040
 	"btwMode":             {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
@@ -98,9 +94,9 @@ var titaniumDefaultFgTokens = map[string]bool{
 }
 
 var titaniumBgColors = map[string]rgbTriplet{
-	"selectedBg":      {0x00, 0x82, 0xb3}, // deepBlue     #0082b3
+	"selectedBg":      {0x00, 0x30, 0x46}, // deepBlue     #003046
 	"userMessageBg":   {0x0f, 0x12, 0x16}, // darkTitanium #0f1216
-	"customMessageBg": {0x2a, 0x30, 0x38}, // subtleGray   #2a3038
+	"customMessageBg": {0x28, 0x2d, 0x35}, //              #282d35
 	"toolPendingBg":   {0x0f, 0x12, 0x16}, // darkTitanium #0f1216
 	"toolSuccessBg":   {0x0f, 0x12, 0x16}, // darkTitanium #0f1216
 	"toolErrorBg":     {0x1a, 0x0f, 0x10}, //              #1a0f10

@@ -41,6 +41,7 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/search"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/settings"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/shell"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/slashui"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/snapcompact"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ssh"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/tern"
@@ -97,6 +98,7 @@ var registrars = []func(*sdk.Extension){
 	prediction.Register,
 	snapcompact.Register,
 	providerwire.Register,
+	slashui.Register,
 }
 
 // Extension returns the oh-my-pig extension.

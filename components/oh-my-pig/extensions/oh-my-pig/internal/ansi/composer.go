@@ -187,7 +187,10 @@ func RenderErrorBanner(theme sdk.UITheme, message string, width int) []string {
 // RenderStatusBandWidget builds the above-editor widget rows directly above
 // PiG's editor:
 //   - Optional pinned provider-error banner (cleared on next user turn)
-//   - Optional `  ⎋ Working…` row while working
+//   - Optional `  ⎋ Working…` row while working (with right-docked session
+//     title trailer when room allows), or an idle right-aligned session title
+//     row when a session name is set (matching omp 19.4.7 top-band composer,
+//     where `session_name` moves out of the band onto the row above it).
 //   - The 1-row omp status band with embedded context gauge
 func RenderStatusBandWidget(theme sdk.UITheme, d StatusLineData, width int) []string {
 	if width <= 0 {
@@ -198,12 +201,19 @@ func RenderStatusBandWidget(theme sdk.UITheme, d StatusLineData, width int) []st
 		rows = append(rows, RenderErrorBanner(theme, d.PinnedError, width)...)
 		rows = append(rows, "")
 	}
+	trailer := formatSessionTitleTrailer(d.SessionName)
 	if d.Working {
 		msg := d.WorkingMessage
 		if msg == "" {
 			msg = defaultWorkingMessage
 		}
-		rows = append(rows, RenderWorkingRow(theme, msg, width))
+		rows = append(rows, dockWorkingRowTrailer(RenderWorkingRow(theme, msg, width), trailer, width))
+	} else if trailer != "" {
+		// Idle band-mode title row right-aligned directly above the band.
+		// upstream: packages/coding-agent/src/ui/styles/dock/status.ts:43-47
+		shown := truncateWidth(trailer, width)
+		pad := max(0, width-tui.VisibleWidth(shown))
+		rows = append(rows, strings.Repeat(" ", pad)+shown)
 	}
 	if band := RenderStatusBand(theme, d, width); band != "" {
 		rows = append(rows, band)
@@ -211,10 +221,33 @@ func RenderStatusBandWidget(theme sdk.UITheme, d StatusLineData, width int) []st
 	return clampRows(rows, width)
 }
 
+// formatSessionTitleTrailer formats the band composer's right-docked session
+// title trailer (`\x1b[2;3m<title>\x1b[23;22m`, matching omp 19.4.7
+// interactive-mode.ts:927-939). Returns "" when name is empty.
+func formatSessionTitleTrailer(name string) string {
+	clean := flattenLine(name)
+	if clean == "" {
+		return ""
+	}
+	return "\x1b[2;3m" + clean + "\x1b[23;22m"
+}
+
+// dockWorkingRowTrailer docks trailer against the right edge of body when at
+// least 2 cells remain between them (matching styles/dock/working.ts:124-128).
+func dockWorkingRowTrailer(body, trailer string, width int) string {
+	if trailer == "" {
+		return body
+	}
+	gap := width - tui.VisibleWidth(body) - tui.VisibleWidth(trailer)
+	if gap < 2 {
+		return body
+	}
+	return body + strings.Repeat(" ", gap) + trailer
+}
+
 // RenderWorkingRow draws omp's terminal working row placed above the band:
 // `  ⎋ Working…` (or the current intent label), muted foreground, clamped to width.
-// upstream: packages/coding-agent/src/modes/interactive-mode.ts:9246-9259,
-// packages/tui/src/components/loader.ts
+// upstream: packages/coding-agent/src/ui/styles/dock/working.ts:130-154
 func RenderWorkingRow(theme sdk.UITheme, message string, width int) string {
 	if width <= 0 {
 		return ""
@@ -224,7 +257,7 @@ func RenderWorkingRow(theme sdk.UITheme, message string, width int) string {
 	if msg == "" {
 		msg = defaultWorkingMessage
 	}
-	// Loader pads 1 space on the left; interactive-mode.ts:9258 passes
+	// Loader pads 1 space on the left; interactive-mode.ts passes
 	// ` ${appKey("app.interrupt")}` (" ⎋"), producing two leading spaces before ⎋.
 	line := " " + p.fg("muted", " ⎋") + " " + p.fg("muted", msg)
 	return clampRow(line, width)
@@ -268,38 +301,47 @@ func embeddedContextGaugeMinWidth(percent *float64, contextWindow int) int {
 	return pctW + len(formatNumber(contextWindow)) + 2
 }
 
-// defaultCompactionBoundaries mirrors omp's default compaction boundary
-// positions when no per-model override is active:
-//   - effectiveReserveTokens = max(floor(window * 0.15), 16384) (compaction.ts:341-343)
+// defaultCompactionBoundaries mirrors omp 19.4.7's default compaction boundary
+// positions (compaction.ts:369-467, context-usage-runtime.ts:21-38,
+// compaction-methods.ts:119-136, speculation-lead.ts:13-24):
+//   - effectiveReserveTokens = max(floor(window * 0.15), 16384)
 //   - resolveBudgetReserveTokens falls back to proportionalReserveTokens when
-//     defaulted reserve >= window - proportionalReserveTokens (compaction.ts:357-366)
-//   - thresholdTokens = window - reserveTokens (compaction.ts:403-405)
-//   - speculationLeadTokens = clamp(floor(threshold * 0.125), 8192, 32000) (speculation-lead.ts:13-24)
-func defaultCompactionBoundaries(contextWindow int) (speculationPct float64, thresholdPct float64, ok bool) {
+//     defaulted reserve >= window - proportionalReserveTokens
+//   - thresholdTokens = min(window - reserveTokens, DEFAULT_THRESHOLD_CEILING_TOKENS=690_000)
+//   - speculation is only active when resolveSpeculationMethod returns a
+//     non-local method (e.g. handoff/soft/remote); when snapcompact is available
+//     (vision models under default methodOrder), speculation is omitted (speculationPct = 0).
+func defaultCompactionBoundaries(contextWindow int, hasVision bool) (speculationPct float64, thresholdPct float64, ok bool) {
 	if contextWindow <= 0 {
 		return 0, 0, false
 	}
-	const defaultReserve = 16384
+	const (
+		defaultReserve          = 16384
+		defaultThresholdCeiling = 690_000
+	)
 	propReserve := max(1, int(math.Floor(float64(contextWindow)*0.15)))
 	reserve := max(propReserve, defaultReserve)
 	if reserve >= contextWindow-propReserve || reserve >= contextWindow {
 		reserve = propReserve
 	}
-	threshold := max(0, min(contextWindow-1, contextWindow-reserve))
+	budget := max(0, min(contextWindow-1, contextWindow-reserve))
+	threshold := min(budget, defaultThresholdCeiling)
 	if threshold <= 0 || threshold > contextWindow {
 		return 0, 0, false
 	}
-	lead := int(math.Floor(float64(threshold) * 0.125))
-	if lead < 8192 {
-		lead = 8192
+	thresholdPct = (float64(threshold) / float64(contextWindow)) * 100.0
+	if !hasVision {
+		lead := int(math.Floor(float64(threshold) * 0.125))
+		if lead < 8192 {
+			lead = 8192
+		}
+		if lead > 32000 {
+			lead = 32000
+		}
+		specTokens := max(0, threshold-lead)
+		speculationPct = (float64(specTokens) / float64(contextWindow)) * 100.0
 	}
-	if lead > 32000 {
-		lead = 32000
-	}
-	specTokens := max(0, threshold-lead)
-	return (float64(specTokens) / float64(contextWindow)) * 100.0,
-		(float64(threshold) / float64(contextWindow)) * 100.0,
-		true
+	return speculationPct, thresholdPct, true
 }
 
 // buildContextGaugeFill ports packages/tui/src/status-line/component.ts:3488-3636
@@ -358,14 +400,16 @@ func (p palette) buildContextGaugeFill(gapWidth int, d StatusLineData, embedCont
 		mode = "embedded"
 	}
 	if (mode == "annotated" || mode == "embedded") && !d.AutoCompactDisabled && gapWidth >= 8 && scaleWidth > 0 {
-		if specPct, threshPct, ok := defaultCompactionBoundaries(d.ContextWindow); ok {
+		if specPct, threshPct, ok := defaultCompactionBoundaries(d.ContextWindow, d.ModelHasVision); ok {
 			cellFor := func(pct float64) int {
 				return min(scaleWidth-1, max(0, int(math.Round((pct/100.0)*float64(scaleWidth)))))
 			}
 			thresholdIdx = cellFor(threshPct)
-			speculationIdx = cellFor(specPct)
-			if speculationIdx == thresholdIdx {
-				speculationIdx = -1
+			if specPct > 0 {
+				speculationIdx = cellFor(specPct)
+				if speculationIdx == thresholdIdx {
+					speculationIdx = -1
+				}
 			}
 		}
 	}
@@ -673,14 +717,73 @@ func splitEditorFrame(lines []string) (content, popup []string) {
 // scrollbar sits flush against column `width`.
 func renderOmpBandRows(theme sdk.UITheme, lines []string, width int) []string {
 	content, popup := splitEditorFrame(lines)
-	return formatOmpBandRows(theme, content, popup, width)
+	return formatOmpBandRows(theme, content, popup, width, "")
 }
 
-func formatOmpBandRows(theme sdk.UITheme, content, popup []string, width int) []string {
+// ompGutterColorToken mirrors omp 19.4.7 composerBorderColor
+// (packages/coding-agent/src/modes/interactive/border-color.ts:23-33):
+// bash mode (`!` prefix) -> `bashMode` (#00ff88);
+// python mode (`$` prefix) -> `pythonMode` (#f0c040);
+// otherwise thinking-level color (or `accent` when thinking is unset/high).
+func ompGutterColorToken(content []string, thinkingLevel string) string {
+	if len(content) > 0 {
+		plain := strings.TrimLeft(StripANSI(content[0]), " \t")
+		if strings.HasPrefix(plain, "!") {
+			return "bashMode"
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(thinkingLevel)) {
+	case "off":
+		return "thinkingOff"
+	case "minimal":
+		return "thinkingMinimal"
+	case "low":
+		return "thinkingLow"
+	case "medium":
+		return "thinkingMedium"
+	case "high":
+		return "thinkingHigh"
+	case "xhigh":
+		return "thinkingXhigh"
+	case "max":
+		return "thinkingMax"
+	default:
+		return "accent"
+	}
+}
+
+// ompEditorTextFg wraps the editor row's default-foreground text in omp 19.4.7's
+// resolved dark text foreground (`#e5e5e7` = `38;2;229;229;231` on truecolor,
+// packages/tui/src/theme/color.ts:39 + term/painters/editor.ts:551) when
+// titanium truecolor/256color is active and NO_COLOR is unset.
+var ompResolvedDarkTextRGB = rgbTriplet{0xe5, 0xe5, 0xe7}
+
+func styleOmpEditorRow(p palette, row string) string {
+	if !p.titanium || noColorActive() {
+		return row
+	}
+	// Only colorize when there is visible non-space content (empty prompt
+	// carries only cursor markers and padding spaces, matching omp startup).
+	if strings.TrimSpace(StripANSI(row)) == "" {
+		return row
+	}
+	fg := rgbFgAnsi(ompResolvedDarkTextRGB, p.mode)
+	if fg == "" {
+		return row
+	}
+	// Trim trailing plain spaces before closing fg so we don't emit a dangling
+	// foreground opener after the fake cursor reset on padded rows.
+	trimmed := strings.TrimRight(row, " ")
+	pad := row[len(trimmed):]
+	return fg + strings.ReplaceAll(trimmed, "\x1b[39m", "\x1b[39m"+fg) + "\x1b[39m" + pad
+}
+
+func formatOmpBandRows(theme sdk.UITheme, content, popup []string, width int, thinkingLevel string) []string {
 	p := paletteFromTheme(theme)
 	gutter := "╰─ "
 	if !noColorActive() {
-		gutter = p.fg("dim", "╰─ ")
+		tok := ompGutterColorToken(content, thinkingLevel)
+		gutter = p.fg(tok, "╰─ ")
 	}
 	cont := "   "
 
@@ -694,6 +797,7 @@ func formatOmpBandRows(theme sdk.UITheme, content, popup []string, width int) []
 			prefix = gutter
 		}
 		row := strings.ReplaceAll(line, "\r", "")
+		row = styleOmpEditorRow(p, row)
 		out = append(out, clampRow(prefix+row, width))
 	}
 	if len(out) == 0 {
@@ -730,5 +834,11 @@ func (e *ompBandEditor) Render(width int) ([]string, error) {
 			}
 		}
 	}
-	return formatOmpBandRows(e.ctx.UITheme(), content, popup, width), nil
+	thinkingLevel := ""
+	if st := chromeSession(e.ctx); st != nil {
+		st.mu.Lock()
+		thinkingLevel = st.data.ThinkingLevel
+		st.mu.Unlock()
+	}
+	return formatOmpBandRows(e.ctx.UITheme(), content, popup, width, thinkingLevel), nil
 }

@@ -9,6 +9,7 @@ extends:
   version: "^0.1.0"
 release:
   version: 0.1.0
+  changelog: ./CHANGELOG.md
 build:
   extensionRealization: fused
   targets: [linux/amd64, linux/arm64, darwin/arm64, darwin/amd64, windows/amd64]
@@ -21,6 +22,9 @@ extensions:
   - name: oh-my-pig
     origins: [package:oh-my-pig]
 skills: []
+themes:
+  - name: titanium
+    origins: [local:./themes/titanium.json]
 # None of PiG's built-in tools: the model sees omp's read, write, edit, bash, grep, glob and find from the extension.
 tools: []
 strip:
@@ -43,3 +47,5 @@ settings:
   autocompleteStyle: modern
   autocompleteMaxVisible: 10
   clearOnStart: true
+  startupChangelogMode: summary
+  theme: titanium

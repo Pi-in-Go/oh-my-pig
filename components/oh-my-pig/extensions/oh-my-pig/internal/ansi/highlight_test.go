@@ -18,7 +18,7 @@ func TestHighlightPythonEvalExactTitaniumANSI(t *testing.T) {
 	// Exact omp titanium truecolor sequences (theme.go):
 	// syntaxFunction    = #00ff88 -> 0;255;136
 	// syntaxPunctuation = #9ca3b0 -> 156;163;176
-	// syntaxString      = #d4c090 -> 212;192;144
+	// syntaxString      = #dcbe73 -> 220;190;115
 	// syntaxNumber      = #ffb347 -> 255;179;71
 	// syntaxOperator    = #00b4ff -> 0;180;255
 	wantTokens := []struct {
@@ -28,7 +28,7 @@ func TestHighlightPythonEvalExactTitaniumANSI(t *testing.T) {
 		{"syntaxFunction print", "\x1b[38;2;0;255;136mprint\x1b[39m"},
 		{"syntaxPunctuation (", "\x1b[38;2;156;163;176m(\x1b[39m"},
 		{"syntaxPunctuation open '", "\x1b[38;2;156;163;176m'\x1b[39m"},
-		{"syntaxString eval_ok", "\x1b[38;2;212;192;144meval_ok\x1b[39m"},
+		{"syntaxString eval_ok", "\x1b[38;2;220;190;115meval_ok\x1b[39m"},
 		{"syntaxPunctuation close '", "\x1b[38;2;156;163;176m'\x1b[39m"},
 		{"syntaxPunctuation ,", "\x1b[38;2;156;163;176m,\x1b[39m"},
 		{"syntaxNumber 6", "\x1b[38;2;255;179;71m6\x1b[39m"},
@@ -50,9 +50,9 @@ func TestHighlightLanguages(t *testing.T) {
 	p := paletteFromTheme(sdk.UITheme{})
 	fgKeyword := "\x1b[38;2;0;180;255m"
 	fgFunc := "\x1b[38;2;0;255;136m"
-	fgStr := "\x1b[38;2;212;192;144m"
+	fgStr := "\x1b[38;2;220;190;115m"
 	fgNum := "\x1b[38;2;255;179;71m"
-	fgComment := "\x1b[38;2;107;114;128m"
+	fgComment := "\x1b[38;2;141;148;163m"
 	fgVar := "\x1b[38;2;232;236;244m"
 
 	t.Run("javascript", func(t *testing.T) {
@@ -161,7 +161,7 @@ func TestCodeCellRendersHighlightedPython(t *testing.T) {
 	if !strings.Contains(joined, "\x1b[38;2;0;255;136mprint\x1b[39m") {
 		t.Errorf("code cell did not syntax-highlight python print():\n%s", joined)
 	}
-	if !strings.Contains(joined, "\x1b[38;2;212;192;144meval_ok\x1b[39m") {
+	if !strings.Contains(joined, "\x1b[38;2;220;190;115meval_ok\x1b[39m") {
 		t.Errorf("code cell did not syntax-highlight python string:\n%s", joined)
 	}
 }

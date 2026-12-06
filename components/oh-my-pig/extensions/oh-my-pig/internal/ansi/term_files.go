@@ -74,6 +74,29 @@ func formatReadTargetWithRange(rawPath string, args map[string]any) string {
 	return display
 }
 
+// formatReadTarget styles a compact read target matching omp 19.4.7's readPath
+// (ui/styles/transcript/read-group.ts:51-57): dim directory + customMessageLabel
+// filename + muted `:selector` suffix, or toolOutput `…` when empty.
+func (p palette) formatReadTarget(target string) string {
+	if target == "" || target == "…" {
+		return p.fg("toolOutput", "…")
+	}
+	pathPart := target
+	selector := ""
+	if idx := strings.LastIndexByte(target, ':'); idx > 0 {
+		slash := max(strings.LastIndexByte(target, '/'), strings.LastIndexByte(target, '\\'))
+		if idx > slash {
+			pathPart = target[:idx]
+			selector = target[idx:]
+		}
+	}
+	out := p.formatStyledPath(pathPart)
+	if selector != "" {
+		out += p.fg("muted", selector)
+	}
+	return out
+}
+
 func termReadCall(ctx sdk.Context, args map[string]any, _ sdk.ToolRenderContext, width int) (kit.Node, error) {
 	p := newPalette(ctx)
 	rawPath := readRawPath(args)
@@ -89,12 +112,12 @@ func termReadCall(ctx sdk.Context, args map[string]any, _ sdk.ToolRenderContext,
 		return termFetchCall(ctx, args, sdk.ToolRenderContext{}, width)
 	}
 	if readArgsCollapseIntoGroup(rawPath) {
-		// Compact pending read row (read-tool-group.ts:1096-1098).
+		// Compact pending read row (ui/styles/transcript/read-group.ts:51-57).
 		target := formatReadTargetWithRange(rawPath, args)
 		line := fmt.Sprintf(" %s %s %s",
 			p.statusIcon("pending"),
 			p.fg("toolTitle", p.bold("Read")),
-			p.fg("accent", target),
+			p.formatReadTarget(target),
 		)
 		return termWrappedTextNode(line, width), nil
 	}
@@ -149,7 +172,7 @@ func termReadResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 		line := fmt.Sprintf(" %s %s %s",
 			p.statusIcon(status),
 			p.fg("toolTitle", p.bold("Read")),
-			p.fg("accent", target),
+			p.formatReadTarget(target),
 		)
 		if correctedFrom != "" {
 			line += p.fg("dim", fmt.Sprintf(" (corrected from %s)", shortenPath(sanitizeDisplayText(correctedFrom))))

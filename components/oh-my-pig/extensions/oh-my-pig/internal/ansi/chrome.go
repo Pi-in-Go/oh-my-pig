@@ -710,6 +710,7 @@ func absMod(a, m int) int {
 type StatusLineData struct {
 	ModelName            string
 	ModelReasoning       bool
+	ModelHasVision       bool
 	ThinkingLevel        string
 	CompactThinkingLevel *bool // nil = omp default true (statusLine.compactThinkingLevel)
 	ContextLineMode      string
@@ -999,15 +1000,21 @@ func buildStatusLineLeftSegments(p palette, d StatusLineData, includeContext boo
 	}
 
 	// 8. cost / subscription indicator
-	if d.EstimatedCost > 0 {
+	// upstream: packages/coding-agent/src/ui/status/segments.ts:476-495 (statusLineCost)
+	if d.EstimatedCost > 0 || d.UsingSub {
 		costTok := "statusLineCost"
 		if p.fgAnsi(costTok) == "" {
 			costTok = "muted"
 		}
-		parts = append(parts, p.fg(costTok, fmt.Sprintf("$%.2f", d.EstimatedCost)))
-		ids = append(ids, "cost")
-	} else if d.UsingSub {
-		parts = append(parts, p.fg("muted", "(sub)"))
+		if d.EstimatedCost > 0 {
+			unit := "$"
+			if d.UsingSub {
+				unit = "S"
+			}
+			parts = append(parts, p.fg(costTok, fmt.Sprintf("%s%.2f", unit, d.EstimatedCost)))
+		} else {
+			parts = append(parts, p.fg(costTok, "(sub)"))
+		}
 		ids = append(ids, "cost")
 	}
 	return parts, ids
@@ -1799,6 +1806,7 @@ func (s *chromeState) updateModel(ctx sdk.Context) bool {
 	s.mu.Lock()
 	s.data.ModelName = shown
 	s.data.ModelReasoning = model.Reasoning
+	s.data.ModelHasVision = hasVision
 	s.data.UsingSub = usingSub
 	s.inCostPer1M = model.InputCostPer1M
 	s.outCostPer1M = model.OutputCostPer1M
@@ -1850,10 +1858,20 @@ func (s *chromeState) updateContext(ctx sdk.Context) bool {
 	if err != nil || usage == nil {
 		return false
 	}
+	tokens := usage.Tokens
+	percent := usage.Percent
+	// PiG's GetContextUsage returns tokens=0 / percent=0 before any turn has
+	// recorded usage (unlike omp, which leaves percent null until usage is
+	// known). Treat a zero-token reading as unknown so the embedded gauge omits
+	// the percent label at startup rather than showing `─0%─`.
+	if tokens != nil && *tokens <= 0 {
+		tokens = nil
+		percent = nil
+	}
 	s.mu.Lock()
-	s.data.ContextTokens = usage.Tokens
+	s.data.ContextTokens = tokens
 	s.data.ContextWindow = usage.ContextWindow
-	s.data.ContextPercent = usage.Percent
+	s.data.ContextPercent = percent
 	s.mu.Unlock()
 	s.publishComposerMeta(ctx)
 	return true
@@ -1992,10 +2010,11 @@ func (s *chromeState) refreshFooter(ctx sdk.Context) {
 // ═══════════════════════════════════════════════════════════════════════════
 
 const (
-	defaultCompactionReserveTokens = 16384
-	speculationLeadFraction        = 0.125
-	speculationLeadMinTokens       = 8192
-	speculationLeadMaxTokens       = 32000
+	defaultCompactionReserveTokens   = 16384
+	defaultCompactionThresholdCeil   = 690000
+	speculationLeadFraction          = 0.125
+	speculationLeadMinTokens         = 8192
+	speculationLeadMaxTokens         = 32000
 )
 
 var defaultCompactionMethodOrder = []string{
@@ -2114,7 +2133,7 @@ func promptBudgetTokens(contextWindow int, p compactionPolicy) int {
 	return max(0, min(contextWindow-1, contextWindow-resolveBudgetReserveTokens(contextWindow, p)))
 }
 
-// resolveThresholdTokens mirrors compaction.ts:407-437.
+// resolveThresholdTokens mirrors omp 19.4.7 compaction.ts:435-467.
 func resolveThresholdTokens(contextWindow int, p compactionPolicy) int {
 	if p.ThresholdTokens > 0 {
 		if p.ThresholdTokens >= contextWindow {
@@ -2122,11 +2141,16 @@ func resolveThresholdTokens(contextWindow int, p compactionPolicy) int {
 		}
 		return min(contextWindow-1, max(1, p.ThresholdTokens))
 	}
-	if p.BaseWindowTokens > 0 && p.BaseWindowTokens < contextWindow {
+	scaledFromBase := p.BaseWindowTokens > 0
+	if scaledFromBase && p.BaseWindowTokens < contextWindow {
 		contextWindow = p.BaseWindowTokens
 	}
 	if math.IsNaN(p.ThresholdPercent) || math.IsInf(p.ThresholdPercent, 0) || p.ThresholdPercent <= 0 {
-		return promptBudgetTokens(contextWindow, p)
+		budget := promptBudgetTokens(contextWindow, p)
+		if !scaledFromBase {
+			return min(budget, defaultCompactionThresholdCeil)
+		}
+		return budget
 	}
 	clamped := min(99.0, max(1.0, p.ThresholdPercent))
 	return int(math.Floor(float64(contextWindow) * (clamped / 100.0)))

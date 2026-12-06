@@ -734,11 +734,11 @@ func TestSymbolsAndLanguageIconsMatchUpstream(t *testing.T) {
 		"data.json":   "🧾",
 		"main.c":      "Ⓒ",
 		"main.cpp":    "➕",
-		"notes.txt":   "🗒",
+		"notes.txt":   "🗒️",
 		"unknown.xyz": "⌘",
 		"Main.java":   "☕",
 		"Dockerfile":  "🐳",
-		"archive.zip": "🗜",
+		"archive.zip": "🗜️",
 	}
 	for fp, want := range cases {
 		if got := langIcon(fp); got != want {
@@ -1589,5 +1589,57 @@ func TestMergedCallViewSuppressedAfterResult(t *testing.T) {
 		map[string]any{"command": "echo hi"}, nil, false, false, false, 80)
 	if len(vCallAfter.renderedLines(80)) != 0 {
 		t.Fatalf("expected 0 rows from CallView after result, got %#v", vCallAfter.renderedLines(80))
+	}
+}
+
+func TestTitaniumThemePaletteMatches1947(t *testing.T) {
+	dark := sdk.UITheme{Name: "titanium"}
+
+	fgCases := []struct {
+		token string
+		want  string
+	}{
+		{"accent", "\x1b[38;2;0;180;255mx\x1b[39m"},
+		{"border", "\x1b[38;2;42;48;56mx\x1b[39m"},
+		{"borderMuted", "\x1b[38;2;31;37;45mx\x1b[39m"},
+		{"success", "\x1b[38;2;0;255;136mx\x1b[39m"},
+		{"error", "\x1b[38;2;255;89;99mx\x1b[39m"},
+		{"warning", "\x1b[38;2;255;179;71mx\x1b[39m"},
+		{"muted", "\x1b[38;2;156;163;176mx\x1b[39m"},
+		{"dim", "\x1b[38;2;141;148;163mx\x1b[39m"},
+		{"customMessageLabel", "\x1b[38;2;220;190;115mx\x1b[39m"},
+		{"mdLinkUrl", "\x1b[38;2;52;157;208mx\x1b[39m"},
+		{"toolDiffRemoved", "\x1b[38;2;255;89;99mx\x1b[39m"},
+		{"syntaxComment", "\x1b[38;2;141;148;163mx\x1b[39m"},
+		{"syntaxString", "\x1b[38;2;220;190;115mx\x1b[39m"},
+		{"thinkingOff", "\x1b[38;2;141;148;163mx\x1b[39m"},
+		{"thinkingMinimal", "\x1b[38;2;149;156;171mx\x1b[39m"},
+		{"thinkingLow", "\x1b[38;2;52;157;208mx\x1b[39m"},
+		{"thinkingXhigh", "\x1b[38;2;220;190;115mx\x1b[39m"},
+		{"statusLineSpend", "\x1b[38;2;220;190;115mx\x1b[39m"},
+		{"statusLineOutput", "\x1b[38;2;52;157;208mx\x1b[39m"},
+		{"statusLineCost", "\x1b[38;2;220;190;115mx\x1b[39m"},
+	}
+	for _, tc := range fgCases {
+		if got := Fg(dark, tc.token, "x"); got != tc.want {
+			t.Errorf("Fg(%q) = %q, want %q", tc.token, got, tc.want)
+		}
+	}
+
+	p := paletteFromTheme(dark)
+	bgCases := []struct {
+		token string
+		want  string
+	}{
+		{"selectedBg", "\x1b[48;2;0;48;70mx\x1b[49m"},
+		{"userMessageBg", "\x1b[48;2;15;18;22mx\x1b[49m"},
+		{"customMessageBg", "\x1b[48;2;40;45;53mx\x1b[49m"},
+		{"toolErrorBg", "\x1b[48;2;26;15;16mx\x1b[49m"},
+		{"statusLineBg", "\x1b[48;2;15;18;22mx\x1b[49m"},
+	}
+	for _, tc := range bgCases {
+		if got := p.bg(tc.token, "x"); got != tc.want {
+			t.Errorf("bg(%q) = %q, want %q", tc.token, got, tc.want)
+		}
 	}
 }

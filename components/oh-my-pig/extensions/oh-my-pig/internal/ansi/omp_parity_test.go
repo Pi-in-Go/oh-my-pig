@@ -115,7 +115,7 @@ func TestOmpParity_EditCardHeaderAndSGR(t *testing.T) {
 	// /tmp/omp-proof9-ansi/diff.txt lines 25-30 / omp.raw.bin):
 	const ompAbsPath = "/tmp/omp-proof9-ansi/omp/work/notes.txt"
 	wantPlainLines := []string{
-		"╭─── ✎ Edit: 🗒 /tmp/omp-proof9-ansi/omp/work/notes.txt ⟦+1/-1⟧ ────────────────────────────────────────────────────────╮",
+		"╭─── ✎ Edit: 🗒️ /tmp/omp-proof9-ansi/omp/work/notes.txt ⟦+1/-1⟧ ───────────────────────────────────────────────────────╮",
 		"│   1│project: oh-my-pig                                                                                               │",
 		"│  -2│status: draft                                                                                                    │",
 		"│   +│status: verified                                                                                                 │",
@@ -146,14 +146,14 @@ func TestOmpParity_EditCardHeaderAndSGR(t *testing.T) {
 		}
 	}
 
-	// SGR truecolor assertions matched directly against /tmp/omp-proof9-ansi/omp.raw.bin:
-	//   - toolSuccessBg:  \x1b[48;2;15;18;22m  (#0f1216)
-	//   - borderMuted:    \x1b[38;2;31;37;45m  (#1f252d)
-	//   - accent:         \x1b[38;2;0;180;255m (#00b4ff)
+	// SGR truecolor assertions matched against omp 19.4.7 titanium defaults.json:
+	//   - toolSuccessBg:  \x1b[48;2;15;18;22m    (#0f1216)
+	//   - borderMuted:    \x1b[38;2;31;37;45m    (#1f252d)
+	//   - accent:         \x1b[38;2;0;180;255m   (#00b4ff)
 	//   - muted/context:  \x1b[38;2;156;163;176m (#9ca3b0)
-	//   - dim (brackets): \x1b[38;2;107;114;128m (#6b7280)
-	//   - toolDiffAdded:  \x1b[38;2;0;255;136m (#00ff88)
-	//   - toolDiffRemoved:\x1b[38;2;255;71;87m (#ff4757)
+	//   - dim (brackets): \x1b[38;2;141;148;163m (#8d94a3)
+	//   - toolDiffAdded:  \x1b[38;2;0;255;136m   (#00ff88)
+	//   - toolDiffRemoved:\x1b[38;2;255;89;99m   (#ff5963)
 	headerRaw := gotLines[0]
 	for _, seq := range []string{
 		"\x1b[48;2;15;18;22m",                            // darkTitanium card bg
@@ -161,17 +161,17 @@ func TestOmpParity_EditCardHeaderAndSGR(t *testing.T) {
 		"\x1b[38;2;0;180;255m✎\x1b[39m",                  // accent pencil icon
 		"\x1b[38;2;0;180;255mEdit\x1b[39m",               // accent title
 		"\x1b[38;2;0;180;255m" + ompAbsPath + "\x1b[39m", // accent absolute path
-		"\x1b[38;2;107;114;128m⟦\x1b[39m",                // dim open bracket
+		"\x1b[38;2;141;148;163m⟦\x1b[39m",                // dim open bracket (#8d94a3)
 		"\x1b[38;2;0;255;136m+1\x1b[39m",                 // readoutGreen +1
-		"\x1b[38;2;255;71;87m-1\x1b[39m",                 // alertRed -1
-		"\x1b[38;2;107;114;128m⟧\x1b[39m",                // dim close bracket
+		"\x1b[38;2;255;89;99m-1\x1b[39m",                 // alertRed -1 (#ff5963)
+		"\x1b[38;2;141;148;163m⟧\x1b[39m",                // dim close bracket (#8d94a3)
 		"\x1b[38;2;31;37;45m╮\x1b[39m",                   // borderMuted right corner
 	} {
 		if !strings.Contains(headerRaw, seq) {
 			t.Errorf("edit header missing omp titanium SGR %q in:\n  %q", seq, headerRaw)
 		}
 	}
-	if !strings.Contains(gotLines[2], "\x1b[38;2;255;71;87m") {
+	if !strings.Contains(gotLines[2], "\x1b[38;2;255;89;99m") {
 		t.Errorf("removed diff line missing alertRed SGR: %q", gotLines[2])
 	}
 	if !strings.Contains(gotLines[3], "\x1b[38;2;0;255;136m") {
@@ -248,32 +248,62 @@ func TestOmpParity_CompactThinkingLevelAndBandGauge(t *testing.T) {
 
 	band := RenderStatusBand(sdk.UITheme{}, d, 120)
 	plain := StripANSI(band)
-	// Exact plain row captured from omp.raw.bin at width=120 (0.4% / 128K).
-	wantPlain := " π > ◑ Proof 1 > 🗑 omp-proof9-ansi/omp/work ▶─0.4%───────────────────────────────────────────────╎───────┃─────────128K─"
+	// Non-vision 128K model with 0.4% usage: includes 🗑️ (with U+FE0F) and both ╎ and ┃ ticks.
+	wantPlain := " π > ◑ Proof 1 > 🗑️ omp-proof9-ansi/omp/work ▶─0.4%──────────────────────────────────────────────╎───────┃─────────128K─"
 	if plain != wantPlain {
 		t.Errorf("RenderStatusBand(120) plain mismatch:\n  got:  %q (w=%d)\n  want: %q (w=%d)",
 			plain, tui.VisibleWidth(band), wantPlain, tui.VisibleWidth(wantPlain))
 	}
 
-	// Verify omp titanium SGR sequences match omp.raw.bin for the band:
+	// Verify omp 19.4.7 titanium SGR sequences for the band:
 	for _, seq := range []string{
-		"\x1b[48;2;15;18;22m",                                      // statusLineBg #0f1216
-		"\x1b[38;2;107;114;128mπ\x1b[39m",                          // dim π
-		"\x1b[38;2;42;48;56m>",                                     // statusLineSep >
-		"\x1b[38;2;0;180;255m◑ Proof 1\x1b[39m",                    // statusLineModel compact
-		"\x1b[38;2;232;236;244m🗑 omp-proof9-ansi/omp/work\x1b[39m", // statusLinePath
-		"\x1b[38;2;15;18;22m▶\x1b[0m",                              // right cap ▶ in bg-as-fg
-		"\x1b[49m\x1b[38;2;0;180;255m─0.4%",                        // borderAccent gauge + pct
-		"\x1b[38;2;156;163;176m╎",                                  // muted speculation tick
-		"\x1b[38;2;57;152;191m┃",                                   // dimmed accent threshold tick
-		"\x1b[38;2;57;152;191m128K",                                // dimmed accent window label
+		"\x1b[48;2;15;18;22m",                                       // statusLineBg #0f1216
+		"\x1b[38;2;141;148;163mπ\x1b[39m",                           // dim π (#8d94a3)
+		"\x1b[38;2;42;48;56m>",                                      // statusLineSep >
+		"\x1b[38;2;0;180;255m◑ Proof 1\x1b[39m",                     // statusLineModel compact
+		"\x1b[38;2;232;236;244m🗑️ omp-proof9-ansi/omp/work\x1b[39m", // statusLinePath with U+FE0F
+		"\x1b[38;2;15;18;22m▶\x1b[0m",                               // right cap ▶ in bg-as-fg
+		"\x1b[49m\x1b[38;2;0;180;255m─0.4%",                         // borderAccent gauge + pct
+		"\x1b[38;2;156;163;176m╎",                                   // muted speculation tick (non-vision)
+		"\x1b[38;2;57;152;191m┃",                                    // dimmed accent threshold tick
+		"\x1b[38;2;57;152;191m128K",                                 // dimmed accent window label
 	} {
 		if !strings.Contains(band, seq) {
 			t.Errorf("band missing omp titanium SGR %q in:\n  %q", seq, band)
 		}
 	}
 
-	// Non-compact branch (`statusLine.compactThinkingLevel: false`):
+	// omp 19.4.7 vision model (snapcompact local) with unknown startup usage:
+	// no percent label, no ╎ speculation tick, threshold capped at 690K on 1M window.
+	dStartup := StatusLineData{
+		ModelName:      "Gemini 4 Neon (1M)",
+		ModelReasoning: true,
+		ModelHasVision: true,
+		ThinkingLevel:  "high",
+		Cwd:            "/tmp/omp-parity/work",
+		UsingSub:       true,
+		ContextWindow:  1_000_000,
+	}
+	startupBand := RenderStatusBand(sdk.UITheme{}, dStartup, 120)
+	startupPlain := StripANSI(startupBand)
+	if strings.Contains(startupPlain, "0%") || strings.Contains(startupPlain, "%") {
+		t.Errorf("startup band with unknown usage must not show percent label: %q", startupPlain)
+	}
+	if strings.Contains(startupPlain, "╎") {
+		t.Errorf("vision model startup band must not show speculation tick ╎: %q", startupPlain)
+	}
+	if !strings.Contains(startupPlain, "┃") || !strings.HasSuffix(startupPlain, "1M─") {
+		t.Errorf("startup band missing ┃ threshold tick or 1M─ window label: %q", startupPlain)
+	}
+	if !strings.Contains(startupBand, "\x1b[38;2;220;190;115m(sub)\x1b[39m") {
+		t.Errorf("(sub) badge should use statusLineCost titaniumGold (#dcbe73), got: %q", startupBand)
+	}
+	// Default 690K ceiling on 1M window puts ┃ at round(0.69 * 61) = 42 in the 61-col scale.
+	wantStartupPlain := " π > ◒ Gemini 4 Neon (1M) > 🗑️ omp-parity/work > (sub) ▶──────────────────────────────────────────┃──────────────────1M─"
+	if startupPlain != wantStartupPlain {
+		t.Errorf("startup band plain mismatch:\n  got:  %q (w=%d)\n  want: %q (w=%d)",
+			startupPlain, tui.VisibleWidth(startupBand), wantStartupPlain, tui.VisibleWidth(wantStartupPlain))
+	}
 	// restores `⬢ Proof 1 · ◑ med`.
 	compactOff := false
 	dNonCompact := d
@@ -322,10 +352,15 @@ func TestOmpParity_CompactThinkingLevelAndBandGauge(t *testing.T) {
 		t.Fatalf("expected status-band widget render")
 	}
 	bandLines := stringSliceField(wc[len(wc)-1].Args, "lines")
-	if len(bandLines) != 1 {
-		t.Fatalf("idle status-band widget must emit 1 row, got %d: %#v", len(bandLines), bandLines)
+	// Test host seeds sessionName="proof-session", so the idle band widget emits
+	// [right-aligned dim+italic session title, status band].
+	if len(bandLines) != 2 {
+		t.Fatalf("titled idle status-band widget must emit 2 rows, got %d: %#v", len(bandLines), bandLines)
 	}
-	if got := StripANSI(bandLines[0]); !strings.Contains(got, "⬢ Proof 1 · ◑ med") {
+	if !strings.Contains(bandLines[0], "\x1b[2;3mproof-session\x1b[23;22m") {
+		t.Errorf("idle band widget row 0 missing dim+italic session title: %q", bandLines[0])
+	}
+	if got := StripANSI(bandLines[1]); !strings.Contains(got, "⬢ Proof 1 · ◑ med") {
 		t.Errorf("statusLine.compactThinkingLevel=false not honoured via Setting hook: %q", got)
 	}
 	if installs := h.editorInstallCalls(); installs != 1 {
@@ -394,6 +429,36 @@ func TestOmpBandEditorCursorAfterGutter(t *testing.T) {
 	if strings.Contains(StripANSI(row), "────") {
 		t.Errorf("horizontal border leaked into band editor output: %q", row)
 	}
+	// Default gutter color (unset/high thinking) is accent (#00b4ff).
+	if !strings.Contains(row, "\x1b[38;2;0;180;255m╰─ \x1b[39m") {
+		t.Errorf("default gutter missing accent SGR: %q", row)
+	}
+	// Bash mode (`!` prefix) switches gutter to bashMode (#00ff88) and styles text in #e5e5e7.
+	bashRows := formatOmpBandRows(sdk.UITheme{}, []string{"!"}, nil, 80, "high")
+	if !strings.Contains(bashRows[0], "\x1b[38;2;0;255;136m╰─ \x1b[39m") {
+		t.Errorf("bash mode gutter missing readoutGreen SGR: %q", bashRows[0])
+	}
+	if !strings.Contains(bashRows[0], "\x1b[38;2;229;229;231m!\x1b[39m") {
+		t.Errorf("typed text missing resolved dark text SGR (#e5e5e7): %q", bashRows[0])
+	}
+	// Idle band widget renders right-aligned dim+italic session title above band when SessionName is set.
+	titledRows := RenderStatusBandWidget(sdk.UITheme{}, StatusLineData{
+		ModelName:      "Proof 1",
+		ModelReasoning: true,
+		ThinkingLevel:  "high",
+		Cwd:            "/tmp/omp-parity/work",
+		SessionName:    "🐚 PRINTF: Run bash printf command",
+		ContextWindow:  1_000_000,
+	}, 120)
+	if len(titledRows) != 2 {
+		t.Fatalf("titled idle status-band widget rows = %d, want 2: %#v", len(titledRows), titledRows)
+	}
+	if !strings.Contains(titledRows[0], "\x1b[2;3m🐚 PRINTF: Run bash printf command\x1b[23;22m") {
+		t.Errorf("idle session title row missing dim+italic SGR: %q", titledRows[0])
+	}
+	if w := tui.VisibleWidth(titledRows[0]); w != 120 {
+		t.Errorf("idle session title row should be right-aligned to width 120, got width %d: %q", w, StripANSI(titledRows[0]))
+	}
 }
 
 func TestOmpBandEditorAutocompletePopupFlushLeft(t *testing.T) {
@@ -460,7 +525,7 @@ func TestOmpParity_PlanModeAndErrorBanner(t *testing.T) {
 		strings.Repeat("─", 120),
 		" ✘ 400 Proof simulated provider error (type=invalid_request_error)",
 		" Dismissed when you send your next message.",
-		" π > ◑ Proof 1 > 🗺 Plan > 🗑 omp-proof10-ansi/omp/work ▶─1%",
+		" π > ◑ Proof 1 > 🗺️ Plan > 🗑️ omp-proof10-ansi/omp/work ▶─1%",
 		"128K─",
 	} {
 		if !strings.Contains(joined, want) {
@@ -668,7 +733,7 @@ func TestOmpParity_TerminalRound3Cards(t *testing.T) {
 	}
 	askView := h.renderToolView(askRID, "r3-ask", "ask", "result", nil, &askRes, false, false, false, 120)
 	askLines := assertTerminalViewInvariants(t, "r3-ask", askView, 120)
-	wantAskRow := "│  ✔ Fast" + strings.Repeat(" ", 110) + "│"
+	wantAskRow := "│  ✓ Fast" + strings.Repeat(" ", 110) + "│"
 	foundAsk := false
 	for _, l := range askLines {
 		if StripANSI(l) == wantAskRow {
@@ -691,7 +756,7 @@ func TestOmpParity_TerminalRound3Cards(t *testing.T) {
 	writeView := h.renderToolView(writeRID, "r3-write", "write", "result", writeArgs, &writeRes, false, false, false, 120)
 	writeLines := assertTerminalViewInvariants(t, "r3-write", writeView, 120)
 	wantWrite := []string{
-		"╭─── ✎ Write: 🗒 generated.txt · 3 lines ───────────────────────────────────────────────────────────────────────────────╮",
+		"╭─── ✎ Write: 🗒️ generated.txt · 3 lines ──────────────────────────────────────────────────────────────────────────────╮",
 		"│   1 needle_alpha                                                                                                     │",
 		"│   2 needle_beta                                                                                                      │",
 		"│   3                                                                                                                  │",
@@ -727,7 +792,7 @@ func TestOmpParity_TerminalRound3Cards(t *testing.T) {
 	for _, want := range []string{
 		"│ Proof subagent check.",
 		"├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤",
-		"│ ✔ ProofChild · 1 req",
+		"│ ✓ ProofChild · 1 req",
 	} {
 		if !strings.Contains(taskPlain, want) {
 			t.Errorf("task card missing %q in:\n%s", want, taskPlain)
@@ -911,7 +976,7 @@ func TestOmpParity_AuditFindings4_5_6(t *testing.T) {
 	// and re-rendering todo-card-1 returns an empty container (0 lines).
 	v2 := h.renderToolView(todoRID, "todo-card-2", "todo", "result", map[string]any{"op": "done"}, &todo2, false, false, false, 80)
 	lines2 := assertTerminalViewInvariants(t, "todo-card-2", v2, 80)
-	if !strings.Contains(StripANSI(strings.Join(lines2, "\n")), "☑ Check read card") {
+	if !strings.Contains(StripANSI(strings.Join(lines2, "\n")), "▣ Check read card") {
 		t.Fatalf("second todo card missing completed task: %v", lines2)
 	}
 	time.Sleep(15 * time.Millisecond)
@@ -1437,7 +1502,7 @@ func TestOmpParity_ForegroundSGRFixes(t *testing.T) {
 
 	const (
 		fgMuted   = "\x1b[38;2;156;163;176m"
-		fgDim     = "\x1b[38;2;107;114;128m"
+		fgDim     = "\x1b[38;2;141;148;163m"
 		fgAccent  = "\x1b[38;2;0;180;255m"
 		fgSuccess = "\x1b[38;2;0;255;136m"
 		fgPython  = "\x1b[38;2;55;118;171m"
@@ -1524,8 +1589,8 @@ func TestOmpParity_ForegroundSGRFixes(t *testing.T) {
 		map[string]any{"path": "generated.txt", "content": "needle_alpha\nneedle_beta\n"},
 		&writeRes, false, false, false, 80)
 	writeRows := assertTerminalViewInvariants(t, "fg-write", writeV, 80)
-	if !strings.Contains(writeRows[0], fgMuted+"🗒\x1b[39m"+fgMuted+" "+fgAccent+"generated.txt") {
-		t.Errorf("write header space after 🗒 not muted via wrapForeground:\n  %q", writeRows[0])
+	if !strings.Contains(writeRows[0], fgMuted+"🗒️\x1b[39m"+fgMuted+" "+fgAccent+"generated.txt") {
+		t.Errorf("write header space after 🗒️ not muted via wrapForeground:\n  %q", writeRows[0])
 	}
 	if !strings.Contains(writeRows[1], fgDim+"  1 \x1b[39mneedle_alpha") {
 		t.Errorf("write plain code body should be default fg after dim gutter, not muted:\n  %q", writeRows[1])

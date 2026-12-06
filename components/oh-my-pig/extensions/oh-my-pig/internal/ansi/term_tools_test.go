@@ -44,9 +44,9 @@ func TestRealGoToolsRenderedAtWidths20_80_200(t *testing.T) {
 			map[string]any{"path": "notes.txt"}, &readRes, false, false, false, w)
 		lines := assertTerminalViewInvariants(t, fmt.Sprintf("real-read@%d", w), v, w)
 		if w == 80 {
-			// Matches /tmp/omp-proof2/reference/ansi-omp/omp.screen.txt line 1: ` ✔ Read notes.txt`
-			if len(lines) != 1 || StripANSI(lines[0]) != " ✔ Read notes.txt" {
-				t.Errorf("collapsed read = %q, want %q", StripANSI(strings.Join(lines, "\n")), " ✔ Read notes.txt")
+			// Matches omp 19.4.7 turn_read.txt: ` ✓ Read notes.txt`
+			if len(lines) != 1 || StripANSI(lines[0]) != " ✓ Read notes.txt" {
+				t.Errorf("collapsed read = %q, want %q", StripANSI(strings.Join(lines, "\n")), " ✓ Read notes.txt")
 			}
 		}
 		// With read.toolResultPreview=false (omp default), global Ctrl+O expanded
@@ -55,8 +55,8 @@ func TestRealGoToolsRenderedAtWidths20_80_200(t *testing.T) {
 			map[string]any{"path": "notes.txt"}, &readRes, false, true, false, w)
 		expDefaultLines := assertTerminalViewInvariants(t, fmt.Sprintf("real-read-exp-default@%d", w), vExpDefault, w)
 		if w == 80 {
-			if len(expDefaultLines) != 1 || StripANSI(expDefaultLines[0]) != " ✔ Read notes.txt" {
-				t.Errorf("expanded read with preview=false = %q, want %q", StripANSI(strings.Join(expDefaultLines, "\n")), " ✔ Read notes.txt")
+			if len(expDefaultLines) != 1 || StripANSI(expDefaultLines[0]) != " ✓ Read notes.txt" {
+				t.Errorf("expanded read with preview=false = %q, want %q", StripANSI(strings.Join(expDefaultLines, "\n")), " ✓ Read notes.txt")
 			}
 		}
 		// With read.toolResultPreview=true, expanded reveals framed code cell with numbered lines.
@@ -107,7 +107,7 @@ func TestRealGoToolsRenderedAtWidths20_80_200(t *testing.T) {
 		lines := assertTerminalViewInvariants(t, fmt.Sprintf("real-write@%d", w), v, w)
 		if w == 80 {
 			joined := StripANSI(strings.Join(lines, "\n"))
-			if !strings.Contains(joined, "✎ Write: 🗒 written.txt") {
+			if !strings.Contains(joined, "✎ Write: 🗒️ written.txt") {
 				t.Errorf("write header mismatch:\n%s", joined)
 			}
 		}
@@ -130,7 +130,7 @@ func TestRealGoToolsRenderedAtWidths20_80_200(t *testing.T) {
 		lines := assertTerminalViewInvariants(t, fmt.Sprintf("real-edit@%d", w), v, w)
 		if w == 80 {
 			joined := StripANSI(strings.Join(lines, "\n"))
-			if !strings.Contains(joined, "✎ Edit: 🗒") || !strings.Contains(joined, "⟦+1/-1⟧") {
+			if !strings.Contains(joined, "✎ Edit: 🗒️") || !strings.Contains(joined, "⟦+1/-1⟧") {
 				t.Errorf("edit header mismatch:\n%s", joined)
 			}
 			if !strings.Contains(joined, "│") || !strings.Contains(joined, "status: verified") {
@@ -163,7 +163,7 @@ func TestRealGoToolsRenderedAtWidths20_80_200(t *testing.T) {
 			if !strings.Contains(joined, "alpha") || !strings.Contains(joined, "beta") {
 				t.Errorf("bash missing stdout lines:\n%s", joined)
 			}
-			if !strings.Contains(bottom, "⏱") {
+			if !strings.Contains(bottom, "⏱️") {
 				t.Errorf("bash bottom border missing wall time: %q", bottom)
 			}
 		}
@@ -244,8 +244,8 @@ func TestBashNoticeStrippingAndGoldenCards(t *testing.T) {
 	v := h.renderToolView(rid, "b1", "bash", "result", map[string]any{"command": "echo hi"}, &res, false, false, false, 120)
 	lines := assertTerminalViewInvariants(t, "bash-wall", v, 120)
 	joined := StripANSI(strings.Join(lines, "\n"))
-	if !strings.Contains(joined, "⏱ 1.2s/5.0s") {
-		t.Errorf("expected ⏱ 1.2s/5.0s in:\n%s", joined)
+	if !strings.Contains(joined, "⏱️ 1.2s/5.0s") {
+		t.Errorf("expected ⏱️ 1.2s/5.0s in:\n%s", joined)
 	}
 	if strings.Contains(joined, "Wall time: 1.23 seconds") {
 		t.Errorf("Wall time notice was not stripped:\n%s", joined)
@@ -372,8 +372,8 @@ func TestTaskEmptyResultsShowsErrorAndHeaderIcon(t *testing.T) {
 	vOk := h.renderToolView(rid, "t-ok", "task", "result", nil, &okRes, false, false, false, 100)
 	okLines := assertTerminalViewInvariants(t, "task-ok@100", vOk, 100)
 	okJoined := StripANSI(strings.Join(okLines, "\n"))
-	if !strings.Contains(okLines[0], "✔") || !strings.Contains(okLines[0], "6 agents") {
-		t.Errorf("settled task header should show ✔ and '6 agents': %q", StripANSI(okLines[0]))
+	if !strings.Contains(okLines[0], "✓") || !strings.Contains(okLines[0], "6 agents") {
+		t.Errorf("settled task header should show ✓ and '6 agents': %q", StripANSI(okLines[0]))
 	}
 	if !strings.Contains(okJoined, "Parent>Child1") || !strings.Contains(okJoined, "⟦done⟧") || !strings.Contains(okJoined, "… 2 more agents") {
 		t.Errorf("task result missing A>B id, ⟦done⟧ badge, or 4-agent collapsed cap:\n%s", okJoined)
@@ -997,7 +997,7 @@ func TestFinding17BuildersParity(t *testing.T) {
 		Content: []map[string]any{{"type": "text", "text": "raw line 1\nraw line 2"}},
 	}, false, false, false, 80)
 	wsJoined := StripANSI(strings.Join(assertTerminalViewInvariants(t, "f17-ws", vWS, 80), "\n"))
-	if !strings.Contains(wsJoined, "⚠ Response") || !strings.Contains(wsJoined, "raw line 1") {
+	if !strings.Contains(wsJoined, "▲ Response") || !strings.Contains(wsJoined, "raw line 1") {
 		t.Errorf("web_search fallback mismatch:\n%s", wsJoined)
 	}
 
@@ -1193,7 +1193,7 @@ func TestPass3M3WaitAndM4DefaultYieldParity(t *testing.T) {
 	cpLines := assertTerminalViewInvariants(t, "m4-cp", vCp, 50)
 	cpJoined := StripANSI(strings.Join(cpLines, "\n"))
 	for _, want := range []string{
-		"✔ Checkpoint",
+		"✓ Checkpoint",
 		"└ • goal: \"x\"",
 		"• list: [1, 2]",
 		"• obj: {a: 1}",

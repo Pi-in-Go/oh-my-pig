@@ -1,6 +1,8 @@
 package ohmypig
 
 import (
+	"encoding/json"
+	"os"
 	"context"
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"math"
@@ -44,6 +46,7 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/search"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/settings"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/shell"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/slashui"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/snapcompact"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/tern"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/think"
@@ -69,6 +72,7 @@ func wire() {
 		wireLineageAndIntent()
 		wireSpillAndURLs()
 		wirePlanAndDiagnostics()
+		wireSlashUI()
 	})
 }
 
@@ -652,6 +656,69 @@ func wirePlanAndDiagnostics() {
 	// follows lsp.diagnosticsOnEdit, as omp's two paths do.
 	files.SetDiagnosticsHook(lsp.DiagnosticsAfterWrite)
 	files.SetEditDiagnosticsHook(lsp.DiagnosticsAfterEdit)
+}
+
+func wireSlashUI() {
+	slashui.State = &slashui.LiveStateProvider{
+		Setting:    settings.Any,
+		ModeState:  modes.Current,
+		VibeActive: vibe.Active,
+		TodoCounts: func(ctx sdk.Context) (total, open, inProgress, done int, ok bool) {
+			enabled, phases := todo.CurrentPhases(ctx)
+			if !enabled {
+				return 0, 0, 0, 0, true
+			}
+			for _, p := range phases {
+				for _, task := range p.Tasks {
+					total++
+					switch task.Status {
+					case "in_progress":
+						inProgress++
+						open++
+					case "pending":
+						open++
+					case "completed":
+						done++
+					}
+				}
+			}
+			return total, open, inProgress, done, true
+		},
+		JobCounts: func(ctx sdk.Context) (running, recent int, ok bool) {
+			sid, err := ctx.GetSessionID()
+			if err != nil || strings.TrimSpace(sid) == "" {
+				return 0, 0, true
+			}
+			for _, j := range jobs.List(strings.TrimSpace(sid)) {
+				if j.Status() == "running" {
+					running++
+				} else {
+					recent++
+				}
+			}
+			return running, recent, true
+		},
+		ModelPresetCount: func(ctx sdk.Context) (int, bool) {
+			dir := strings.TrimSpace(settings.AgentDirForContext(ctx))
+			if dir == "" {
+				return 0, true
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "model-presets.json"))
+			if err != nil {
+				if os.IsNotExist(err) {
+					return 0, true
+				}
+				return 0, false
+			}
+			var st struct {
+				Presets map[string]any `json:"presets"`
+			}
+			if err := json.Unmarshal(data, &st); err != nil {
+				return 0, false
+			}
+			return len(st.Presets), true
+		},
+	}
 }
 
 func isInteractiveTUI(ctx sdk.Context) (ok bool) {
