@@ -97,6 +97,11 @@ var IncludeWorkspaceTree func(ctx sdk.Context) bool
 // upstream: packages/coding-agent/src/slash-commands/builtin-modes.ts:564-617
 var Skillful func(ctx sdk.Context) bool
 
+// ExtraSkills supplies additional skills (e.g. native omp drop-in and plugin
+// skills) appended after host-provided skills when not already present by name.
+// Nil by default.
+var ExtraSkills func(ctx sdk.Context, cwd string) []SkillEntry
+
 // AutoLearnInstructions returns standing auto-learn guidance for the system
 // prompt when `manage_skill` is active (`autolearn.enabled: true`), or ""
 // otherwise. Nil by default (no-op on default sessions).
@@ -1088,6 +1093,19 @@ func registerWithClock(e *sdk.Extension, now func() time.Time, envOverride []Env
 		var skills []SkillEntry
 		if Skillful == nil || Skillful(ctx) {
 			skills = skillsFromOptions(options)
+			if ExtraSkills != nil {
+				seen := make(map[string]bool, len(skills))
+				for _, s := range skills {
+					seen[s.Name] = true
+				}
+				for _, extra := range ExtraSkills(ctx, cwd) {
+					if extra.Name == "" || seen[extra.Name] {
+						continue
+					}
+					seen[extra.Name] = true
+					skills = append(skills, extra)
+				}
+			}
 		}
 		appendPrompt, _ := options["appendSystemPrompt"].(string)
 		if MemoryInstructions != nil {

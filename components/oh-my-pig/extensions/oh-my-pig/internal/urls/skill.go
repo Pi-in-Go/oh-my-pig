@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
 )
 
 // upstream: packages/coding-agent/src/internal-urls/skill-protocol.ts
@@ -36,6 +37,7 @@ var (
 	skillsMu       sync.RWMutex
 	activeSkills   []SkillEntry
 	skillsProvider func(c Context) []SkillEntry
+	extraSkillsProvider func(ctx sdk.Context) []SkillEntry
 )
 
 // SetActiveSkills installs a process-wide skill list (for tests or hosts that push loaded skills).
@@ -53,6 +55,41 @@ func SetSkillsProvider(fn func(c Context) []SkillEntry) {
 	skillsMu.Lock()
 	skillsProvider = fn
 	skillsMu.Unlock()
+}
+
+// SetExtraSkillsProvider installs a callback that supplies additional skills
+// (e.g. native omp drop-in / plugin skills) merged after host-provided skills
+// without overwriting existing skill names.
+func SetExtraSkillsProvider(fn func(ctx sdk.Context) []SkillEntry) {
+	skillsMu.Lock()
+	extraSkillsProvider = fn
+	skillsMu.Unlock()
+}
+
+func mergeExtraSkills(ctx sdk.Context, base []SkillEntry) []SkillEntry {
+	skillsMu.RLock()
+	prov := extraSkillsProvider
+	skillsMu.RUnlock()
+	if prov == nil {
+		return base
+	}
+	extra := prov(ctx)
+	if len(extra) == 0 {
+		return base
+	}
+	seen := make(map[string]bool, len(base))
+	for _, s := range base {
+		seen[s.Name] = true
+	}
+	out := append([]SkillEntry(nil), base...)
+	for _, s := range extra {
+		if s.Name == "" || seen[s.Name] {
+			continue
+		}
+		seen[s.Name] = true
+		out = append(out, s)
+	}
+	return out
 }
 
 // ResetSkillsForTests clears the active skills, session skill cache, and provider.
@@ -117,7 +154,7 @@ func resolveSkills(c Context, preferCache bool) []SkillEntry {
 		// Prefer the host session's loaded skills (from GetSystemPromptOptions,
 		// cached per session from before_agent_start if the host call fails).
 		if opts, err := c.SDK.GetSystemPromptOptions(); err == nil {
-			skills := skillEntriesFromSDK(opts.Skills)
+			skills := mergeExtraSkills(c.SDK, skillEntriesFromSDK(opts.Skills))
 			if sidErr == nil && sid != "" {
 				setSessionSkills(sid, skills)
 			}
@@ -155,9 +192,12 @@ func discoverSkills(cwd string) []SkillEntry {
 		dirs = append(dirs, abs)
 	}
 
+	ompDisabled := ompdropin.HarnessDiscoveryDisabled(nil)
 	if cwd != "" {
 		addDir(filepath.Join(cwd, ".pig", "skills"))
-		addDir(filepath.Join(cwd, ".omp", "skills"))
+		if !ompDisabled {
+			addDir(filepath.Join(cwd, ".omp", "skills"))
+		}
 		// Walk ancestors for .agents/skills (stopping at .git or filesystem root).
 		cur, err := filepath.Abs(cwd)
 		if err == nil {
@@ -180,7 +220,9 @@ func discoverSkills(cwd string) []SkillEntry {
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		addDir(filepath.Join(home, ".pig", "agent", "skills"))
-		addDir(filepath.Join(home, ".omp", "agent", "skills"))
+		if !ompDisabled {
+			addDir(filepath.Join(home, ".omp", "agent", "skills"))
+		}
 		addDir(filepath.Join(home, ".agents", "skills"))
 	}
 

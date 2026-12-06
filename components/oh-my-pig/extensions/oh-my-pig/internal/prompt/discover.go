@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
 )
 
 // SkillEntry is one skill surfaced in the <skills> section of the system prompt.
@@ -192,7 +194,7 @@ func DiscoverStickyRules(cwd, agentDir, home string) []AlwaysApplyRule {
 			rules = append(rules, AlwaysApplyRule{Name: "RULES", Content: body, Path: p})
 		}
 	}
-	if cwd != "" {
+	if cwd != "" && !ompdropin.HarnessDiscoveryDisabled(nil) {
 		if dir := findNearestProjectOmpDir(cwd, home); dir != "" {
 			p := filepath.Join(dir, "RULES.md")
 			if body := readRuleBody(p); body != "" {

@@ -103,6 +103,7 @@ func RegisterExtension(e *sdk.Extension) {
 				BaseDir:     baseDir,
 			})
 		}
+		skills = mergeExtraSkills(ctx, skills)
 		setSessionSkills(sid, skills)
 		return nil, nil
 	})

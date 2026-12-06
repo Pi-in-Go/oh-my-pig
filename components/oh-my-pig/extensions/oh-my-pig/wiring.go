@@ -35,6 +35,7 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lsp"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/memory"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/modes"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/pause"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/prediction"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/prompt"
@@ -203,6 +204,43 @@ func wireSettings() {
 	prompt.Skillful = func(ctx sdk.Context) bool {
 		return settings.Enabled(ctx, "skillful", true)
 	}
+	prompt.ExtraSkills = func(_ sdk.Context, cwd string) []prompt.SkillEntry {
+		res := ompdropin.Discover(ompdropin.DiscoverOptions{Cwd: cwd})
+		if res.Disabled || len(res.Skills) == 0 {
+			return nil
+		}
+		out := make([]prompt.SkillEntry, 0, len(res.Skills))
+		for _, s := range res.Skills {
+			out = append(out, prompt.SkillEntry{
+				Name:        s.Name,
+				Description: s.Description,
+				FilePath:    s.FilePath,
+			})
+		}
+		return out
+	}
+	urls.SetExtraSkillsProvider(func(ctx sdk.Context) []urls.SkillEntry {
+		cwd := ""
+		func() {
+			defer func() { _ = recover() }()
+			cwd = ctx.Cwd()
+		}()
+		res := ompdropin.Discover(ompdropin.DiscoverOptions{Cwd: cwd})
+		if res.Disabled || len(res.Skills) == 0 {
+			return nil
+		}
+		out := make([]urls.SkillEntry, 0, len(res.Skills))
+		for _, s := range res.Skills {
+			out = append(out, urls.SkillEntry{
+				Name:        s.Name,
+				Description: s.Description,
+				FilePath:    s.FilePath,
+				BaseDir:     s.BaseDir,
+				ContainRoot: s.ContainRoot,
+			})
+		}
+		return out
+	})
 	prompt.AutoLearnInstructions = autolearn.BuildInstructions
 	prompt.MemoryInstructions = memory.BuildMemoryPromptInstructions
 	prompt.ContextNotesInstructions = ctxnotes.BuildPromptInstructions

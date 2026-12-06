@@ -30,6 +30,7 @@ import (
 	"sync/atomic"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
 )
 
 // Provenance identifies the settings layer supplying an effective value.
@@ -826,11 +827,12 @@ func NewStore(opts StoreOptions) (*Store, error) {
 }
 
 func newBlankStore(opts StoreOptions) *Store {
+	disableOmp := opts.DisableOmpFallback || ompdropin.HarnessDiscoveryDisabled(nil)
 	return &Store{
 		sessionID:          opts.SessionID,
 		agentDir:           opts.AgentDir,
 		ompAgentDir:        opts.OmpAgentDir,
-		disableOmpFallback: opts.DisableOmpFallback,
+		disableOmpFallback: disableOmp,
 		cwd:                opts.Cwd,
 		projectTrusted:     opts.ProjectTrusted,
 		homeDir:            opts.HomeDir,
@@ -2431,6 +2433,9 @@ func AgentDirForContext(ctx sdk.Context) string {
 // ompAgentDirForContext resolves the read-only upstream omp agent directory
 // (`~/.omp/agent`) for drop-in config fallback.
 func ompAgentDirForContext() string {
+	if ompdropin.HarnessDiscoveryDisabled(nil) {
+		return ""
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return ""
@@ -2471,10 +2476,11 @@ func StoreFor(ctx sdk.Context) *Store {
 		if ended {
 			// Late call on an ended session must NEVER re-create an entry in `sessions` (T4).
 			return buildSessionStore(StoreOptions{
-				SessionID:   sessionID,
-				AgentDir:    AgentDirForContext(ctx),
-				OmpAgentDir: ompAgentDirForContext(),
-				Cwd:         safeCwd(ctx),
+				SessionID:          sessionID,
+				AgentDir:           AgentDirForContext(ctx),
+				OmpAgentDir:        ompAgentDirForContext(),
+				DisableOmpFallback: ompdropin.HarnessDiscoveryDisabled(nil),
+				Cwd:                safeCwd(ctx),
 			}, "")
 		}
 		if ok && st.store != nil {
@@ -2499,11 +2505,12 @@ func StoreFor(ctx sdk.Context) *Store {
 	}
 
 	st := buildSessionStore(StoreOptions{
-		SessionID:      sessionID,
-		AgentDir:       agentDir,
-		OmpAgentDir:    ompAgentDir,
-		Cwd:            cwd,
-		ProjectTrusted: trusted,
+		SessionID:          sessionID,
+		AgentDir:           agentDir,
+		OmpAgentDir:        ompAgentDir,
+		DisableOmpFallback: ompdropin.HarnessDiscoveryDisabled(nil),
+		Cwd:                cwd,
+		ProjectTrusted:     trusted,
 	}, parentID)
 
 	entry := &sessionState{

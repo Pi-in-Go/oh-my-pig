@@ -32,6 +32,7 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lsp"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/memory"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/modes"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/pause"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/prediction"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/prompt"
@@ -55,6 +56,7 @@ import (
 // registrars are the areas of the extension, in registration order.
 var registrars = []func(*sdk.Extension){
 	settings.Register,
+	ompdropin.Register,
 	urls.RegisterExtension,
 	toolcmd.Register,
 	prompt.Register,

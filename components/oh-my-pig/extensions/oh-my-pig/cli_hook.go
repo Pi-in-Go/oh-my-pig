@@ -11,6 +11,7 @@ import (
 	"github.com/MichaelKinsy/PiG/extensions/sdk/clihook"
 
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/relay"
 )
 
@@ -79,6 +80,9 @@ func shouldClearInteractiveScreen(h clihook.Env) bool {
 // importOmpSessions is the command line PiG parses: args, with an omp session file named by --session or
 // --fork replaced by its translation. Problems are reported on stderr and never stop the run.
 func importOmpSessions(args []string, home, cwd string, getenv func(string) string, stderr io.Writer) []string {
+	if ompdropin.HarnessDiscoveryDisabled(getenv) {
+		return args
+	}
 	var (
 		resumes    bool
 		sessionDir string

@@ -9,6 +9,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
 )
 
 //go:embed builtin-rules/*.md
@@ -201,6 +202,12 @@ func projectRuleDirs(cwd, home string) []string {
 	}
 	ceilings := projectDiscoveryCeilings(absHome)
 
+	ompDisabled := ompdropin.HarnessDiscoveryDisabled(nil)
+	relDirs := []string{".agents/rules", ".agent/rules", ".omp/rules", ".pig/rules"}
+	if ompDisabled {
+		relDirs = []string{".agents/rules", ".agent/rules", ".pig/rules"}
+	}
+
 	var dirs []string
 	cur := absCwd
 	for {
@@ -208,7 +215,7 @@ func projectRuleDirs(cwd, home string) []string {
 			break
 		}
 		if absHome == "" || !sameCleanPath(cur, absHome) {
-			for _, rel := range []string{".agents/rules", ".agent/rules", ".omp/rules", ".pig/rules"} {
+			for _, rel := range relDirs {
 				cand := filepath.Join(cur, rel)
 				if info, err := os.Stat(cand); err == nil && info.IsDir() {
 					dirs = append(dirs, cand)

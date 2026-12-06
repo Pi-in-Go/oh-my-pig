@@ -106,3 +106,29 @@ func TestAnOmpSessionFileNamedOnTheCommandLineIsOpenedAsItsTranslation(t *testin
 		t.Errorf("--session-dir: PiG opens %s, want %s", got[3], want)
 	}
 }
+
+func TestImportOmpSessionsRespectsHarnessDiscoveryDisabled(t *testing.T) {
+	for _, toggleEnv := range []string{"PIG_DISABLE_HARNESS_DISCOVERY", "OMP_DISABLE_DROPIN"} {
+		t.Run(toggleEnv, func(t *testing.T) {
+			home, cwd, _, sessionDir, _ := hookFixture(t)
+			var stderr bytes.Buffer
+			getenv := func(k string) string {
+				if k == toggleEnv {
+					return "1"
+				}
+				return ""
+			}
+			args := []string{"--continue"}
+			got := importOmpSessions(args, home, cwd, getenv, &stderr)
+			if !slices.Equal(got, args) {
+				t.Fatalf("args changed under %s=1: got %v, want %v", toggleEnv, got, args)
+			}
+			if files := sessionFiles(t, sessionDir); len(files) != 0 {
+				t.Fatalf("expected zero imported omp sessions under %s=1, got %v", toggleEnv, files)
+			}
+			if stderr.Len() != 0 {
+				t.Fatalf("expected empty stderr under %s=1, got %q", toggleEnv, stderr.String())
+			}
+		})
+	}
+}

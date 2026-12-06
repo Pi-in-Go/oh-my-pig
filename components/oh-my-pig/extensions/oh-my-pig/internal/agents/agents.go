@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
 )
 
 //go:embed prompts/agents/*.md
@@ -582,6 +583,8 @@ func DiscoverAgents(opts DiscoverOptions) DiscoveryResult {
 		ordered = append(ordered, agentDirEntry{dir: clean, source: source})
 	}
 
+	ompDisabled := ompdropin.HarnessDiscoveryDisabled(nil)
+
 	// Project agents: nearest ancestor <configDirName>/agents, then nearest .omp/agents.
 	var projectAgentsDir string
 	if cwd != "" {
@@ -589,7 +592,7 @@ func DiscoverAgents(opts DiscoverOptions) DiscoveryResult {
 			projectAgentsDir = d
 			addDir(d, SourceProject)
 		}
-		if configDirName != ".omp" {
+		if !ompDisabled && configDirName != ".omp" {
 			if d := findNearestDir(cwd, filepath.Join(".omp", "agents"), home); d != "" {
 				if projectAgentsDir == "" {
 					projectAgentsDir = d
@@ -603,7 +606,7 @@ func DiscoverAgents(opts DiscoverOptions) DiscoveryResult {
 	if agentDir != "" {
 		addDir(filepath.Join(agentDir, "agents"), SourceUser)
 	}
-	if home != "" {
+	if !ompDisabled && home != "" {
 		addDir(filepath.Join(home, ".omp", "agent", "agents"), SourceUser)
 	}
 
