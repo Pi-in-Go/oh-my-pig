@@ -33,3 +33,9 @@ slots:
 discovery:
   extensions: [user, workspace]
   skills: [user, workspace]
+# Match omp's inline flow (composer sits directly below the welcome banner, not pinned
+# to the bottom of an alt-screen void) and suppress verbose [Context]/[Skills]/[Extensions]
+# resource dumps while keeping the welcome header visible.
+settings:
+  tuiMode: regular
+  quietStartup: header
