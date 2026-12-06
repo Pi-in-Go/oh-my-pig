@@ -640,15 +640,13 @@ func isHorizontalBorderRow(line string) bool {
 	return hasDash
 }
 
-// renderOmpBandRows transforms PiG's stock editor rows (from `e.Editor.Render`)
-// into omp's unboxed `╰─ ` prompt, preserving both the inverse fake cursor and
-// `\x1b_pi:c\x07` hardware cursor marker strictly after the `╰─ ` gutter.
-func renderOmpBandRows(theme sdk.UITheme, lines []string, width int) []string {
-	// Locate top and bottom border rows emitted by tui.Editor.Render:
-	//   lines[0]            = top border (`────`)
-	//   lines[1..botIdx-1]  = visible editor content rows
-	//   lines[botIdx]       = bottom border (`────`)
-	//   lines[botIdx+1..]   = optional slash/file autocomplete popup rows
+// splitEditorFrame splits PiG's stock editor rows (`e.Editor.Render`) into:
+//   - content: visible editor content rows between top and bottom borders
+//   - popup:   optional slash/file autocomplete popup rows after bottom border
+func splitEditorFrame(lines []string) (content, popup []string) {
+	if len(lines) == 0 {
+		return nil, nil
+	}
 	startIdx := 0
 	if isHorizontalBorderRow(lines[0]) {
 		startIdx = 1
@@ -660,7 +658,25 @@ func renderOmpBandRows(theme sdk.UITheme, lines []string, width int) []string {
 			break
 		}
 	}
+	content = lines[startIdx:botIdx]
+	if botIdx+1 < len(lines) {
+		popup = lines[botIdx+1:]
+	}
+	return content, popup
+}
 
+// renderOmpBandRows transforms PiG's stock editor rows (from `e.Editor.Render`)
+// into omp's unboxed `╰─ ` prompt, preserving both the inverse fake cursor and
+// `\x1b_pi:c\x07` hardware cursor marker strictly after the `╰─ ` gutter.
+// Any autocomplete popup rows below the bottom border are rendered flush-left
+// at full width (without the 3-space continuation indent) so a right-edge
+// scrollbar sits flush against column `width`.
+func renderOmpBandRows(theme sdk.UITheme, lines []string, width int) []string {
+	content, popup := splitEditorFrame(lines)
+	return formatOmpBandRows(theme, content, popup, width)
+}
+
+func formatOmpBandRows(theme sdk.UITheme, content, popup []string, width int) []string {
 	p := paletteFromTheme(theme)
 	gutter := "╰─ "
 	if !noColorActive() {
@@ -671,22 +687,23 @@ func renderOmpBandRows(theme sdk.UITheme, lines []string, width int) []string {
 	// Keep the hardware cursor marker (`\x1b_pi:c\x07`) and fake cursor strictly
 	// after the gutter prefix; strip any stray carriage returns before joining so
 	// the cursor can never jump back onto `╰` or `─`.
-	out := make([]string, 0, len(lines))
-	for i := startIdx; i < botIdx; i++ {
+	out := make([]string, 0, len(content)+len(popup))
+	for i, line := range content {
 		prefix := cont
-		if i == startIdx {
+		if i == 0 {
 			prefix = gutter
 		}
-		row := strings.ReplaceAll(lines[i], "\r", "")
+		row := strings.ReplaceAll(line, "\r", "")
 		out = append(out, clampRow(prefix+row, width))
 	}
 	if len(out) == 0 {
 		out = append(out, clampRow(gutter, width))
 	}
-	// Preserve any autocomplete popup rows below the prompt verbatim (indented to match).
-	for i := botIdx + 1; i < len(lines); i++ {
-		row := strings.ReplaceAll(lines[i], "\r", "")
-		out = append(out, clampRow(cont+row, width))
+	// Render autocomplete popup rows flush-left at full width (like omp) so
+	// right-edge scrollbars align flush with column `width`.
+	for _, line := range popup {
+		row := strings.ReplaceAll(line, "\r", "")
+		out = append(out, clampRow(row, width))
 	}
 	return out
 }
@@ -702,5 +719,16 @@ func (e *ompBandEditor) Render(width int) ([]string, error) {
 	if err != nil || len(lines) == 0 {
 		return lines, err
 	}
-	return renderOmpBandRows(e.ctx.UITheme(), lines, width), nil
+	content, popup := splitEditorFrame(lines)
+	if len(popup) > 0 {
+		// Re-render at full terminal width solely to obtain full-width
+		// autocomplete popup rows so right-edge scrollbars sit flush at
+		// column `width`.
+		if fullLines, fullErr := e.Editor.Render(width); fullErr == nil {
+			if _, fullPopup := splitEditorFrame(fullLines); len(fullPopup) > 0 {
+				popup = fullPopup
+			}
+		}
+	}
+	return formatOmpBandRows(e.ctx.UITheme(), content, popup, width), nil
 }

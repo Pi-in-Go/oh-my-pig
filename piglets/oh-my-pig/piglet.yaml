@@ -40,3 +40,6 @@ settings:
   tuiMode: regular
   quietStartup: header
   startupNoticeStyle: framed
+  autocompleteStyle: modern
+  autocompleteMaxVisible: 10
+  clearOnStart: true

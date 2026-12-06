@@ -396,6 +396,43 @@ func TestOmpBandEditorCursorAfterGutter(t *testing.T) {
 	}
 }
 
+func TestOmpBandEditorAutocompletePopupFlushLeft(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	const (
+		cursorMarker    = "\x1b_pi:c\x07"
+		fakeCursorSpace = "\x1b_pi:fc\x07 \x1b_pi:/fc\x07"
+		width           = 40
+	)
+	popupRow1 := "› /help        Show help               ┃"
+	popupRow2 := "  /quit        Exit                    │"
+	stock := []string{
+		strings.Repeat("─", width),
+		"/" + cursorMarker + fakeCursorSpace,
+		strings.Repeat("─", width),
+		popupRow1,
+		popupRow2,
+	}
+	rows := renderOmpBandRows(sdk.UITheme{}, stock, width)
+	if len(rows) != 3 {
+		t.Fatalf("expected 1 prompt row + 2 popup rows, got %d: %q", len(rows), rows)
+	}
+	// Prompt row keeps cursor strictly after `╰─ `.
+	markerIdx := strings.Index(rows[0], cursorMarker)
+	if markerIdx < 0 {
+		t.Fatalf("hardware cursor marker missing from prompt row: %q", rows[0])
+	}
+	if col := tui.VisibleWidth(rows[0][:markerIdx]); col != 4 {
+		t.Errorf("cursor column = %d, want 4 (after \"╰─ /\")", col)
+	}
+	// Popup rows are flush-left (no 3-space indent) and right-edge scrollbar sits at column `width`.
+	for i, want := range []string{popupRow1, popupRow2} {
+		got := StripANSI(rows[i+1])
+		if got != want {
+			t.Errorf("popup row %d = %q (len=%d), want %q (len=%d)", i, got, tui.VisibleWidth(got), want, tui.VisibleWidth(want))
+		}
+	}
+}
+
 // TestOmpParity_PlanModeAndErrorBanner verifies Round 2 terminal fixes against
 // omp's captured outputs in `/tmp/omp-proof10-ansi/omp.snap.plan.txt`:
 //   - Plan mode renders `🗺 Plan` in the status band (`π > ◑ Proof 1 > 🗺 Plan > 🗑 ...`).
