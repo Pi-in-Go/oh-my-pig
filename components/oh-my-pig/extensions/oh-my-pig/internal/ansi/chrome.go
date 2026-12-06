@@ -453,6 +453,55 @@ func welcomeAnsiRGB(r, g, b uint8, isBg, trueColor bool) string {
 	return tui.ForegroundAnsi(c, mode)
 }
 
+// ompGradientStops and ompGradientRamp256 mirror omp's diagonal welcome-logo
+// gradient (`packages/tui/src/prompt/welcome.ts:464-471`):
+// magenta #F84FCC → purple #9362F4 → cyan #00DBE4.
+var ompGradientStops = [3][3]float64{
+	{248, 79, 204}, // #F84FCC
+	{147, 98, 244}, // #9362F4
+	{0, 219, 228},  // #00DBE4
+}
+
+var ompGradientRamp256 = [7]int{206, 170, 134, 99, 69, 74, 44}
+
+// ompPiGradientSGR returns the foreground (isBg=false) or background (isBg=true)
+// SGR escape for a π pixel at (x, y) on the 24×22 mashup canvas using omp's
+// diagonal magenta → purple → cyan gradient.
+func ompPiGradientSGR(x, y int, isBg, trueColor bool) string {
+	t := (float64(x)/float64(brand.CanvasWidth-1) + float64(y)/float64(brand.CanvasHeight-1)) / 2.0
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	if trueColor {
+		seg := t * float64(len(ompGradientStops)-1)
+		i := int(math.Floor(seg))
+		if i > len(ompGradientStops)-2 {
+			i = len(ompGradientStops) - 2
+		}
+		f := seg - float64(i)
+		a, b := ompGradientStops[i], ompGradientStops[i+1]
+		r := uint8(math.Round(a[0] + (b[0]-a[0])*f))
+		g := uint8(math.Round(a[1] + (b[1]-a[1])*f))
+		bl := uint8(math.Round(a[2] + (b[2]-a[2])*f))
+		if isBg {
+			return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", r, g, bl)
+		}
+		return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", r, g, bl)
+	}
+	idx := int(math.Floor(t*float64(len(ompGradientRamp256)-1) + 0.5))
+	if idx < 0 {
+		idx = 0
+	} else if idx >= len(ompGradientRamp256) {
+		idx = len(ompGradientRamp256) - 1
+	}
+	if isBg {
+		return fmt.Sprintf("\x1b[48;5;%dm", ompGradientRamp256[idx])
+	}
+	return fmt.Sprintf("\x1b[38;5;%dm", ompGradientRamp256[idx])
+}
+
 // mashupLogoHalfBlocks renders oh-my-pig's 24×22 pixel-art mashup (Candidate 3)
 // as 11 rows of 24 terminal cells using Unicode half-block characters (`▀`, `▄`, `█`)
 // so two art-pixel rows pack into each terminal row.
@@ -462,13 +511,15 @@ func welcomeAnsiRGB(r, g, b uint8, isBg, trueColor bool) string {
 //     #18151d, body/inner-ear #48a381, highlight #64be9e, snout #32775e,
 //     blush #82dbba, eye whites #fefefe), foreground = upper pixel and
 //     background = lower pixel on each half-block cell.
-//   - π gate: flat #EEDAAD (omp's dark-theme cream) on dark/unspecified themes,
-//     or flat #1B1C20 on light themes.
+//   - π gate: omp's diagonal magenta → purple → cyan gradient
+//     (`#F84FCC` → `#9362F4` → `#00DBE4` in truecolor, xterm-256 ramp
+//     `206, 170, 134, 99, 69, 74, 44` in 256-color mode).
 //   - Truecolor terminals emit 24-bit SGR (38;2 / 48;2); 256-color terminals
 //     (and 16-color terminals, which PiG's UITheme reports as "256color") map
-//     every pixel through PiG SDK's tui.ForegroundAnsi/BackgroundAnsi xterm-256
-//     quantiser (38;5 / 48;5); when NO_COLOR is set (noColor=true), the same
-//     half-block silhouette is drawn with no SGR colour sequences at all.
+//     pig pixels through PiG SDK's tui.ForegroundAnsi/BackgroundAnsi xterm-256
+//     quantiser and π pixels through omp's 256-color gradient ramp (38;5 / 48;5);
+//     when NO_COLOR is set (noColor=true), the same half-block silhouette is
+//     drawn with no SGR colour sequences at all.
 //
 // Transparent pixels leave the terminal background untouched; each coloured cell
 // resets cleanly.
@@ -477,6 +528,16 @@ func mashupLogoHalfBlocks(head brand.Head, piHex string, trueColor, noColor bool
 	var grid [brand.CanvasHeight][brand.CanvasWidth]string
 	for _, p := range pixels {
 		grid[p.Y][p.X] = p.Color
+	}
+	isPiPixel := func(c string) bool {
+		return c == piHex || c == brand.PiDarkHex || c == brand.PiLightHex || c == brand.PiColorToken
+	}
+	pixelSGR := func(c string, x, y int, isBg bool) string {
+		if isPiPixel(c) {
+			return ompPiGradientSGR(x, y, isBg, trueColor)
+		}
+		r, g, bl, _ := brand.ParseHexRGB(c)
+		return welcomeAnsiRGB(r, g, bl, isBg, trueColor)
 	}
 	rows := make([]string, welcomeLogoRows)
 	for row := range welcomeLogoRows {
@@ -503,27 +564,30 @@ func mashupLogoHalfBlocks(head brand.Head, piHex string, trueColor, noColor bool
 			case tc == "" && bc == "":
 				b.WriteByte(' ')
 			case tc != "" && bc == "":
-				r, g, bl, _ := brand.ParseHexRGB(tc)
-				b.WriteString(welcomeAnsiRGB(r, g, bl, false, trueColor))
+				b.WriteString(pixelSGR(tc, x, topY, false))
 				b.WriteRune('▀')
 				b.WriteString("\x1b[0m")
 			case tc == "" && bc != "":
-				r, g, bl, _ := brand.ParseHexRGB(bc)
-				b.WriteString(welcomeAnsiRGB(r, g, bl, false, trueColor))
+				b.WriteString(pixelSGR(bc, x, botY, false))
 				b.WriteRune('▄')
 				b.WriteString("\x1b[0m")
-			case tc == bc:
-				r, g, bl, _ := brand.ParseHexRGB(tc)
-				b.WriteString(welcomeAnsiRGB(r, g, bl, false, trueColor))
+			case tc == bc && !isPiPixel(tc):
+				b.WriteString(pixelSGR(tc, x, topY, false))
 				b.WriteRune('█')
 				b.WriteString("\x1b[0m")
 			default:
-				tr, tg, tb, _ := brand.ParseHexRGB(tc)
-				br, bg, bb, _ := brand.ParseHexRGB(bc)
-				b.WriteString(welcomeAnsiRGB(tr, tg, tb, false, trueColor))
-				b.WriteString(welcomeAnsiRGB(br, bg, bb, true, trueColor))
-				b.WriteRune('▀')
-				b.WriteString("\x1b[0m")
+				topFG := pixelSGR(tc, x, topY, false)
+				botFG := pixelSGR(bc, x, botY, false)
+				if topFG == botFG {
+					b.WriteString(topFG)
+					b.WriteRune('█')
+					b.WriteString("\x1b[0m")
+				} else {
+					b.WriteString(topFG)
+					b.WriteString(pixelSGR(bc, x, botY, true))
+					b.WriteRune('▀')
+					b.WriteString("\x1b[0m")
+				}
 			}
 		}
 		rows[row] = b.String()

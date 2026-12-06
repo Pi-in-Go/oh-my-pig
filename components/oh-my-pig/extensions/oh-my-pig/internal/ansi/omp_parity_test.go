@@ -361,6 +361,41 @@ func TestOmpBandEditorStripsBordersAndShowsSubBadge(t *testing.T) {
 	}
 }
 
+func TestOmpBandEditorCursorAfterGutter(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	const (
+		cursorMarker    = "\x1b_pi:c\x07"
+		fakeCursorSpace = "\x1b_pi:fc\x07 \x1b_pi:/fc\x07"
+	)
+	stock := []string{
+		"────────────────────────────────────────────────────────────",
+		cursorMarker + fakeCursorSpace + strings.Repeat(" ", 50),
+		"────────────────────────────────────────────────────────────",
+	}
+	rows := renderOmpBandRows(sdk.UITheme{}, stock, 80)
+	if len(rows) != 1 {
+		t.Fatalf("expected 1 unboxed prompt row, got %d: %q", len(rows), rows)
+	}
+	row := rows[0]
+	markerIdx := strings.Index(row, cursorMarker)
+	if markerIdx < 0 {
+		t.Fatalf("hardware cursor marker missing from prompt row: %q", row)
+	}
+	beforeMarker := row[:markerIdx]
+	if plainBefore := StripANSI(beforeMarker); plainBefore != "╰─ " {
+		t.Errorf("text before cursor marker = %q, want %q", plainBefore, "╰─ ")
+	}
+	if col := tui.VisibleWidth(beforeMarker); col != 3 {
+		t.Errorf("cursor column = %d, want 3 (strictly after \"╰─ \")", col)
+	}
+	if fakeIdx := strings.Index(row, fakeCursorSpace); fakeIdx < markerIdx {
+		t.Errorf("fake cursor at %d precedes hardware cursor marker at %d in %q", fakeIdx, markerIdx, row)
+	}
+	if strings.Contains(StripANSI(row), "────") {
+		t.Errorf("horizontal border leaked into band editor output: %q", row)
+	}
+}
+
 // TestOmpParity_PlanModeAndErrorBanner verifies Round 2 terminal fixes against
 // omp's captured outputs in `/tmp/omp-proof10-ansi/omp.snap.plan.txt`:
 //   - Plan mode renders `🗺 Plan` in the status band (`π > ◑ Proof 1 > 🗺 Plan > 🗑 ...`).
@@ -516,15 +551,21 @@ func TestOmpParity_WelcomeBannerVersionAndTips(t *testing.T) {
 func TestWelcomeBannerTrueColorAndNoColor(t *testing.T) {
 	// Truecolor case (NO_COLOR unset): pig head uses pig-default palette in
 	// half-block FG (top pixel) + BG (bottom pixel) SGR sequences, and π uses
-	// flat dark-theme cream #EEDAAD (238;218;173).
+	// omp's diagonal magenta (#F84FCC) → purple (#9362F4) → cyan (#00DBE4)
+	// gradient across the 24×22 canvas (never flat #EEDAAD).
 	t.Setenv("NO_COLOR", "")
 	lines := RenderWelcomeLines(sdk.UITheme{}, "v0.1.0", 120, 0)
 	joined := strings.Join(lines, "\n")
+	if strings.Contains(joined, "\x1b[38;2;238;218;173m") {
+		t.Errorf("truecolor welcome banner still emitted flat #EEDAAD on π instead of omp diagonal gradient")
+	}
 	for _, want := range []struct {
 		label string
 		seq   string
 	}{
-		{"pi cream #EEDAAD fg", "\x1b[38;2;238;218;173m"},
+		{"pi diagonal gradient magenta-side (x=0, y=9)", ompPiGradientSGR(0, 9, false, true)},
+		{"pi diagonal gradient purple-mid (x=9, y=14)", ompPiGradientSGR(9, 14, false, true)},
+		{"pi diagonal gradient cyan-side (x=17, y=21)", ompPiGradientSGR(17, 21, true, true)},
 		{"pig outline #18151d fg", "\x1b[38;2;24;21;29m"},
 		{"pig body #48a381 fg", "\x1b[38;2;72;163;129m"},
 		{"pig body #48a381 bg (lower pixel)", "\x1b[48;2;72;163;129m"},
@@ -538,11 +579,14 @@ func TestWelcomeBannerTrueColorAndNoColor(t *testing.T) {
 		}
 	}
 
-	// 256-color fallback helper emits 38;5 / 48;5 indexed sequences and no 38;2 / 48;2.
+	// 256-color fallback emits omp's GRADIENT_RAMP_256 (38;5 / 48;5) and no 38;2 / 48;2.
 	rows256 := mashupLogoHalfBlocks(brand.DefaultHead(), brand.PiDarkHex, false, false)
 	joined256 := strings.Join(rows256, "\n")
 	if !strings.Contains(joined256, "\x1b[38;5;") || !strings.Contains(joined256, "\x1b[48;5;") {
 		t.Errorf("256color mashup logo missing 38;5 / 48;5 indexed sequences")
+	}
+	if !strings.Contains(joined256, ompPiGradientSGR(0, 9, false, false)) || !strings.Contains(joined256, ompPiGradientSGR(17, 21, true, false)) {
+		t.Errorf("256color mashup logo missing omp GRADIENT_RAMP_256 indices")
 	}
 	if strings.Contains(joined256, "\x1b[38;2;") || strings.Contains(joined256, "\x1b[48;2;") {
 		t.Errorf("256color mashup logo unexpectedly emitted truecolor 38;2 / 48;2")

@@ -640,18 +640,10 @@ func isHorizontalBorderRow(line string) bool {
 	return hasDash
 }
 
-// Render transforms PiG's stock editor rows into omp's unboxed `╰─ ` prompt.
-func (e *ompBandEditor) Render(width int) ([]string, error) {
-	const gutterWidth = 3 // "╰─ "
-	innerW := width - gutterWidth
-	if innerW < 4 {
-		return e.Editor.Render(width)
-	}
-	lines, err := e.Editor.Render(innerW)
-	if err != nil || len(lines) == 0 {
-		return lines, err
-	}
-
+// renderOmpBandRows transforms PiG's stock editor rows (from `e.Editor.Render`)
+// into omp's unboxed `╰─ ` prompt, preserving both the inverse fake cursor and
+// `\x1b_pi:c\x07` hardware cursor marker strictly after the `╰─ ` gutter.
+func renderOmpBandRows(theme sdk.UITheme, lines []string, width int) []string {
 	// Locate top and bottom border rows emitted by tui.Editor.Render:
 	//   lines[0]            = top border (`────`)
 	//   lines[1..botIdx-1]  = visible editor content rows
@@ -669,27 +661,46 @@ func (e *ompBandEditor) Render(width int) ([]string, error) {
 		}
 	}
 
-	p := paletteFromTheme(e.ctx.UITheme())
+	p := paletteFromTheme(theme)
 	gutter := "╰─ "
 	if !noColorActive() {
 		gutter = p.fg("dim", "╰─ ")
 	}
 	cont := "   "
 
+	// Keep the hardware cursor marker (`\x1b_pi:c\x07`) and fake cursor strictly
+	// after the gutter prefix; strip any stray carriage returns before joining so
+	// the cursor can never jump back onto `╰` or `─`.
 	out := make([]string, 0, len(lines))
 	for i := startIdx; i < botIdx; i++ {
 		prefix := cont
 		if i == startIdx {
 			prefix = gutter
 		}
-		out = append(out, clampRow(prefix+lines[i], width))
+		row := strings.ReplaceAll(lines[i], "\r", "")
+		out = append(out, clampRow(prefix+row, width))
 	}
 	if len(out) == 0 {
 		out = append(out, clampRow(gutter, width))
 	}
 	// Preserve any autocomplete popup rows below the prompt verbatim (indented to match).
 	for i := botIdx + 1; i < len(lines); i++ {
-		out = append(out, clampRow(cont+lines[i], width))
+		row := strings.ReplaceAll(lines[i], "\r", "")
+		out = append(out, clampRow(cont+row, width))
 	}
-	return out, nil
+	return out
+}
+
+// Render transforms PiG's stock editor rows into omp's unboxed `╰─ ` prompt.
+func (e *ompBandEditor) Render(width int) ([]string, error) {
+	const gutterWidth = 3 // "╰─ "
+	innerW := width - gutterWidth
+	if innerW < 4 {
+		return e.Editor.Render(width)
+	}
+	lines, err := e.Editor.Render(innerW)
+	if err != nil || len(lines) == 0 {
+		return lines, err
+	}
+	return renderOmpBandRows(e.ctx.UITheme(), lines, width), nil
 }
