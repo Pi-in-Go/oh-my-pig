@@ -3,13 +3,15 @@
 // <cwd>/.mcp.json, and omp/claude plugins; plus plugin and ~/.omp/agent/skills /
 // <cwd>/.omp/skills skill discovery.
 //
-// All native harness discovery can be cleanly disabled by setting
-// PIG_DISABLE_HARNESS_DISCOVERY=1 or OMP_DISABLE_DROPIN=1 (also accepting
-// "true" or "yes", case-insensitive).
+// All native harness discovery can be configured via `"harnessDiscovery"` in
+// `<agentDir>/settings.json` or `<cwd>/.pig/settings.json` (project overrides
+// global), or overridden by setting PIG_DISABLE_HARNESS_DISCOVERY /
+// OMP_DISABLE_DROPIN.
 package ompdropin
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,27 +28,203 @@ const (
 	EnvDisableHarnessDiscovery = "PIG_DISABLE_HARNESS_DISCOVERY"
 	// EnvDisableOmpDropIn is the omp-specific drop-in opt-out toggle.
 	EnvDisableOmpDropIn = "OMP_DISABLE_DROPIN"
+
+	harnessDiscoverySettingKey = "harnessDiscovery"
 )
 
+type discoveryDecision struct {
+	disabled bool
+	source   string
+}
+
 // HarnessDiscoveryDisabled reports whether native omp drop-in discovery is
-// disabled via PIG_DISABLE_HARNESS_DISCOVERY or OMP_DISABLE_DROPIN being set
-// to "1", "true", or "yes" (case-insensitive, surrounding whitespace ignored).
-// When getenv is nil, os.Getenv is used.
+// disabled using the current working directory, default PiG agent directory,
+// and environment variables. When getenv is nil, os.Getenv is used.
 func HarnessDiscoveryDisabled(getenv func(string) string) bool {
+	cwd, _ := os.Getwd()
+	return HarnessDiscoveryDisabledFor(cwd, "", getenv)
+}
+
+// HarnessDiscoveryDisabledFor reports whether native omp drop-in discovery is
+// disabled for the given cwd, agentDir, and getenv function.
+//
+// Precedence:
+//  1. Env vars (PIG_DISABLE_HARNESS_DISCOVERY, OMP_DISABLE_DROPIN):
+//     truthy ("1"/"true"/"yes") -> disabled; falsy ("0"/"false"/"no") -> enabled.
+//  2. Project <cwd>/.pig/settings.json "harnessDiscovery" (if present as bool):
+//     false -> disabled, true -> enabled.
+//  3. Global <agentDir>/settings.json "harnessDiscovery" (if present as bool):
+//     false -> disabled, true -> enabled.
+//  4. Default -> enabled (returns false).
+func HarnessDiscoveryDisabledFor(cwd, agentDir string, getenv func(string) string) bool {
+	return resolveDiscoveryDecision(cwd, agentDir, getenv).disabled
+}
+
+func resolveDiscoveryDecision(cwd, agentDir string, getenv func(string) string) discoveryDecision {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	return isTruthyToggle(getenv(EnvDisableHarnessDiscovery)) ||
-		isTruthyToggle(getenv(EnvDisableOmpDropIn))
+
+	// 1. Environment variables (highest precedence).
+	// Check both env vars: any truthy value disables; otherwise any explicit
+	// falsy value enables (overrides settings.json).
+	var envFalsyName string
+	for _, name := range []string{EnvDisableHarnessDiscovery, EnvDisableOmpDropIn} {
+		if val, ok := parseEnvBoolToggle(getenv(name)); ok {
+			if val {
+				return discoveryDecision{disabled: true, source: "env (" + name + ")"}
+			}
+			if envFalsyName == "" {
+				envFalsyName = name
+			}
+		}
+	}
+	if envFalsyName != "" {
+		return discoveryDecision{disabled: false, source: "env (" + envFalsyName + ")"}
+	}
+
+	// 2. Project <cwd>/.pig/settings.json.
+	if cwd != "" {
+		projPath := filepath.Join(cwd, ".pig", "settings.json")
+		if enabled, ok := readHarnessDiscoverySetting(projPath); ok {
+			return discoveryDecision{
+				disabled: !enabled,
+				source:   "project settings.json (" + projPath + ")",
+			}
+		}
+	}
+
+	// 3. Global <agentDir>/settings.json.
+	resolvedAgentDir := agentDir
+	if strings.TrimSpace(resolvedAgentDir) == "" {
+		resolvedAgentDir = resolveDefaultAgentDir(getenv)
+	}
+	if resolvedAgentDir != "" {
+		globalPath := filepath.Join(resolvedAgentDir, "settings.json")
+		if enabled, ok := readHarnessDiscoverySetting(globalPath); ok {
+			return discoveryDecision{
+				disabled: !enabled,
+				source:   "global settings.json (" + globalPath + ")",
+			}
+		}
+	}
+
+	// 4. Default: enabled.
+	return discoveryDecision{disabled: false, source: "default"}
 }
 
-func isTruthyToggle(raw string) bool {
+func parseEnvBoolToggle(raw string) (val bool, set bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "1", "true", "yes":
-		return true
+		return true, true
+	case "0", "false", "no":
+		return false, true
 	default:
-		return false
+		return false, false
 	}
+}
+
+func readHarnessDiscoverySetting(path string) (enabled bool, ok bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false, false
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return false, false
+	}
+	raw, exists := obj[harnessDiscoverySettingKey]
+	if !exists {
+		return false, false
+	}
+	b, isBool := raw.(bool)
+	if !isBool {
+		return false, false
+	}
+	return b, true
+}
+
+func resolveDefaultAgentDir(getenv func(string) string) string {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if v := strings.TrimSpace(getenv("PIG_CODING_AGENT_DIR")); v != "" {
+		return v
+	}
+	if dir, err := sdk.AgentDir(); err == nil && strings.TrimSpace(dir) != "" {
+		return strings.TrimSpace(dir)
+	}
+	if v := strings.TrimSpace(getenv("PIG_HOME")); v != "" {
+		return filepath.Join(v, "agent")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".pig", "agent")
+}
+
+// SetHarnessDiscoverySetting reads the existing JSON file at path (if any),
+// preserves all other top-level keys, sets "harnessDiscovery" to enabled, and
+// writes the file atomically with mode 0600.
+func SetHarnessDiscoverySetting(path string, enabled bool) error {
+	if strings.TrimSpace(path) == "" {
+		return fmt.Errorf("settings path is empty")
+	}
+	obj := map[string]any{}
+	if data, err := os.ReadFile(path); err == nil {
+		trimmed := strings.TrimSpace(string(data))
+		if trimmed != "" {
+			if err := json.Unmarshal(data, &obj); err != nil {
+				return fmt.Errorf("parse %s: %w", path, err)
+			}
+			if obj == nil {
+				obj = map[string]any{}
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+
+	obj[harnessDiscoverySettingKey] = enabled
+	encoded, err := json.MarshalIndent(obj, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode settings JSON: %w", err)
+	}
+	encoded = append(encoded, '\n')
+
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create settings dir %s: %w", dir, err)
+	}
+
+	tmp, err := os.CreateTemp(dir, ".settings-*.json.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp settings file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp settings file: %w", err)
+	}
+	if _, err := tmp.Write(encoded); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp settings file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp settings file: %w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	cleanup = false
+	return nil
 }
 
 // DiscoveredMCPServer is one MCP server discovered from native omp config or
@@ -85,19 +263,16 @@ type DiscoveryResult struct {
 
 // DiscoverOptions overrides paths and environment for Discover.
 type DiscoverOptions struct {
-	Home   string
-	Cwd    string
-	Getenv func(string) string
+	Home     string
+	Cwd      string
+	AgentDir string
+	Getenv   func(string) string
 }
 
 // Discover scans native omp MCP config files, plugin manifests, and skill
-// directories. If HarnessDiscoveryDisabled(opts.Getenv) is true, it returns an
-// empty result with Disabled: true without touching the filesystem.
+// directories. If HarnessDiscoveryDisabledFor is true, it returns an empty
+// result with Disabled: true without touching the filesystem.
 func Discover(opts DiscoverOptions) DiscoveryResult {
-	if HarnessDiscoveryDisabled(opts.Getenv) {
-		return DiscoveryResult{Disabled: true}
-	}
-
 	home := opts.Home
 	if home == "" {
 		home, _ = os.UserHomeDir()
@@ -108,7 +283,17 @@ func Discover(opts DiscoverOptions) DiscoveryResult {
 			cwd = abs
 		}
 	}
+	agentDir := opts.AgentDir
+	if agentDir == "" && opts.Home != "" {
+		agentDir = filepath.Join(opts.Home, ".pig", "agent")
+	}
+	if HarnessDiscoveryDisabledFor(cwd, agentDir, opts.Getenv) {
+		return DiscoveryResult{Disabled: true}
+	}
+	return discoverUnchecked(home, cwd)
+}
 
+func discoverUnchecked(home, cwd string) DiscoveryResult {
 	plugins := discoverPlugins(home, cwd)
 
 	// MCP server precedence (higher wins on name collision):
@@ -255,8 +440,7 @@ func releaseSession(sessionID string) {
 // Register wires native omp drop-in discovery into the extension lifecycle.
 // On session_start, discovered native omp MCP servers are registered with PiG
 // via ctx.RegisterMcpServer (skipping any name already registered by PiG or
-// another extension). When HarnessDiscoveryDisabled is true, nothing is
-// discovered or registered.
+// another extension). It also registers the /dropin slash command.
 func Register(e *sdk.Extension) {
 	lifecycle.OnEnd("ompdropin", releaseSession)
 	if e == nil {
@@ -266,6 +450,125 @@ func Register(e *sdk.Extension) {
 		_, _ = BridgeSessionMCP(ctx)
 		return nil, nil
 	})
+	e.RegisterCommand("dropin", sdk.CommandOptions{
+		Description: "Inspect or toggle native omp drop-in discovery (status|on|off [--project])",
+		GetArgumentCompletions: func(prefix string) ([]sdk.AutocompleteItem, error) {
+			candidates := []sdk.AutocompleteItem{
+				{Value: "status", Label: "status", Description: "Show effective discovery status and discovered omp MCP servers and skills"},
+				{Value: "on", Label: "on", Description: "Enable native harness discovery in global settings.json"},
+				{Value: "off", Label: "off", Description: "Disable native harness discovery in global settings.json"},
+				{Value: "on --project", Label: "on --project", Description: "Enable native harness discovery in <cwd>/.pig/settings.json"},
+				{Value: "off --project", Label: "off --project", Description: "Disable native harness discovery in <cwd>/.pig/settings.json"},
+			}
+			lower := strings.ToLower(strings.TrimSpace(prefix))
+			var out []sdk.AutocompleteItem
+			for _, item := range candidates {
+				if lower == "" || strings.HasPrefix(strings.ToLower(item.Value), lower) {
+					out = append(out, item)
+				}
+			}
+			return out, nil
+		},
+		Handler: handleDropInCommand,
+	})
+}
+
+func handleDropInCommand(ctx sdk.Context, args string) error {
+	cwd := contextCwd(ctx)
+	agentDir := resolveDefaultAgentDir(nil)
+	home, _ := os.UserHomeDir()
+
+	fields := strings.Fields(strings.TrimSpace(args))
+	sub := "status"
+	projectScope := false
+	if len(fields) > 0 {
+		sub = strings.ToLower(fields[0])
+		for _, f := range fields[1:] {
+			switch strings.ToLower(f) {
+			case "--project", "-p":
+				projectScope = true
+			default:
+				ctx.Notify(fmt.Sprintf("Unknown /dropin flag %q. Usage: /dropin [status|on|off] [--project]", f), "warning")
+				return nil
+			}
+		}
+	}
+
+	switch sub {
+	case "", "status":
+		decision := resolveDiscoveryDecision(cwd, agentDir, nil)
+		state := "enabled"
+		if decision.disabled {
+			state = "disabled"
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "Native omp drop-in discovery: %s (source: %s)", state, decision.source)
+		res := discoverUnchecked(home, cwd)
+		fmt.Fprintf(&b, "\nMCP servers (%d):", len(res.MCPServers))
+		if len(res.MCPServers) == 0 {
+			b.WriteString(" none")
+		} else {
+			for _, srv := range res.MCPServers {
+				fmt.Fprintf(&b, "\n  - %s (%s)", srv.Name, srv.Source)
+			}
+		}
+		fmt.Fprintf(&b, "\nSkills (%d):", len(res.Skills))
+		if len(res.Skills) == 0 {
+			b.WriteString(" none")
+		} else {
+			for _, sk := range res.Skills {
+				fmt.Fprintf(&b, "\n  - %s (%s)", sk.Name, sk.FilePath)
+			}
+		}
+		ctx.Notify(b.String(), "info")
+		return nil
+
+	case "on", "off":
+		enabled := sub == "on"
+		var targetPath string
+		var scopeLabel string
+		if projectScope {
+			if cwd == "" {
+				cwd, _ = os.Getwd()
+			}
+			if cwd == "" {
+				ctx.Notify("Cannot determine project directory for --project.", "error")
+				return nil
+			}
+			targetPath = filepath.Join(cwd, ".pig", "settings.json")
+			scopeLabel = "project"
+		} else {
+			if agentDir == "" {
+				ctx.Notify("Cannot determine global agent directory.", "error")
+				return nil
+			}
+			targetPath = filepath.Join(agentDir, "settings.json")
+			scopeLabel = "global"
+		}
+		if err := SetHarnessDiscoverySetting(targetPath, enabled); err != nil {
+			ctx.Notify(fmt.Sprintf("Failed to update %s: %v", targetPath, err), "error")
+			return nil
+		}
+		action := "disabled"
+		if enabled {
+			action = "enabled"
+		}
+		ctx.Notify(fmt.Sprintf("Native omp drop-in discovery %s in %s settings (%s). Run /reload or start a new session for changes to take effect.", action, scopeLabel, targetPath), "info")
+		return nil
+
+	default:
+		ctx.Notify(fmt.Sprintf("Unknown /dropin subcommand %q. Usage: /dropin [status|on|off] [--project]", sub), "warning")
+		return nil
+	}
+}
+
+func contextCwd(ctx sdk.Context) string {
+	var cwd string
+	func() {
+		defer func() { _ = recover() }()
+		cwd = ctx.Cwd()
+	}()
+	return cwd
 }
 
 // BridgeSessionMCP discovers native omp MCP servers for ctx's cwd and home and
@@ -273,20 +576,16 @@ func Register(e *sdk.Extension) {
 // registered servers. Existing servers returned by ctx.GetMcpServers() are not
 // overwritten.
 func BridgeSessionMCP(ctx sdk.Context) ([]string, error) {
-	if HarnessDiscoveryDisabled(nil) {
+	home, _ := os.UserHomeDir()
+	cwd := contextCwd(ctx)
+	agentDir := resolveDefaultAgentDir(nil)
+	if HarnessDiscoveryDisabledFor(cwd, agentDir, nil) {
 		return nil, nil
 	}
-	home, _ := os.UserHomeDir()
-	cwd := ""
-	func() {
-		defer func() { _ = recover() }()
-		cwd = ctx.Cwd()
-	}()
-	res := Discover(DiscoverOptions{Home: home, Cwd: cwd})
+	res := Discover(DiscoverOptions{Home: home, Cwd: cwd, AgentDir: agentDir})
 	if res.Disabled || len(res.MCPServers) == 0 {
 		return nil, nil
 	}
-
 	existing := map[string]bool{}
 	func() {
 		defer func() { _ = recover() }()

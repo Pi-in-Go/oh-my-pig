@@ -8,10 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
-
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/agents"
@@ -629,4 +629,433 @@ func runMCPBridgeOverFakeHost(t *testing.T, cwd string, preExisting []string) []
 	mu.Lock()
 	defer mu.Unlock()
 	return append([]string(nil), registered...)
+}
+
+func TestHarnessDiscoveryDisabledForPrecedence(t *testing.T) {
+	tmp := t.TempDir()
+	cwd := filepath.Join(tmp, "project")
+	agentDir := filepath.Join(tmp, "agent")
+	if err := os.MkdirAll(filepath.Join(cwd, ".pig"), 0o755); err != nil {
+		t.Fatalf("mkdir project .pig: %v", err)
+	}
+	if err := os.MkdirAll(agentDir, 0o755); err != nil {
+		t.Fatalf("mkdir agentDir: %v", err)
+	}
+
+	emptyEnv := func(string) string { return "" }
+
+	// Default (no files, no env): enabled (disabled=false).
+	if ompdropin.HarnessDiscoveryDisabledFor(cwd, agentDir, emptyEnv) {
+		t.Fatal("expected default to be enabled (disabled=false)")
+	}
+
+	// Global settings.json harnessDiscovery=false disables discovery.
+	globalPath := filepath.Join(agentDir, "settings.json")
+	if err := os.WriteFile(globalPath, []byte(`{"harnessDiscovery": false}`), 0o600); err != nil {
+		t.Fatalf("write global settings: %v", err)
+	}
+	if !ompdropin.HarnessDiscoveryDisabledFor(cwd, agentDir, emptyEnv) {
+		t.Fatal("expected global harnessDiscovery=false to disable discovery")
+	}
+
+	// Project settings.json harnessDiscovery=true overrides global false.
+	projPath := filepath.Join(cwd, ".pig", "settings.json")
+	if err := os.WriteFile(projPath, []byte(`{"harnessDiscovery": true}`), 0o600); err != nil {
+		t.Fatalf("write project settings: %v", err)
+	}
+	if ompdropin.HarnessDiscoveryDisabledFor(cwd, agentDir, emptyEnv) {
+		t.Fatal("expected project harnessDiscovery=true to override global false")
+	}
+
+	// Env var truthy overrides project settings.json true.
+	if !ompdropin.HarnessDiscoveryDisabledFor(cwd, agentDir, func(k string) string {
+		if k == "PIG_DISABLE_HARNESS_DISCOVERY" {
+			return "1"
+		}
+		return ""
+	}) {
+		t.Fatal("expected PIG_DISABLE_HARNESS_DISCOVERY=1 to override project settings.json true")
+	}
+	if !ompdropin.HarnessDiscoveryDisabledFor(cwd, agentDir, func(k string) string {
+		if k == "OMP_DISABLE_DROPIN" {
+			return "true"
+		}
+		return ""
+	}) {
+		t.Fatal("expected OMP_DISABLE_DROPIN=true to override project settings.json true")
+	}
+
+	// Env var explicit falsy overrides project settings.json false.
+	if err := os.WriteFile(projPath, []byte(`{"harnessDiscovery": false}`), 0o600); err != nil {
+		t.Fatalf("write project settings false: %v", err)
+	}
+	if !ompdropin.HarnessDiscoveryDisabledFor(cwd, agentDir, emptyEnv) {
+		t.Fatal("expected project harnessDiscovery=false to disable discovery")
+	}
+	if ompdropin.HarnessDiscoveryDisabledFor(cwd, agentDir, func(k string) string {
+		if k == "PIG_DISABLE_HARNESS_DISCOVERY" {
+			return "0"
+		}
+		return ""
+	}) {
+		t.Fatal("expected PIG_DISABLE_HARNESS_DISCOVERY=0 to override settings.json false")
+	}
+	if ompdropin.HarnessDiscoveryDisabledFor(cwd, agentDir, func(k string) string {
+		if k == "OMP_DISABLE_DROPIN" {
+			return "no"
+		}
+		return ""
+	}) {
+		t.Fatal("expected OMP_DISABLE_DROPIN=no to override settings.json false")
+	}
+}
+
+func TestSetHarnessDiscoverySettingPreservesOtherKeys(t *testing.T) {
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "nested", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	initial := `{
+  "theme": "dark",
+  "nested": {"a": 1, "b": "keep"},
+  "list": ["x", "y"]
+}`
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatalf("write initial: %v", err)
+	}
+
+	if err := ompdropin.SetHarnessDiscoverySetting(path, false); err != nil {
+		t.Fatalf("SetHarnessDiscoverySetting(false): %v", err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat settings.json: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Errorf("file mode = %04o, want 0600", perm)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read settings.json: %v", err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("unmarshal settings.json: %v", err)
+	}
+	if v, ok := got["harnessDiscovery"].(bool); !ok || v != false {
+		t.Errorf("harnessDiscovery = %#v, want false", got["harnessDiscovery"])
+	}
+	if got["theme"] != "dark" {
+		t.Errorf("theme = %#v, want dark", got["theme"])
+	}
+	nested, ok := got["nested"].(map[string]any)
+	if !ok || nested["b"] != "keep" {
+		t.Errorf("nested = %#v, want preserved", got["nested"])
+	}
+	list, ok := got["list"].([]any)
+	if !ok || len(list) != 2 || list[0] != "x" || list[1] != "y" {
+		t.Errorf("list = %#v, want [x y]", got["list"])
+	}
+
+	// Toggle back to true and verify other keys still preserved.
+	if err := ompdropin.SetHarnessDiscoverySetting(path, true); err != nil {
+		t.Fatalf("SetHarnessDiscoverySetting(true): %v", err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read settings.json after toggle: %v", err)
+	}
+	got = nil
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("unmarshal after toggle: %v", err)
+	}
+	if v, ok := got["harnessDiscovery"].(bool); !ok || v != true {
+		t.Errorf("harnessDiscovery = %#v, want true", got["harnessDiscovery"])
+	}
+	if got["theme"] != "dark" {
+		t.Errorf("theme = %#v, want dark", got["theme"])
+	}
+}
+
+type dropInNotify struct {
+	Message string
+	Level   string
+}
+
+// runDropInCommandsOverFakeHost boots ompdropin.Register over a minimal wire
+// host, executes each /dropin invocation in order, and returns the emitted UI
+// notifications for each call.
+func runDropInCommandsOverFakeHost(t *testing.T, cwd string, argList []string) [][]dropInNotify {
+	t.Helper()
+	hostConn, extConn := net.Pipe()
+	defer func() {
+		_ = hostConn.Close()
+		_ = extConn.Close()
+	}()
+
+	ext := sdk.New("ompdropin-cmd-test")
+	ompdropin.Register(ext)
+
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- ext.RunWithConn(extConn)
+	}()
+
+	type wireFrame struct {
+		Type     string `json:"type"`
+		ID       string `json:"id,omitempty"`
+		Register *struct {
+			Commands []struct {
+				Name string `json:"name"`
+			} `json:"commands"`
+		} `json:"register,omitempty"`
+		Call *struct {
+			Method string          `json:"method"`
+			Args   json.RawMessage `json:"args"`
+		} `json:"call,omitempty"`
+		Response *struct {
+			Result json.RawMessage `json:"result"`
+			Error  *struct {
+				Message string `json:"message"`
+			} `json:"error,omitempty"`
+		} `json:"response,omitempty"`
+	}
+
+	var writeMu sync.Mutex
+	writeFrame := func(v any) {
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Errorf("marshal frame: %v", err)
+			return
+		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		_ = binary.Write(hostConn, binary.BigEndian, uint32(len(data)))
+		_, _ = hostConn.Write(data)
+	}
+	readFrame := func() (wireFrame, error) {
+		var n uint32
+		if err := binary.Read(hostConn, binary.BigEndian, &n); err != nil {
+			return wireFrame{}, err
+		}
+		buf := make([]byte, n)
+		if _, err := io.ReadFull(hostConn, buf); err != nil {
+			return wireFrame{}, err
+		}
+		var f wireFrame
+		err := json.Unmarshal(buf, &f)
+		return f, err
+	}
+
+	reg, err := readFrame()
+	if err != nil || reg.Type != "register" || reg.Register == nil {
+		t.Fatalf("expected register frame, got %+v (err=%v)", reg, err)
+	}
+	hasDropin := false
+	for _, c := range reg.Register.Commands {
+		if c.Name == "dropin" {
+			hasDropin = true
+			break
+		}
+	}
+	if !hasDropin {
+		t.Fatalf("ompdropin.Register did not register /dropin command; got %+v", reg.Register.Commands)
+	}
+
+	stateObj := map[string]any{
+		"sessionId": "cmd-test-session",
+		"session": map[string]any{
+			"sessionId": "cmd-test-session",
+			"cwd":       cwd,
+		},
+		"mcpServers": []any{},
+	}
+	stateRaw, _ := json.Marshal(stateObj)
+	writeFrame(map[string]any{
+		"type": "ready",
+		"ready": map[string]any{
+			"session_name": "",
+			"cwd":          cwd,
+			"mode":         "tui",
+			"width":        80,
+			"state":        json.RawMessage(stateRaw),
+		},
+	})
+
+	var (
+		mu        sync.Mutex
+		curNotes  []dropInNotify
+		respCh    = make(chan wireFrame, 8)
+	)
+
+	go func() {
+		for {
+			f, err := readFrame()
+			if err != nil {
+				return
+			}
+			switch f.Type {
+			case "call":
+				if f.Call == nil {
+					continue
+				}
+				go func(f wireFrame) {
+					var args map[string]any
+					_ = json.Unmarshal(f.Call.Args, &args)
+					var res any = map[string]any{}
+					switch f.Call.Method {
+					case "ui.notify":
+						msg, _ := args["message"].(string)
+						lvl, _ := args["level"].(string)
+						mu.Lock()
+						curNotes = append(curNotes, dropInNotify{Message: msg, Level: lvl})
+						mu.Unlock()
+					case "sessionRead":
+						m, _ := args["method"].(string)
+						switch m {
+						case "getSessionId":
+							res = "cmd-test-session"
+						case "getCwd":
+							res = cwd
+						}
+					}
+					rawRes, _ := json.Marshal(res)
+					writeFrame(map[string]any{
+						"type": "call_result",
+						"id":   f.ID,
+						"call_result": map[string]any{
+							"result": json.RawMessage(rawRes),
+						},
+					})
+				}(f)
+			case "response":
+				respCh <- f
+			}
+		}
+	}()
+
+	all := make([][]dropInNotify, 0, len(argList))
+	for idx, cmdArgs := range argList {
+		mu.Lock()
+		curNotes = nil
+		mu.Unlock()
+
+		reqID := "cmd-" + string(rune('1'+idx))
+		writeFrame(map[string]any{
+			"type": "request",
+			"id":   reqID,
+			"request": map[string]any{
+				"method": "command",
+				"tool":   "dropin",
+				"args":   cmdArgs,
+			},
+		})
+
+		select {
+		case resp := <-respCh:
+			if resp.Response != nil && resp.Response.Error != nil {
+				t.Fatalf("/dropin %q returned error: %s", cmdArgs, resp.Response.Error.Message)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for /dropin %q response", cmdArgs)
+		}
+
+		mu.Lock()
+		all = append(all, append([]dropInNotify(nil), curNotes...))
+		mu.Unlock()
+	}
+
+	_ = hostConn.Close()
+	<-runDone
+	return all
+}
+
+func TestDropInSlashCommand(t *testing.T) {
+	t.Setenv("PIG_DISABLE_HARNESS_DISCOVERY", "")
+	t.Setenv("OMP_DISABLE_DROPIN", "")
+	f := buildNativeOmpFixture(t)
+	t.Setenv("HOME", f.home)
+	t.Setenv("USERPROFILE", f.home)
+	agentDir := filepath.Join(f.home, ".pig", "agent")
+	t.Setenv("PIG_CODING_AGENT_DIR", agentDir)
+
+	// Seed unrelated key in global settings.json so we verify /dropin off preserves it.
+	globalSettings := filepath.Join(agentDir, "settings.json")
+	if err := os.WriteFile(globalSettings, []byte(`{"keepMe": "yes"}`), 0o600); err != nil {
+		t.Fatalf("write global settings: %v", err)
+	}
+
+	notes := runDropInCommandsOverFakeHost(t, f.cwd, []string{
+		"status",
+		"off",
+		"status",
+		"on --project",
+		"status",
+	})
+	if len(notes) != 5 {
+		t.Fatalf("expected 5 command outputs, got %d", len(notes))
+	}
+
+	// 1. Initial /dropin status: enabled (default), lists MCP servers and skills.
+	if len(notes[0]) == 0 {
+		t.Fatal("/dropin status produced no notification")
+	}
+	status0 := notes[0][0].Message
+	if !strings.Contains(status0, "enabled") || !strings.Contains(status0, "default") {
+		t.Errorf("initial status missing enabled/default: %s", status0)
+	}
+	if !strings.Contains(status0, "global-stdio") || !strings.Contains(status0, "user-omp-skill") {
+		t.Errorf("initial status missing discovered MCP/skill: %s", status0)
+	}
+
+	// 2. /dropin off writes global settings.json and notifies reload hint.
+	if len(notes[1]) == 0 || !strings.Contains(notes[1][0].Message, "/reload") {
+		t.Errorf("/dropin off notification missing /reload hint: %+v", notes[1])
+	}
+	rawGlobal, err := os.ReadFile(globalSettings)
+	if err != nil {
+		t.Fatalf("read global settings.json: %v", err)
+	}
+	var globalObj map[string]any
+	if err := json.Unmarshal(rawGlobal, &globalObj); err != nil {
+		t.Fatalf("unmarshal global settings.json: %v", err)
+	}
+	if v, ok := globalObj["harnessDiscovery"].(bool); !ok || v != false {
+		t.Errorf("global harnessDiscovery = %#v, want false", globalObj["harnessDiscovery"])
+	}
+	if globalObj["keepMe"] != "yes" {
+		t.Errorf("global keepMe = %#v, want yes", globalObj["keepMe"])
+	}
+
+	// 3. /dropin status now reports disabled via global settings.json.
+	status2 := notes[2][0].Message
+	if !strings.Contains(status2, "disabled") || !strings.Contains(status2, "global settings.json") {
+		t.Errorf("status after /dropin off = %s", status2)
+	}
+
+	// 4. /dropin on --project writes <cwd>/.pig/settings.json.
+	if len(notes[3]) == 0 || !strings.Contains(notes[3][0].Message, "/reload") {
+		t.Errorf("/dropin on --project notification missing /reload hint: %+v", notes[3])
+	}
+	projSettings := filepath.Join(f.cwd, ".pig", "settings.json")
+	rawProj, err := os.ReadFile(projSettings)
+	if err != nil {
+		t.Fatalf("read project settings.json: %v", err)
+	}
+	var projObj map[string]any
+	if err := json.Unmarshal(rawProj, &projObj); err != nil {
+		t.Fatalf("unmarshal project settings.json: %v", err)
+	}
+	if v, ok := projObj["harnessDiscovery"].(bool); !ok || v != true {
+		t.Errorf("project harnessDiscovery = %#v, want true", projObj["harnessDiscovery"])
+	}
+
+	// 5. /dropin status now reports enabled via project settings.json.
+	status4 := notes[4][0].Message
+	if !strings.Contains(status4, "enabled") || !strings.Contains(status4, "project settings.json") {
+		t.Errorf("status after /dropin on --project = %s", status4)
+	}
 }
