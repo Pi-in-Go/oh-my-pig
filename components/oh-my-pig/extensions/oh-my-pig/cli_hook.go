@@ -27,6 +27,12 @@ func init() {
 				Exit:    runBrowserRelayCLI(h),
 			}
 		}
+		if shouldClearInteractiveScreen(h) && h.Stdout != nil {
+			// Match omp's startup clearScrollback repaint so regular-mode TUI
+			// starts cleanly from row 1 instead of appending below prior shell
+			// prompts and previous oh-my-pig runs.
+			_, _ = io.WriteString(h.Stdout, "\x1b[2J\x1b[3J\x1b[H")
+		}
 		cwd, err := os.Getwd()
 		home, homeErr := os.UserHomeDir()
 		if err != nil || homeErr != nil {
@@ -34,6 +40,40 @@ func init() {
 		}
 		return clihook.Result{Args: importOmpSessions(h.Args, home, cwd, h.Getenv, h.Stderr)}
 	})
+}
+
+// shouldClearInteractiveScreen reports whether this CLI invocation is launching
+// an interactive terminal TUI (not --print, --mode rpc/json, --help, --version,
+// or non-TTY piped output) so we can paint a clean screen on start like omp.
+func shouldClearInteractiveScreen(h clihook.Env) bool {
+	if !h.StdinTTY || !h.StdoutTTY {
+		return false
+	}
+	if h.Getenv != nil {
+		if h.Getenv("TERM") == "dumb" || h.Getenv("NO_CLEAR_ON_START") != "" {
+			return false
+		}
+	}
+	for i := 0; i < len(h.Args); i++ {
+		switch h.Args[i] {
+		case "-p", "--print", "-h", "--help", "-v", "--version", "--list-models":
+			return false
+		case "--mode":
+			if i+1 < len(h.Args) {
+				m := h.Args[i+1]
+				if m == "rpc" || m == "json" || m == "print" || m == "text" {
+					return false
+				}
+				i++
+			}
+		case "--tui-mode":
+			if i+1 < len(h.Args) && h.Args[i+1] == "fullscreen" {
+				// Alt-screen already clears on enter.
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // importOmpSessions is the command line PiG parses: args, with an omp session file named by --session or
