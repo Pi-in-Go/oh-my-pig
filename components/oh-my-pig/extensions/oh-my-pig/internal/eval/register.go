@@ -78,6 +78,7 @@ func registerWithManager(e *sdk.Extension, mgr *Manager) {
 	lifecycle.OnEnd("eval", func(sessionID string) {
 		mgr.ShutdownSession(sessionID)
 	})
+	ensureCompletionLifecycle()
 
 	// Per-extension-instance advertised snapshot populated on session_start using the
 	// real sdk.Context (never a zero sdk.Context), matching omp's frozen advertised

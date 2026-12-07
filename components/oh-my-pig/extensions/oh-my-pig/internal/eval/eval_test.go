@@ -562,6 +562,7 @@ func TestTwoSessionsLifecycleEndAndRegisterTwice(t *testing.T) {
 	t.Cleanup(func() {
 		ResetPreludesForTests()
 		lifecycle.ResetForTests()
+		ensureCompletionLifecycle()
 		defaultManager.ShutdownAll()
 	})
 

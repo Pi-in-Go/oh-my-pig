@@ -129,10 +129,14 @@ func OnFinish(fn Listener) func() {
 	}
 }
 
-// ResetForTests empties the registry.
+// ResetForTests empties the registry and resets the delivery-hook flag so a
+// subsequent EnsureDeliveryListener re-attaches after tests clear listeners.
 func ResetForTests() {
 	mu.Lock()
 	bySession = map[string]map[string]Job{}
 	listeners = map[int]Listener{}
 	mu.Unlock()
+	deliveryMu.Lock()
+	deliveryHookSet = false
+	deliveryMu.Unlock()
 }

@@ -954,3 +954,66 @@ func TestDeliverNotifyUsesSteerDelivery(t *testing.T) {
 		t.Fatalf("unexpected notify content: %q", gotContent)
 	}
 }
+
+// TestAddRemovedReplacedClearedJobDeliversNothing verifies that a job removed,
+// replaced by a newer job with the same ID, or cleared before it finishes never
+// delivers to a later listener, while a job still registered delivers once.
+func TestAddRemovedReplacedClearedJobDeliversNothing(t *testing.T) {
+	ResetForTests()
+	ResetDeliveryForTests()
+	t.Cleanup(func() {
+		ResetForTests()
+		ResetDeliveryForTests()
+	})
+	EnsureDeliveryListener()
+
+	var mu sync.Mutex
+	var delivered []string
+	ch := make(chan string, 4)
+	SetDeliverySink(func(_, _, content string, _ bool, _ sdk.SendMessageOptions) error {
+		mu.Lock()
+		delivered = append(delivered, content)
+		mu.Unlock()
+		ch <- content
+		return nil
+	})
+
+	const sid = "sess-jobs-add-guard"
+
+	// 1. Removed job must not deliver.
+	jRemoved := newFakeJob("j-removed", KindEval, "removed", "removed")
+	Add(sid, jRemoved)
+	Remove(sid, jRemoved.ID())
+	jRemoved.finish("stale-removed")
+
+	// 2. Replaced job must not deliver; only the replacement delivers once.
+	jOld := newFakeJob("j-same", KindEval, "old", "old")
+	Add(sid, jOld)
+	jNew := newFakeJob("j-same", KindEval, "new", "new")
+	Add(sid, jNew)
+	jOld.finish("stale-old")
+	jNew.finish("fresh-new")
+
+	select {
+	case got := <-ch:
+		if !strings.Contains(got, "fresh-new") {
+			t.Fatalf("expected fresh-new delivery, got %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for fresh-new delivery")
+	}
+
+	// 3. Cleared job must not deliver.
+	jCleared := newFakeJob("j-cleared", KindEval, "cleared", "cleared")
+	Add(sid, jCleared)
+	ClearSession(sid)
+	jCleared.finish("stale-cleared")
+
+	// Give any stray goroutines a moment and assert nothing else delivered.
+	time.Sleep(40 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(delivered) != 1 || !strings.Contains(delivered[0], "fresh-new") {
+		t.Fatalf("expected exactly 1 delivery (fresh-new), got %d: %v", len(delivered), delivered)
+	}
+}

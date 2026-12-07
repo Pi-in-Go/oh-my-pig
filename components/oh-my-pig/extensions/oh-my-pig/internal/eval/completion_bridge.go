@@ -108,11 +108,15 @@ var (
 	judgeBatches = make(map[string]*judgmentBatch)
 )
 
-func init() {
+func ensureCompletionLifecycle() {
 	lifecycle.OnEnd("eval-completions", func(sessionID string) {
 		releaseCompletionHandles(sessionID)
 		releaseJudgmentBatches(sessionID)
 	})
+}
+
+func init() {
+	ensureCompletionLifecycle()
 }
 
 // ── __budget__ ───────────────────────────────────────────────────────────────

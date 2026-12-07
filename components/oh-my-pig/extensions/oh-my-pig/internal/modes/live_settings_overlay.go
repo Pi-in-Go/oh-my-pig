@@ -46,6 +46,7 @@ type liveSettingsOverlay struct {
 	scroll   int
 	maxRows  int
 	heightFn func() int
+	onApply  func(id, value string) error
 	status   string
 }
 
@@ -188,6 +189,27 @@ func buildLiveSettingsTabs(sm sdk.SettingsManager) []liveSettingsTab {
 					set: func(v string) error { return sm.SetFullscreenCopyOnSelect(parseBoolStr(v)) },
 				},
 				{
+					id: "fullscreen-wheel-scroll-lines", section: "Display", label: "Fullscreen Wheel Scrolling",
+					values: []string{"auto", "1", "2", "3", "5"},
+					get: func() (string, error) {
+						v, err := sm.GetFullscreenWheelScrollLines()
+						if err != nil || v == nil {
+							return "auto", err
+						}
+						return fmt.Sprint(v), nil
+					},
+					set: func(v string) error {
+						if v == "auto" {
+							return sm.SetFullscreenWheelScrollLines("auto")
+						}
+						n, err := strconv.Atoi(v)
+						if err != nil {
+							return err
+						}
+						return sm.SetFullscreenWheelScrollLines(n)
+					},
+				},
+				{
 					id: "show-images", section: "Images", label: "Show Images",
 					values: []string{"true", "false"},
 					get: func() (string, error) {
@@ -298,6 +320,15 @@ func buildLiveSettingsTabs(sm sdk.SettingsManager) []liveSettingsTab {
 					values: []string{"default", "no-tools", "user-only", "labeled-only", "all"},
 					get:    func() (string, error) { return sm.GetTreeFilterMode() },
 					set:    func(v string) error { return sm.SetTreeFilterMode(v) },
+				},
+				{
+					id: "mask-secret-input", section: "Input", label: "Mask Secret Input",
+					values: []string{"true", "false"},
+					get: func() (string, error) {
+						v, err := sm.GetMaskSecretInput()
+						return boolStr(v), err
+					},
+					set: func(v string) error { return sm.SetMaskSecretInput(parseBoolStr(v)) },
 				},
 				{
 					id: "quiet-startup", section: "Startup & Updates", label: "Quiet Startup",
@@ -598,9 +629,15 @@ func (o *liveSettingsOverlay) HandleInput(data string) (sdk.RemoteComponentResul
 				}
 				if err := r.set(next); err != nil {
 					o.status = err.Error()
-				} else {
-					o.status = fmt.Sprintf("%s = %s", r.label, next)
+					return sdk.RemoteComponentResult{}, nil
 				}
+				if o.onApply != nil {
+					if err := o.onApply(r.id, next); err != nil {
+						o.status = err.Error()
+						return sdk.RemoteComponentResult{}, nil
+					}
+				}
+				o.status = fmt.Sprintf("%s = %s", r.label, next)
 			}
 		}
 	}
