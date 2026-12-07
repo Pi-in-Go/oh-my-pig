@@ -1,6 +1,6 @@
 # oh-my-pig Hill Climb Scoreboard
 
-**Total: 53 / 84 identical**
+**Total: 55 / 85 identical**
 
 | id | keys | size | diff_lines | identical |
 |---|---|---|---:|---|
@@ -30,8 +30,9 @@
 | cmd_model | `[('LITERAL', '/model'), 'Enter']` | 122x40 | 72 | no |
 | cmd_model_move | `[('LITERAL', '/model'), 'Enter', 'Right', 'Down', 'Down', 'Down']` | 122x40 | 72 | no |
 | cmd_model_esc | `[('LITERAL', '/model'), 'Enter', 'Escape']` | 122x40 | 0 | yes |
-| cmd_settings | `[('LITERAL', '/settings'), 'Enter']` | 122x40 | 57 | no |
-| cmd_settings_move | `[('LITERAL', '/settings'), 'Enter', 'Down', 'Down', 'Down', 'Right']` | 122x40 | 57 | no |
+| cmd_settings | `[('LITERAL', '/settings'), 'Enter']` | 122x40 | 72 | no |
+| cmd_settings_move | `[('LITERAL', '/settings'), 'Enter', 'Down', 'Down', 'Down', 'Right']` | 122x40 | 72 | no |
+| cmd_settings_edit | `[('LITERAL', '/settings'), 'Enter', 'Down', 'Down', 'Enter']` | 122x40 | 72 | no |
 | cmd_settings_esc | `[('LITERAL', '/settings'), 'Enter', 'Escape']` | 122x40 | 0 | yes |
 | cmd_resume | `[('LITERAL', '/resume'), 'Enter']` | 122x40 | 68 | no |
 | cmd_resume_esc | `[('LITERAL', '/resume'), 'Enter', 'Escape']` | 122x40 | 0 | yes |
@@ -71,7 +72,7 @@
 | cmd_hub | `[('LITERAL', '/hub'), 'Enter']` | 122x40 | 0 | yes |
 | cmd_hub_tab | `[('LITERAL', '/hub'), 'Enter', '1']` | 122x40 | 78 | no |
 | cmd_hub_esc | `[('LITERAL', '/hub'), 'Enter', 'Escape']` | 122x40 | 0 | yes |
-| cmd_modelpreset | `[('LITERAL', '/modelpreset'), 'Enter']` | 122x40 | 6 | no |
+| cmd_modelpreset | `[('LITERAL', '/modelpreset'), 'Enter']` | 122x40 | 7 | no |
 | cmd_sampling | `[('LITERAL', '/sampling'), 'Enter']` | 122x40 | 0 | yes |
 | cmd_force_comp | `[('LITERAL', '/force ')]` | 122x40 | 8 | no |
 | cmd_effort_comp | `[('LITERAL', '/effort ')]` | 122x40 | 2 | no |
@@ -79,12 +80,26 @@
 | cmd_skills_comp | `[('LITERAL', '/skills ')]` | 122x40 | 9 | no |
 | cmd_hotkeys_100x30 | `[('LITERAL', '/hotkeys'), 'Enter']` | 100x30 | 0 | yes |
 | cmd_hotkeys_80x24 | `[('LITERAL', '/hotkeys'), 'Enter']` | 80x24 | 0 | yes |
-| cmd_debug_100x30 | `[('LITERAL', '/debug'), 'Enter']` | 100x30 | 2 | no |
+| cmd_debug_100x30 | `[('LITERAL', '/debug'), 'Enter']` | 100x30 | 1 | no |
 | cmd_debug_80x24 | `[('LITERAL', '/debug'), 'Enter']` | 80x24 | 0 | yes |
 | cmd_goal_80x24 | `[('LITERAL', '/goal'), 'Enter']` | 80x24 | 0 | yes |
 | cmd_hub_100x30 | `[('LITERAL', '/hub'), 'Enter']` | 100x30 | 0 | yes |
 | cmd_hub_80x24 | `[('LITERAL', '/hub'), 'Enter']` | 80x24 | 0 | yes |
-| cmd_plan_toggle | `[('LITERAL', '/plan'), 'Enter', ('LITERAL', '/plan'), 'Enter']` | 122x40 | 2 | no |
+| cmd_plan_toggle | `[('LITERAL', '/plan'), 'Enter', ('LITERAL', '/plan'), 'Enter']` | 122x40 | 0 | yes |
 | cmd_jobs_full | `[('LITERAL', '/jobs full'), 'Enter']` | 122x40 | 0 | yes |
-| cmd_skills_installed | `[('LITERAL', '/skills installed'), 'Enter']` | 122x40 | 1 | no |
+| cmd_skills_installed | `[('LITERAL', '/skills installed'), 'Enter']` | 122x40 | 0 | yes |
 | cmd_sampling_temp | `[('LITERAL', '/sampling temperature'), 'Enter']` | 122x40 | 0 | yes |
+
+## Turn Scenarios (Stub Provider)
+
+**Turn scenarios: 0 / 7 identical** (elapsed/token figures normalized)
+
+| id | scenario | size | diff_lines | identical |
+|---|---|---|---:|---|
+| turn_full_122 | `full_turn` | 122x40 | 22 | no |
+| turn_full_80 | `full_turn` | 80x24 | 22 | no |
+| turn_mid_122 | `mid_turn` | 122x40 | 9 | no |
+| turn_mid_80 | `mid_turn` | 80x24 | 9 | no |
+| turn_fail_122 | `failing_cmd` | 122x40 | 10 | no |
+| turn_interrupt_122 | `interrupt_turn` | 122x40 | 5 | no |
+| turn_second_122 | `second_turn` | 122x40 | 5 | no |

@@ -155,6 +155,10 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 		Description: "Select model (opens Model Hub)",
 		Handler:     m.handleModelCommand,
 	})
+	e.RegisterCommand("settings", sdk.CommandOptions{
+		Description: "Open settings menu",
+		Handler:     m.handleSettingsCommand,
+	})
 	e.RegisterCommand("resume", sdk.CommandOptions{
 		Description: "Resume a previous session",
 		Handler:     m.handleResumeCommand,

@@ -2,6 +2,7 @@ package modes
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -10,16 +11,10 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ansi"
 )
 
-// Live omp-style `/settings` overlay backed strictly by PiG's sdk.SettingsManager.
-// Every row reads its live value via a SettingsManager getter and writes changes
-// back via the corresponding SettingsManager setter (no local-only or invented rows).
-//
-// NOTE: PiG's built-in `/settings` selector exposes `mask-secret-input` which has
-// no getter/setter on sdk.SettingsManager, and `Context` does not yet expose the
-// session's live SettingsManager instance directly (only SettingsManagerCreate).
-// Accordingly, `/settings` remains on PiG's built-in until the SDK exposes the
-// session's SettingsManager + mask-secret-input, while this overlay and its
-// round-trip tests prove every mapped tab and row end-to-end.
+// Live omp-style `/settings` overlay backed strictly by PiG's sdk.SettingsManager
+// and Context.ApplySetting(id, value). Covers every setting ID exposed by PiG's
+// built-in SettingsSelectorComponent, including the warnings, notices, and
+// model-thinking submenus.
 
 type liveSettingRow struct {
 	id      string
@@ -28,8 +23,15 @@ type liveSettingRow struct {
 	values  []string // cyclic values (booleans use "true"/"false")
 	get     func() (string, error)
 	set     func(string) error
+	submenu func() *liveSettingsSubmenu
 }
 
+type liveSettingsSubmenu struct {
+	title    string
+	applyID  string // if set, passed to onApply(applyID, val) on change
+	rows     []liveSettingRow
+	selected int
+}
 type liveSettingsTab struct {
 	id       string
 	icon     string
@@ -39,15 +41,16 @@ type liveSettingsTab struct {
 }
 
 type liveSettingsOverlay struct {
-	theme    sdk.UITheme
-	tabs     []liveSettingsTab
-	tabIdx   int
-	selected int
-	scroll   int
-	maxRows  int
-	heightFn func() int
-	onApply  func(id, value string) error
-	status   string
+	theme     sdk.UITheme
+	tabs      []liveSettingsTab
+	tabIdx    int
+	selected  int
+	scroll    int
+	maxRows   int
+	heightFn  func() int
+	onApply   func(id, value string) error
+	activeSub *liveSettingsSubmenu
+	status    string
 }
 
 func boolStr(b bool) string {
@@ -63,7 +66,7 @@ func parseBoolStr(s string) bool {
 
 // buildLiveSettingsTabs constructs omp's settings tabs containing ONLY rows that
 // have a real getter and setter on sdk.SettingsManager.
-func buildLiveSettingsTabs(sm sdk.SettingsManager) []liveSettingsTab {
+func buildLiveSettingsTabs(sm sdk.SettingsManager, availableModels ...string) []liveSettingsTab {
 	return []liveSettingsTab{
 		{
 			id:       "appearance",
@@ -272,6 +275,22 @@ func buildLiveSettingsTabs(sm sdk.SettingsManager) []liveSettingsTab {
 					set: func(v string) error { return sm.SetDefaultThinkingLevel(v) },
 				},
 				{
+					id: "model-thinking", section: "Thinking", label: "Default Thinking Level per Model",
+					get: func() (string, error) {
+						m, err := sm.GetAllModelThinkingLevels()
+						if err != nil {
+							return "none", err
+						}
+						if len(m) == 0 {
+							return "none", nil
+						}
+						return fmt.Sprintf("%d configured", len(m)), nil
+					},
+					submenu: func() *liveSettingsSubmenu {
+						return buildModelThinkingSubmenu(sm, availableModels)
+					},
+				},
+				{
 					id: "hide-thinking", section: "Thinking", label: "Hide Thinking Blocks",
 					values: []string{"true", "false"},
 					get: func() (string, error) {
@@ -362,6 +381,20 @@ func buildLiveSettingsTabs(sm sdk.SettingsManager) []liveSettingsTab {
 					values: []string{"ask", "trust", "untrust"},
 					get:    func() (string, error) { return sm.GetDefaultProjectTrust() },
 					set:    func(v string) error { return sm.SetDefaultProjectTrust(v) },
+				},
+				{
+					id: "warnings", section: "Startup & Updates", label: "Warnings",
+					get: func() (string, error) { return "configure", nil },
+					submenu: func() *liveSettingsSubmenu {
+						return buildWarningsSubmenu(sm)
+					},
+				},
+				{
+					id: "notices", section: "Startup & Updates", label: "Notices",
+					get: func() (string, error) { return "configure", nil },
+					submenu: func() *liveSettingsSubmenu {
+						return buildNoticesSubmenu(sm)
+					},
 				},
 				{
 					id: "skill-commands", section: "Skills", label: "Skill Commands",
@@ -498,32 +531,54 @@ func (o *liveSettingsOverlay) Render(width int) []string {
 	}
 
 	var disp []string
-	lastSec := ""
 	selDispIdx := 0
-	for i, r := range tab.rows {
-		if r.section != lastSec {
-			lastSec = r.section
-			disp = append(disp, "  "+ansi.Bold(o.theme, r.section))
+	if o.activeSub != nil {
+		disp = append(disp, "  "+ansi.Bold(o.theme, o.activeSub.title))
+		for i, r := range o.activeSub.rows {
+			if i == o.activeSub.selected {
+				selDispIdx = len(disp)
+			}
+			ptr := "  "
+			if i == o.activeSub.selected {
+				ptr = ansi.Fg(o.theme, "accent", "❯ ")
+			}
+			val, _ := r.get()
+			lbl := r.label
+			if i == o.activeSub.selected {
+				lbl = ansi.Fg(o.theme, "accent", lbl)
+				val = ansi.Fg(o.theme, "accent", val)
+			} else {
+				val = ansi.Fg(o.theme, "muted", val)
+			}
+			pad := strings.Repeat(" ", max(1, 32-tui.VisibleWidth(r.label)))
+			disp = append(disp, ptr+lbl+pad+val)
 		}
-		if i == o.selected {
-			selDispIdx = len(disp)
+	} else {
+		lastSec := ""
+		for i, r := range tab.rows {
+			if r.section != lastSec {
+				lastSec = r.section
+				disp = append(disp, "  "+ansi.Bold(o.theme, r.section))
+			}
+			if i == o.selected {
+				selDispIdx = len(disp)
+			}
+			ptr := "  "
+			if i == o.selected {
+				ptr = ansi.Fg(o.theme, "accent", "❯ ")
+			}
+			val, _ := r.get()
+			lbl := r.label
+			if i == o.selected {
+				lbl = ansi.Fg(o.theme, "accent", lbl)
+				val = ansi.Fg(o.theme, "accent", val)
+			} else {
+				val = ansi.Fg(o.theme, "muted", val)
+			}
+			pad := strings.Repeat(" ", max(1, 32-tui.VisibleWidth(r.label)))
+			disp = append(disp, ptr+lbl+pad+val)
 		}
-		ptr := "  "
-		if i == o.selected {
-			ptr = ansi.Fg(o.theme, "accent", "❯ ")
-		}
-		val, _ := r.get()
-		lbl := r.label
-		if i == o.selected {
-			lbl = ansi.Fg(o.theme, "accent", lbl)
-			val = ansi.Fg(o.theme, "accent", val)
-		} else {
-			val = ansi.Fg(o.theme, "muted", val)
-		}
-		pad := strings.Repeat(" ", max(1, 32-tui.VisibleWidth(r.label)))
-		disp = append(disp, ptr+lbl+pad+val)
 	}
-
 	overflow := len(disp) > bodyH
 	start, end := overlayScrollWindow(len(disp), selDispIdx, bodyH, o.scroll)
 	o.scroll = start
@@ -548,6 +603,9 @@ func (o *liveSettingsOverlay) Render(width int) []string {
 	}
 
 	hint := "←/→ tabs · ↑/↓ navigate · ⏎ cycle value · ⎋ close"
+	if o.activeSub != nil {
+		hint = "↑/↓ navigate · ⏎ toggle/cycle · ⎋ back"
+	}
 	if o.status != "" {
 		hint = o.status
 	}
@@ -573,6 +631,52 @@ func (o *liveSettingsOverlay) HandleInput(data string) (sdk.RemoteComponentResul
 		}
 		return sdk.RemoteComponentResult{}, nil
 	}
+	if o.activeSub != nil {
+		sub := o.activeSub
+		sn := len(sub.rows)
+		switch data {
+		case "\x1b", "\x03":
+			o.activeSub = nil
+			o.status = ""
+			return sdk.RemoteComponentResult{}, nil
+		case "\x1b[B", "j":
+			if sn > 0 {
+				sub.selected = min(sn-1, sub.selected+1)
+			}
+		case "\x1b[A", "k":
+			if sn > 0 {
+				sub.selected = max(0, sub.selected-1)
+			}
+		case "\r", "\n", " ":
+			if sn > 0 && sub.selected < sn {
+				r := sub.rows[sub.selected]
+				if len(r.values) > 0 {
+					cur, err := r.get()
+					if err != nil {
+						o.status = err.Error()
+						return sdk.RemoteComponentResult{}, nil
+					}
+					next := r.values[0]
+					for i, v := range r.values {
+						if v == cur {
+							next = r.values[(i+1)%len(r.values)]
+							break
+						}
+					}
+					if err := r.set(next); err != nil {
+						o.status = err.Error()
+						return sdk.RemoteComponentResult{}, nil
+					}
+					if o.onApply != nil && sub.applyID != "" {
+						_ = o.onApply(sub.applyID, next)
+					}
+					o.status = fmt.Sprintf("%s = %s", r.label, next)
+				}
+			}
+		}
+		return sdk.RemoteComponentResult{}, nil
+	}
+
 	tab := o.tabs[o.tabIdx]
 	n := len(tab.rows)
 	switch data {
@@ -614,6 +718,11 @@ func (o *liveSettingsOverlay) HandleInput(data string) (sdk.RemoteComponentResul
 	case "\r", "\n", " ":
 		if n > 0 && o.selected < n {
 			r := tab.rows[o.selected]
+			if r.submenu != nil {
+				o.activeSub = r.submenu()
+				o.status = ""
+				return sdk.RemoteComponentResult{}, nil
+			}
 			if len(r.values) > 0 {
 				cur, err := r.get()
 				if err != nil {
@@ -642,4 +751,146 @@ func (o *liveSettingsOverlay) HandleInput(data string) (sdk.RemoteComponentResul
 		}
 	}
 	return sdk.RemoteComponentResult{}, nil
+}
+
+func buildWarningsSubmenu(sm sdk.SettingsManager) *liveSettingsSubmenu {
+	return &liveSettingsSubmenu{
+		title:   "Warnings",
+		applyID: "warnings",
+		rows: []liveSettingRow{
+			{
+				id: "anthropic-extra-usage", label: "Anthropic Extra Usage",
+				values: []string{"true", "false"},
+				get: func() (string, error) {
+					w, err := sm.GetWarnings()
+					if err != nil {
+						return "true", err
+					}
+					if v, ok := w["anthropicExtraUsage"].(bool); ok {
+						return boolStr(v), nil
+					}
+					return "true", nil
+				},
+				set: func(v string) error {
+					w, err := sm.GetWarnings()
+					if err != nil || w == nil {
+						w = map[string]any{}
+					}
+					w["anthropicExtraUsage"] = parseBoolStr(v)
+					return sm.SetWarnings(w)
+				},
+			},
+		},
+	}
+}
+
+func buildNoticesSubmenu(sm sdk.SettingsManager) *liveSettingsSubmenu {
+	keys := []struct{ id, label string }{
+		{"cacheMisses", "Cache Misses"},
+		{"cacheWarming", "Cache Warming"},
+		{"compactionCosts", "Compaction Costs"},
+		{"reasoningDrops", "Reasoning Drops"},
+	}
+	rows := make([]liveSettingRow, 0, len(keys))
+	for _, k := range keys {
+		key := k.id
+		rows = append(rows, liveSettingRow{
+			id: key, label: k.label,
+			values: []string{"true", "false"},
+			get: func() (string, error) {
+				n, err := sm.GetNotices()
+				if err != nil {
+					return "false", err
+				}
+				return boolStr(n[key]), nil
+			},
+			set: func(v string) error {
+				return sm.SetNotice(key, parseBoolStr(v))
+			},
+		})
+	}
+	return &liveSettingsSubmenu{
+		title:   "Notices",
+		applyID: "notices",
+		rows:    rows,
+	}
+}
+
+func buildModelThinkingSubmenu(sm sdk.SettingsManager, availableModels []string) *liveSettingsSubmenu {
+	seen := map[string]bool{}
+	var keys []string
+	for _, spec := range availableModels {
+		if spec != "" && !seen[spec] {
+			seen[spec] = true
+			keys = append(keys, spec)
+		}
+	}
+	if overrides, err := sm.GetAllModelThinkingLevels(); err == nil {
+		for k := range overrides {
+			if !seen[k] {
+				seen[k] = true
+				keys = append(keys, k)
+			}
+		}
+	}
+	sort.Strings(keys)
+	rows := make([]liveSettingRow, 0, len(keys))
+	for _, spec := range keys {
+		prov, modelID, ok := strings.Cut(spec, "/")
+		if !ok {
+			continue
+		}
+		p, id := prov, modelID
+		rows = append(rows, liveSettingRow{
+			id: spec, label: spec,
+			values: []string{"(inherit)", "off", "minimal", "low", "medium", "high", "xhigh"},
+			get: func() (string, error) {
+				v, err := sm.GetModelThinkingLevel(p, id)
+				if err != nil || v == nil || *v == "" {
+					return "(inherit)", err
+				}
+				return *v, nil
+			},
+			set: func(v string) error {
+				if v == "(inherit)" {
+					return sm.RemoveModelThinkingLevel(p, id)
+				}
+				return sm.SetModelThinkingLevel(p, id, v)
+			},
+		})
+	}
+	return &liveSettingsSubmenu{
+		title:   "Per-Model Thinking Level",
+		applyID: "model-thinking",
+		rows:    rows,
+	}
+}
+
+func (m *manager) handleSettingsCommand(ctx sdk.Context, _ string) error {
+	if !ctx.HasUI() {
+		notifyInfo(ctx, "Settings require interactive TUI mode.")
+		return nil
+	}
+	sm, err := sdk.SettingsManagerCreate(ctx, ctx.Cwd(), nil, nil)
+	if err != nil {
+		notifyError(ctx, fmt.Sprintf("Failed to open settings: %v", err))
+		return nil
+	}
+	var specs []string
+	if avail, err := ctx.ModelRegistry().GetAvailable(); err == nil {
+		for _, item := range avail {
+			p, _ := item["provider"].(string)
+			id, _ := item["id"].(string)
+			if p != "" && id != "" {
+				specs = append(specs, p+"/"+id)
+			}
+		}
+	}
+	ov := newLiveSettingsOverlay(ctx.UITheme(), buildLiveSettingsTabs(sm, specs...))
+	ov.heightFn = overlayHeight(ctx)
+	ov.onApply = func(id, value string) error {
+		return ctx.ApplySetting(id, value)
+	}
+	_, err = showFullscreenOverlay(ctx, "Settings", ov)
+	return err
 }

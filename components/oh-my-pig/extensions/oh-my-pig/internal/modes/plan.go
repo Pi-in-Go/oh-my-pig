@@ -1110,11 +1110,7 @@ func (m *manager) exitPlanMode(ctx sdk.Context, sid string, paused, silent bool)
 	}
 	_ = ctx.AppendEntry(entryTypeModeChange, map[string]any{"mode": modeVal})
 	if !silent {
-		if paused {
-			notifyInfo(ctx, "Plan mode paused.")
-		} else {
-			notifyInfo(ctx, "Plan mode disabled.")
-		}
+		notifyInfo(ctx, "Plan mode disabled.")
 	}
 }
 

@@ -227,7 +227,7 @@ themes:
 tools: []
 strip:
   extensions: [tool-search, codemode]
-  commands: [/piglet, /hotkeys, /model, /resume, /session, /changelog, /tree, /debug]
+  commands: [/piglet, /hotkeys, /model, /settings, /resume, /session, /changelog, /tree, /debug]
 slots:
   frontend:
     member: ./frontend
