@@ -2824,9 +2824,9 @@ func (p *svPrinter) printAndOr(ao *svAndOr, depth int, bg bool) {
 					}
 				}
 			}
-			conn := "and "
+			conn := "&& "
 			if op == "||" {
-				conn = "or "
+				conn = "|| "
 			}
 			segs := []map[string]any{p.seg(aoNode, ao.lo, ao.hi, conn, "op")}
 			pSegs, pEffs := p.printPipeline(pl, false)
@@ -2863,9 +2863,9 @@ func (p *svPrinter) printAndOr(ao *svAndOr, depth int, bg bool) {
 				}
 			} else if pi > 0 {
 				if ao.ops[pi-1] == "&&" {
-					prefix = "and "
+					prefix = "&& "
 				} else {
-					prefix = "or "
+					prefix = "|| "
 				}
 			}
 			prevStderr = st.pipeStderr

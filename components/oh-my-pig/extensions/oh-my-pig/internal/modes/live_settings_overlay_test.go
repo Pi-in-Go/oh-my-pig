@@ -108,6 +108,9 @@ func TestLiveSettingsOverlayRoundTripAllTabs(t *testing.T) {
 				}
 				continue
 			}
+			if _, ok := state[id]; !ok && len(tabs[ti].rows[ri].values) > 0 {
+				state[id] = tabs[ti].rows[ri].values[0]
+			}
 			tabs[ti].rows[ri].get = func() (string, error) { return state[id], nil }
 			tabs[ti].rows[ri].set = func(v string) error { state[id] = v; return nil }
 		}
@@ -181,8 +184,11 @@ func TestLiveSettingsOverlayRoundTripAllTabs(t *testing.T) {
 			}
 		}
 	}
-	if totalRows != 37 {
-		t.Fatalf("expected 37 mapped settings rows (34 direct + 3 submenus), got %d", totalRows)
+	if len(tabs) != 10 {
+		t.Fatalf("expected 10 settings tabs matching omp, got %d", len(tabs))
+	}
+	if totalRows < 100 {
+		t.Fatalf("expected >= 100 mapped settings rows across 10 tabs, got %d", totalRows)
 	}
 	if submenusTested != 3 {
 		t.Fatalf("expected 3 submenus tested, got %d", submenusTested)

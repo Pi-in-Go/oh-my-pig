@@ -96,10 +96,10 @@
 
 | id | scenario | size | diff_lines | identical |
 |---|---|---|---:|---|
-| turn_full_122 | `full_turn` | 122x40 | 22 | no |
-| turn_full_80 | `full_turn` | 80x24 | 22 | no |
-| turn_mid_122 | `mid_turn` | 122x40 | 9 | no |
-| turn_mid_80 | `mid_turn` | 80x24 | 9 | no |
+| turn_full_122 | `full_turn` | 122x40 | 25 | no |
+| turn_full_80 | `full_turn` | 80x24 | 28 | no |
+| turn_mid_122 | `mid_turn` | 122x40 | 7 | no |
+| turn_mid_80 | `mid_turn` | 80x24 | 4 | no |
 | turn_fail_122 | `failing_cmd` | 122x40 | 10 | no |
 | turn_interrupt_122 | `interrupt_turn` | 122x40 | 5 | no |
 | turn_second_122 | `second_turn` | 122x40 | 5 | no |

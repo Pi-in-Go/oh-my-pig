@@ -186,7 +186,7 @@ func hasBashApprovalShellControl(command string) bool {
 			return true
 		}
 	}
-	return hasReinterpretable && bashApprovalReinterpretedArgRE.MatchString(command)
+	return hasReinterpretable && isSimpleCommandAllowBlocked(strings.TrimLeft(command, " \t"))
 }
 
 // tokenizeShellSegments mirrors shell-tokenize.ts:14-109 for compound deny/prompt matching.
@@ -411,10 +411,14 @@ func findApprovalPatternRule(command string, rules []BashApprovalPatternRule, al
 	}
 
 	trimmed := strings.TrimLeft(command, " \t")
+	allowBlocked := isSimpleCommandAllowBlocked(trimmed)
 	hasLeadingEnv := withoutLeadingEnvironmentAssignments(trimmed) != "" || shellEnvAssignRE.MatchString(trimmed)
 	for i := range rules {
 		rule := &rules[i]
 		if rule.Approval == "allow" {
+			if allowBlocked {
+				continue
+			}
 			if (!hasLeadingEnv || shellEnvAssignRE.MatchString(rule.Match)) && commandMatchesApprovalPattern(command, rule.Match) {
 				return rule
 			}
@@ -554,23 +558,12 @@ func extractLiteralAndChainSegments(command string) []literalShellCommandSegment
 		}
 		slashIdx := max(strings.LastIndexByte(executable, '/'), strings.LastIndexByte(executable, '\\'))
 		cmdName := executable[slashIdx+1:]
-		cmdArgs := argv[cmdIdx+1:]
 		for _, arg := range argv[cmdIdx:] {
 			if shellAssignmentRE.MatchString(arg) {
 				return false
 			}
 		}
-		hasReinterpretOpt := false
-		hasControlArg := false
-		for _, arg := range cmdArgs {
-			if shellReinterpretOptionRE.MatchString(arg) {
-				hasReinterpretOpt = true
-			}
-			if hasApprovalShellControlChar(arg) {
-				hasControlArg = true
-			}
-		}
-		if (hasReinterpretOpt && hasControlArg) || shellStatefulCommands[cmdName] || shellInterpreterCommands[cmdName] {
+		if shellStatefulCommands[cmdName] || shellInterpreterCommands[cmdName] || hasReinterpretableExecutionArg(argv[cmdIdx:], nil) {
 			return false
 		}
 		segments = append(segments, literalShellCommandSegment{

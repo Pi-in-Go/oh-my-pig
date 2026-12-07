@@ -84,8 +84,8 @@ func TestShellVizIdiomsAndControlFlow(t *testing.T) {
 		gotChain := renderVizPlain(`echo a && echo b || echo c`, false, nil, 120)
 		want := []string{
 			`print("a")`,
-			`and print("b")`,
-			`or print("c")`,
+			`&& print("b")`,
+			`|| print("c")`,
 		}
 		if len(gotChain) != len(want) {
 			t.Fatalf("and/or got %q, want %q", gotChain, want)

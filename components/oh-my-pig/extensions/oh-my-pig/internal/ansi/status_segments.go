@@ -880,7 +880,7 @@ func (p palette) formatStatusSegment(id string, d StatusLineData, spec StatusPre
 
 	case "stream":
 		var parts []string
-		if d.StreamLive {
+		if d.StreamLive && d.StreamViewers > 0 {
 			parts = append(parts, fmt.Sprintf("● LIVE %d", d.StreamViewers))
 		}
 		if d.Recording {
@@ -890,7 +890,6 @@ func (p palette) formatStatusSegment(id string, d StatusLineData, spec StatusPre
 			return "", nil
 		}
 		return p.fg("thinkingHigh", strings.Join(parts, " ")), nil
-
 	case "vim":
 		return p.formatVimSegment(d, syms), nil
 

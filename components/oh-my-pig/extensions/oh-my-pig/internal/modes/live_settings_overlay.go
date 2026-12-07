@@ -9,6 +9,7 @@ import (
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ansi"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/settings"
 )
 
 // Live omp-style `/settings` overlay backed strictly by PiG's sdk.SettingsManager
@@ -64,15 +65,49 @@ func parseBoolStr(s string) bool {
 	return strings.EqualFold(strings.TrimSpace(s), "true")
 }
 
-// buildLiveSettingsTabs constructs omp's settings tabs containing ONLY rows that
-// have a real getter and setter on sdk.SettingsManager.
+// ompSettingRow creates a liveSettingRow backed by internal/settings (real
+// config.yml read/write via settings.Any + settings.Set).
+func ompSettingRow(ctx sdk.Context, id, section, label string, values []string) liveSettingRow {
+	return liveSettingRow{
+		id:      id,
+		section: section,
+		label:   label,
+		values:  values,
+		get: func() (string, error) {
+			v := settings.Any(ctx, id)
+			if v == nil {
+				if len(values) > 0 {
+					return values[0], nil
+				}
+				return "", nil
+			}
+			return fmt.Sprint(v), nil
+		},
+		set: func(v string) error {
+			var typed any = v
+			if len(values) == 2 && ((values[0] == "true" && values[1] == "false") || (values[0] == "false" && values[1] == "true")) {
+				typed = parseBoolStr(v)
+			} else if n, err := strconv.Atoi(v); err == nil {
+				typed = n
+			}
+			return settings.Set(ctx, id, typed, true)
+		},
+	}
+}
+
+// buildLiveSettingsTabs constructs omp's 10 settings tabs containing ONLY rows
+// backed by either PiG's sdk.SettingsManager or oh-my-pig's internal/settings.
 func buildLiveSettingsTabs(sm sdk.SettingsManager, availableModels ...string) []liveSettingsTab {
+	return buildLiveSettingsTabsWithContext(sdk.Context{}, sm, availableModels...)
+}
+
+func buildLiveSettingsTabsWithContext(ctx sdk.Context, sm sdk.SettingsManager, availableModels ...string) []liveSettingsTab {
 	return []liveSettingsTab{
 		{
 			id:       "appearance",
 			icon:     "🎨",
 			label:    "Appearance",
-			sections: []string{"Theme", "Display", "Images"},
+			sections: []string{"Theme", "Composer", "Status Line", "Display", "Images"},
 			rows: []liveSettingRow{
 				{
 					id: "theme", section: "Theme", label: "Theme",
@@ -86,6 +121,14 @@ func buildLiveSettingsTabs(sm sdk.SettingsManager, availableModels ...string) []
 					},
 					set: func(v string) error { return sm.SetTheme(v) },
 				},
+				ompSettingRow(ctx, "composer.shape", "Composer", "Composer Shape", []string{"band", "box", "claude", "pi", "borderless", "rule", "field", "rail"}),
+				ompSettingRow(ctx, "statusLine.preset", "Status Line", "Status Line Preset", []string{"default", "minimal", "compact", "full", "nerd", "ascii", "custom"}),
+				ompSettingRow(ctx, "statusLine.separator", "Status Line", "Status Line Separator", []string{"powerline-thin", "powerline", "slash", "pipe", "block", "none", "ascii"}),
+				ompSettingRow(ctx, "statusLine.contextLine", "Status Line", "Context-Reactive Line", []string{"embedded", "off", "percentage", "annotated"}),
+				ompSettingRow(ctx, "statusLine.sessionAccent", "Status Line", "Session Accent", []string{"true", "false"}),
+				ompSettingRow(ctx, "statusLine.transparent", "Status Line", "Transparent Status Line", []string{"false", "true"}),
+				ompSettingRow(ctx, "statusLine.compactThinkingLevel", "Status Line", "Compact Thinking Level", []string{"true", "false"}),
+				ompSettingRow(ctx, "statusLine.showHookStatus", "Status Line", "Show Hook Status", []string{"true", "false"}),
 				{
 					id: "tui-mode", section: "Display", label: "TUI Mode",
 					values: []string{"regular", "fullscreen"},
@@ -260,7 +303,7 @@ func buildLiveSettingsTabs(sm sdk.SettingsManager, availableModels ...string) []
 			id:       "model",
 			icon:     "🤖",
 			label:    "Model",
-			sections: []string{"Thinking", "Retry & Fallback"},
+			sections: []string{"Thinking", "Sampling", "Retry & Fallback", "Advisor", "Prewalk"},
 			rows: []liveSettingRow{
 				{
 					id: "default-thinking-level", section: "Thinking", label: "Thinking Level",
@@ -299,6 +342,11 @@ func buildLiveSettingsTabs(sm sdk.SettingsManager, availableModels ...string) []
 					},
 					set: func(v string) error { return sm.SetHideThinkingBlock(parseBoolStr(v)) },
 				},
+				ompSettingRow(ctx, "model.loopGuard.enabled", "Thinking", "Loop Guard", []string{"true", "false"}),
+				ompSettingRow(ctx, "providers.autoThinkingMaxEffort", "Thinking", "Auto Thinking Ceiling", []string{"xhigh", "max"}),
+				ompSettingRow(ctx, "tier.openai", "Sampling", "Service Tier — OpenAI", []string{"none", "auto", "default", "flex", "scale", "priority", "ultrafast"}),
+				ompSettingRow(ctx, "tier.anthropic", "Sampling", "Service Tier — Anthropic", []string{"none", "priority"}),
+				ompSettingRow(ctx, "tier.google", "Sampling", "Service Tier — Google", []string{"none", "flex", "priority"}),
 				{
 					id: "retry-enabled", section: "Retry & Fallback", label: "Auto-Retry Enabled",
 					values: []string{"true", "false"},
@@ -308,13 +356,16 @@ func buildLiveSettingsTabs(sm sdk.SettingsManager, availableModels ...string) []
 					},
 					set: func(v string) error { return sm.SetRetryEnabled(parseBoolStr(v)) },
 				},
+				ompSettingRow(ctx, "advisor.enabled", "Advisor", "Enable Advisor", []string{"false", "true"}),
+				ompSettingRow(ctx, "advisor.reviewMode", "Advisor", "Advisor Review Mode", []string{"turn", "agent-end"}),
+				ompSettingRow(ctx, "prewalk.enabled", "Prewalk", "Enable Prewalk", []string{"false", "true"}),
 			},
 		},
 		{
 			id:       "interaction",
 			icon:     "⌨️",
 			label:    "Interaction",
-			sections: []string{"Input", "Startup & Updates", "Skills"},
+			sections: []string{"Input", "Approvals", "Notifications", "Magic Keywords", "Startup & Updates", "Skills"},
 			rows: []liveSettingRow{
 				{
 					id: "steering-mode", section: "Input", label: "Steering Mode",
@@ -349,6 +400,12 @@ func buildLiveSettingsTabs(sm sdk.SettingsManager, availableModels ...string) []
 					},
 					set: func(v string) error { return sm.SetMaskSecretInput(parseBoolStr(v)) },
 				},
+				ompSettingRow(ctx, "tools.approvalMode", "Approvals", "Tool Approval", []string{"yolo", "write", "always-ask-cached", "always-ask"}),
+				ompSettingRow(ctx, "toolInterceptor.enabled", "Approvals", "Tool Interceptor", []string{"true", "false"}),
+				ompSettingRow(ctx, "completion.notify", "Notifications", "Completion Notification", []string{"off", "on"}),
+				ompSettingRow(ctx, "error.notify", "Notifications", "Error Notification", []string{"off", "on"}),
+				ompSettingRow(ctx, "ask.notify", "Notifications", "Ask Notification", []string{"off", "on"}),
+				ompSettingRow(ctx, "magicKeywords.enabled", "Magic Keywords", "Magic Keywords", []string{"true", "false"}),
 				{
 					id: "quiet-startup", section: "Startup & Updates", label: "Quiet Startup",
 					values: []string{"true", "header", "false"},
@@ -422,14 +479,113 @@ func buildLiveSettingsTabs(sm sdk.SettingsManager, availableModels ...string) []
 					},
 					set: func(v string) error { return sm.SetCompactionEnabled(parseBoolStr(v)) },
 				},
+				ompSettingRow(ctx, "contextPromotion.enabled", "General", "Auto-Promote Context", []string{"true", "false"}),
+				ompSettingRow(ctx, "compaction.midTurnEnabled", "Compaction", "Mid-Turn Compaction", []string{"true", "false"}),
+				ompSettingRow(ctx, "compaction.asyncEnabled", "Compaction", "Async Compaction", []string{"true", "false"}),
+				ompSettingRow(ctx, "compaction.supersedeReads", "Compaction", "Supersede Stale Reads", []string{"true", "false"}),
+				ompSettingRow(ctx, "ttsr.builtinRules", "Rules (TTSR)", "Built-in Rules", []string{"true", "false"}),
+				ompSettingRow(ctx, "snapcompact.systemPrompt", "Experimental", "Snapcompact System Prompt", []string{"none", "agents-md", "all"}),
+				ompSettingRow(ctx, "snapcompact.toolResults", "Experimental", "Snapcompact Tool Results", []string{"false", "true"}),
+			},
+		},
+		{
+			id:       "memory",
+			icon:     "🧠",
+			label:    "Memory",
+			sections: []string{"General", "Auto-Learn", "Hindsight", "Mnemopi"},
+			rows: []liveSettingRow{
+				ompSettingRow(ctx, "memory.backend", "General", "Memory Backend", []string{"off", "local", "hindsight", "mnemopi", "sharpshooter"}),
+				ompSettingRow(ctx, "autolearn.enabled", "Auto-Learn", "Auto-Learn (experimental)", []string{"false", "true"}),
+				ompSettingRow(ctx, "autolearn.autoContinue", "Auto-Learn", "Auto-run capture at stop", []string{"false", "true"}),
+				ompSettingRow(ctx, "hindsight.globalScope", "Hindsight", "Hindsight Global Scope", []string{"false", "true"}),
+				ompSettingRow(ctx, "hindsight.mentalModelsEnabled", "Hindsight", "Hindsight Mental Models", []string{"false", "true"}),
+				ompSettingRow(ctx, "mnemopi.scoping", "Mnemopi", "Mnemopi Scoping", []string{"per-project", "global", "per-project-tagged"}),
+				ompSettingRow(ctx, "mnemopi.noEmbeddings", "Mnemopi", "Mnemopi Disable Embeddings", []string{"false", "true"}),
+			},
+		},
+		{
+			id:       "files",
+			icon:     "📁",
+			label:    "Files",
+			sections: []string{"Editing", "Reading", "LSP"},
+			rows: []liveSettingRow{
+				ompSettingRow(ctx, "edit.mode", "Editing", "Edit Mode", []string{"hashline", "apply_patch", "patch", "replace", "sloppy", "magic", "none"}),
+				ompSettingRow(ctx, "edit.fuzzyMatch", "Editing", "Fuzzy Match", []string{"true", "false"}),
+				ompSettingRow(ctx, "edit.blockAutoGenerated", "Editing", "Block Auto-Generated Files", []string{"true", "false"}),
+				ompSettingRow(ctx, "edit.enforceSeenLines", "Editing", "Enforce Seen-Line Guard", []string{"true", "false"}),
+				ompSettingRow(ctx, "read.toolResultPreview", "Reading", "Inline Read Previews", []string{"true", "false"}),
+				ompSettingRow(ctx, "lsp.enabled", "LSP", "LSP", []string{"true", "false"}),
+				ompSettingRow(ctx, "lsp.lazy", "LSP", "Lazy LSP Startup", []string{"true", "false"}),
+				ompSettingRow(ctx, "lsp.formatOnWrite", "LSP", "Format on Write", []string{"false", "true"}),
+				ompSettingRow(ctx, "lsp.diagnosticsOnWrite", "LSP", "Diagnostics on Write", []string{"true", "false"}),
+				ompSettingRow(ctx, "lsp.diagnosticsOnEdit", "LSP", "Diagnostics on Edit", []string{"false", "true"}),
+			},
+		},
+		{
+			id:       "shell",
+			icon:     "💻",
+			label:    "Shell",
+			sections: []string{"Bash", "Eval & Runtimes"},
+			rows: []liveSettingRow{
+				ompSettingRow(ctx, "bash.allowCompoundCommands", "Bash", "Allow Compound Commands", []string{"false", "true"}),
+				ompSettingRow(ctx, "bash.autoBackground.enabled", "Bash", "Bash Auto-Background", []string{"true", "false"}),
+				ompSettingRow(ctx, "bash.gitGuard", "Bash", "Git Guard", []string{"true", "false"}),
+				ompSettingRow(ctx, "bashInterceptor.enabled", "Bash", "Bash Interceptor", []string{"true", "false"}),
+				ompSettingRow(ctx, "bash.direnv", "Bash", "direnv Auto-Load", []string{"auto", "off"}),
+				ompSettingRow(ctx, "eval.py", "Eval & Runtimes", "Python Eval Backend", []string{"true", "false"}),
+				ompSettingRow(ctx, "eval.js", "Eval & Runtimes", "JavaScript Eval Backend", []string{"true", "false"}),
+				ompSettingRow(ctx, "eval.tools.enabled", "Eval & Runtimes", "Eval-Defined Tools", []string{"true", "false"}),
+				ompSettingRow(ctx, "eval.autoBackground.enabled", "Eval & Runtimes", "Eval Auto-Background", []string{"true", "false"}),
+				ompSettingRow(ctx, "python.kernelMode", "Eval & Runtimes", "Python Kernel Mode", []string{"session", "per-call"}),
+			},
+		},
+		{
+			id:       "tools",
+			icon:     "🔧",
+			label:    "Tools",
+			sections: []string{"Available Tools", "Todos", "Output Limits"},
+			rows: []liveSettingRow{
+				ompSettingRow(ctx, "todo.enabled", "Available Tools", "Todos", []string{"true", "false"}),
+				ompSettingRow(ctx, "glob.enabled", "Available Tools", "Glob", []string{"true", "false"}),
+				ompSettingRow(ctx, "grep.enabled", "Available Tools", "Grep", []string{"true", "false"}),
+				ompSettingRow(ctx, "astGrep.enabled", "Available Tools", "AST Grep", []string{"true", "false"}),
+				ompSettingRow(ctx, "astEdit.enabled", "Available Tools", "AST Edit", []string{"true", "false"}),
+				ompSettingRow(ctx, "find.enabled", "Available Tools", "Find (semantic grep)", []string{"auto", "on", "off"}),
+				ompSettingRow(ctx, "debug.enabled", "Available Tools", "Debug", []string{"true", "false"}),
+				ompSettingRow(ctx, "launch.enabled", "Available Tools", "Services", []string{"true", "false"}),
+				ompSettingRow(ctx, "todo.reminders", "Todos", "Todo Reminders", []string{"true", "false"}),
+				ompSettingRow(ctx, "todo.midRunNudges", "Todos", "Mid-Run Todo Nudges", []string{"backoff", "off", "capped"}),
+				ompSettingRow(ctx, "todo.eager", "Todos", "Create Todos Automatically", []string{"default", "preferred", "always"}),
+			},
+		},
+		{
+			id:       "tasks",
+			icon:     "📦",
+			label:    "Tasks",
+			sections: []string{"Modes", "Subagents", "Isolation"},
+			rows: []liveSettingRow{
+				ompSettingRow(ctx, "goal.enabled", "Modes", "Goal Mode", []string{"true", "false"}),
+				ompSettingRow(ctx, "plan.enabled", "Modes", "Plan Mode", []string{"true", "false"}),
+				ompSettingRow(ctx, "plan.defaultOnStartup", "Modes", "Start in Plan Mode", []string{"false", "true"}),
+				ompSettingRow(ctx, "plan.autosave", "Modes", "Autosave Plans", []string{"true", "false"}),
+				ompSettingRow(ctx, "task.batch", "Subagents", "Batch Task Calls", []string{"true", "false"}),
+				ompSettingRow(ctx, "task.steps", "Subagents", "Sequential Task Steps", []string{"true", "false"}),
+				ompSettingRow(ctx, "task.structured", "Subagents", "Structured Task Results", []string{"true", "false"}),
+				ompSettingRow(ctx, "task.enableEffort", "Subagents", "Per-Task Effort", []string{"true", "false"}),
+				ompSettingRow(ctx, "task.perCallModel", "Subagents", "Per-Call Model", []string{"off", "eval", "on"}),
+				ompSettingRow(ctx, "task.isolation.enabled", "Isolation", "Allow Isolated Subagents", []string{"true", "false"}),
+				ompSettingRow(ctx, "task.isolation.merge", "Isolation", "Isolation Merge Strategy", []string{"patch", "branch"}),
 			},
 		},
 		{
 			id:       "providers",
 			icon:     "🌐",
 			label:    "Providers",
-			sections: []string{"Protocol", "Timeouts", "Privacy"},
+			sections: []string{"Services", "Protocol", "Timeouts", "Privacy"},
 			rows: []liveSettingRow{
+				ompSettingRow(ctx, "exa.enabled", "Services", "Exa", []string{"true", "false"}),
+				ompSettingRow(ctx, "exa.searchMode", "Services", "Exa Search Mode", []string{"lite", "full"}),
+				ompSettingRow(ctx, "providers.webKeyless", "Services", "Keyless Web Services", []string{"true", "false"}),
 				{
 					id: "transport", section: "Protocol", label: "Transport",
 					values: []string{"sse", "websocket", "websocket-cached", "auto"},
@@ -457,6 +613,7 @@ func buildLiveSettingsTabs(sm sdk.SettingsManager, availableModels ...string) []
 						return sm.SetHttpIdleTimeoutMs(f)
 					},
 				},
+				ompSettingRow(ctx, "secrets.enabled", "Privacy", "Hide Secrets", []string{"auto", "on", "off"}),
 				{
 					id: "enable-analytics", section: "Privacy", label: "Enable Analytics",
 					values: []string{"true", "false"},
@@ -886,9 +1043,12 @@ func (m *manager) handleSettingsCommand(ctx sdk.Context, _ string) error {
 			}
 		}
 	}
-	ov := newLiveSettingsOverlay(ctx.UITheme(), buildLiveSettingsTabs(sm, specs...))
+	ov := newLiveSettingsOverlay(ctx.UITheme(), buildLiveSettingsTabsWithContext(ctx, sm, specs...))
 	ov.heightFn = overlayHeight(ctx)
 	ov.onApply = func(id, value string) error {
+		if strings.Contains(id, ".") {
+			return nil // internal/settings.Set already persisted and fired OnChange
+		}
 		return ctx.ApplySetting(id, value)
 	}
 	_, err = showFullscreenOverlay(ctx, "Settings", ov)
