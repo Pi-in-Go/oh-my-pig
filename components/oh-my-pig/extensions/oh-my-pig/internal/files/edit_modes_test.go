@@ -1,0 +1,173 @@
+package files
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+)
+
+func TestEditModesReplacePatchApplyPatchSloppy(t *testing.T) {
+	dir := t.TempDir()
+	var zero sdk.Context
+
+	// 1. replace mode
+	f1 := filepath.Join(dir, "hello.txt")
+	if err := os.WriteFile(f1, []byte("hello world\nhello again\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := executeEditDispatch(zero, nil, dir, map[string]any{
+		"path":        "hello.txt",
+		"old_string":  "hello",
+		"new_string":  "hi",
+		"replace_all": true,
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("replace failed: res=%+v err=%v", res, err)
+	}
+	got, _ := os.ReadFile(f1)
+	if string(got) != "hi world\nhi again\n" {
+		t.Fatalf("replace content = %q", string(got))
+	}
+
+	// 2. patch mode (create + update + rename)
+	res, err = executeEditDispatch(zero, nil, dir, map[string]any{
+		"path": "src.txt",
+		"edits": []any{
+			map[string]any{"op": "create", "diff": "+alpha\n+beta\n"},
+			map[string]any{"op": "update", "rename": "dst.txt", "diff": "@@\n alpha\n-beta\n+gamma\n"},
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("patch failed: res=%+v err=%v", res, err)
+	}
+	got, err = os.ReadFile(filepath.Join(dir, "dst.txt"))
+	if err != nil || string(got) != "alpha\ngamma\n" {
+		t.Fatalf("patch dst.txt = %q, err=%v", string(got), err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "src.txt")); !os.IsNotExist(err) {
+		t.Fatalf("expected src.txt removed after rename")
+	}
+
+	// 3. apply_patch mode
+	patchInput := strings.Join([]string{
+		"*** Begin Patch",
+		"*** Add File: added.txt",
+		"+line one",
+		"+line two",
+		"*** Update File: dst.txt",
+		"@@",
+		" alpha",
+		"-gamma",
+		"+delta",
+		"*** Delete File: hello.txt",
+		"*** End Patch",
+	}, "\n")
+	res, err = executeEditDispatch(zero, nil, dir, map[string]any{"input": patchInput})
+	if err != nil || res.IsError {
+		t.Fatalf("apply_patch failed: res=%+v err=%v", res, err)
+	}
+	gotAdded, _ := os.ReadFile(filepath.Join(dir, "added.txt"))
+	if string(gotAdded) != "line one\nline two" {
+		t.Fatalf("added.txt = %q", string(gotAdded))
+	}
+	gotDst, _ := os.ReadFile(filepath.Join(dir, "dst.txt"))
+	if string(gotDst) != "alpha\ndelta\n" {
+		t.Fatalf("dst.txt = %q", string(gotDst))
+	}
+	if _, err := os.Stat(f1); !os.IsNotExist(err) {
+		t.Fatalf("expected hello.txt deleted")
+	}
+
+	// 4. sloppy / magic mode
+	prevSetting := Setting
+	Setting = func(_ sdk.Context, key string) any {
+		if key == "edit.mode" {
+			return "sloppy"
+		}
+		return nil
+	}
+	defer func() { Setting = prevSetting }()
+
+	sloppyInput := "dst.txt\n<<<<<<< SEARCH\nalpha\ndelta\n=======\nalpha\nomega\n>>>>>>> REPLACE\n"
+	res, err = executeEditDispatch(zero, nil, dir, map[string]any{"input": sloppyInput})
+	if err != nil || res.IsError {
+		t.Fatalf("sloppy edit failed: res=%+v err=%v", res, err)
+	}
+	gotDst, _ = os.ReadFile(filepath.Join(dir, "dst.txt"))
+	if string(gotDst) != "alpha\nomega\n" {
+		t.Fatalf("sloppy dst.txt = %q", string(gotDst))
+	}
+
+	// Verify dynamic schema shapes.
+	if props, _ := EditSchemaForMode("replace")["properties"].(map[string]any); props["old_string"] == nil {
+		t.Fatalf("replace schema missing old_string")
+	}
+	if props, _ := EditSchemaForMode("patch")["properties"].(map[string]any); props["edits"] == nil {
+		t.Fatalf("patch schema missing edits")
+	}
+}
+
+func TestReportIssueToolPersistsGrievance(t *testing.T) {
+	dir := t.TempDir()
+	prev := ReportIssueDir
+	ReportIssueDir = func() string { return dir }
+	defer func() { ReportIssueDir = prev }()
+
+	var zero sdk.Context
+	res, err := executeReportIssue(zero, map[string]any{
+		"report": "grep: skipped matching line in symlinked file",
+	})
+	if err != nil {
+		t.Fatalf("executeReportIssue: %v", err)
+	}
+	if res.Content != "Noted, thanks!" {
+		t.Fatalf("content = %q, want Noted, thanks!", res.Content)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "grievances.jsonl"))
+	if err != nil {
+		t.Fatalf("grievances.jsonl not written: %v", err)
+	}
+	var rec GrievanceRecord
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &rec); err != nil {
+		t.Fatalf("invalid jsonl: %v", err)
+	}
+	if rec.Tool != "grep" || !strings.Contains(rec.Report, "symlinked") {
+		t.Fatalf("unexpected grievance record: %+v", rec)
+	}
+}
+
+func TestReadSQLiteReader(t *testing.T) {
+	if _, err := exec.LookPath("sqlite3"); err != nil {
+		t.Skip("sqlite3 not on PATH")
+	}
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "test.sqlite")
+	cmd := exec.Command("sqlite3", dbPath, "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items VALUES (1, 'alpha'), (2, 'beta');")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("create sqlite db: %v (%s)", err, string(out))
+	}
+	fi, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := readSQLiteFile(context.Background(), dbPath, "test.sqlite", "", fi.Size(), nil)
+	if err != nil {
+		t.Fatalf("readSQLiteFile schema: %v", err)
+	}
+	if !strings.Contains(res.Content, "CREATE TABLE items") {
+		t.Fatalf("expected CREATE TABLE items in schema output, got:\n%s", res.Content)
+	}
+	res2, err := readSQLiteFile(context.Background(), dbPath, "test.sqlite", ":items", fi.Size(), nil)
+	if err != nil {
+		t.Fatalf("readSQLiteFile table: %v", err)
+	}
+	if !strings.Contains(res2.Content, "alpha") || !strings.Contains(res2.Content, "beta") {
+		t.Fatalf("expected rows in table output, got:\n%s", res2.Content)
+	}
+}

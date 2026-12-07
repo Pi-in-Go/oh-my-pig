@@ -11,11 +11,11 @@
                                             ▀▄▀▄    ▀▀▀▀
                                             ▀ ▀     ▀▀▀▀
 
-                           Tip: Say workflowz in your message to drive the task with parallel
-                                                   subagents in eval
+                        Tip: Try starting your prompt with a ->, and writing a list (1. Do X, 2.
+                                                         Do Y)
 
 
- π > ◑ GPT-6.1 Sol > 🗑️ omp-parity/work ▶─0.7%────────────────────────────────────────────┃────────────────────────1.1M─
+ π > ◑ GPT-6.1 Sol > 🗑️ omp-parity/cap-OmpIntegrate2/work > (sub) ▶─0.7%───────────────────────────┃───────────────1.1M─
 ╰─
 
 

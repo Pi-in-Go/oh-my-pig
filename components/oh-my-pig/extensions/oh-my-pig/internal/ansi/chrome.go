@@ -1,12 +1,17 @@
 package ansi
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +38,14 @@ var Setting func(ctx sdk.Context, key string) any
 // (wired by wiring.go to internal/agents.IsSubagent). Defaults to false when
 // nil so top-level sessions publish surface turn usage and composer metadata.
 var IsSubagent func(ctx sdk.Context) bool
+
+// SubagentCount reports the number of currently running subagents for ctx's
+// session (wired by wiring.go to internal/agents). Nil returns 0.
+var SubagentCount func(ctx sdk.Context) int
+
+// JobsSummary reports the running background job count and optional primary
+// glance text/sparkline for ctx's session (wired by wiring.go to internal/jobs).
+var JobsSummary func(ctx sdk.Context) (running int, glanceText string, spark []float64)
 
 func isTopLevelSession(ctx sdk.Context) bool {
 	return IsSubagent == nil || !IsSubagent(ctx)
@@ -901,6 +914,8 @@ type StatusLineData struct {
 	RetryTotalSeconds int
 	PinnedError       string
 	OmitTopBand       bool
+	ShowRetryHint     bool
+	ReduceMotion      bool
 	Now               time.Time // optional clock override for deterministic tests
 }
 
@@ -1344,6 +1359,21 @@ type chromeState struct {
 	titleInput    string
 	titleTried    bool
 	titleInFlight bool
+
+	// Live PR lookup state (git/gh background refresh)
+	prFetchedAt time.Time
+	prInFlight  bool
+	prBranch    string
+
+	// Retry hint visibility after a failed turn (cleared on next turn)
+	showRetryHint bool
+
+	// Live stream activity timestamp
+	lastStreamAt time.Time
+
+	// Terminal title state
+	titleSpinnerFrame int
+	lastTerminalTitle string
 }
 
 func newChromeState() *chromeState {
@@ -1570,6 +1600,12 @@ func (s *chromeState) startTurn() {
 	s.data.SpinnerGlyph = ompActivitySpinnerFrames[0]
 	hadPinnedErr := s.data.PinnedError != ""
 	s.data.PinnedError = ""
+	s.data.ShowRetryHint = false
+	s.data.RetryAttempt = 0
+	s.data.RetryMaxAttempts = 0
+	s.data.RetryReason = ""
+	s.data.RetryDeadline = time.Time{}
+	s.data.RetryTotalSeconds = 0
 	s.lastIntent = ""
 	s.turnStartedAt = now
 	s.turnInput = 0
@@ -1598,6 +1634,9 @@ func (s *chromeState) startTurn() {
 	if hasSess {
 		s.maybeStartAutoTitle(c)
 	}
+	if hasSess {
+		s.updateTerminalTitle(c)
+	}
 	s.requestFooterRepaint()
 }
 func (s *chromeState) endTurn(ctx sdk.Context) {
@@ -1608,6 +1647,7 @@ func (s *chromeState) endTurn(ctx sdk.Context) {
 	s.data.SpinnerGlyph = ""
 	s.lastIntent = ""
 	s.stopWorkingTickerLocked()
+	s.data.StreamLive = false
 
 	var (
 		shouldPublish bool
@@ -1642,6 +1682,7 @@ func (s *chromeState) endTurn(ctx sdk.Context) {
 		surface.RecordTurnUsage(rec)
 	}
 	s.maybeStartAutoTitle(ctx)
+	s.updateTerminalTitle(ctx)
 	s.requestFooterRepaint()
 }
 
@@ -1670,6 +1711,14 @@ func (s *chromeState) runWorkingTicker(stopCh <-chan struct{}) {
 			s.data.SpinnerGlyph = ompActivitySpinnerFrames[frame]
 			s.mu.Unlock()
 			s.requestFooterRepaint()
+			s.mu.Lock()
+			c := s.sessionCtx
+			hasSess := s.hasSession
+			s.titleSpinnerFrame++
+			s.mu.Unlock()
+			if hasSess {
+				s.updateTerminalTitle(c)
+			}
 		}
 	}
 }
@@ -1713,6 +1762,8 @@ func (s *chromeState) installChrome(ctx sdk.Context) {
 	s.data.SessionID = sid
 	s.mu.Unlock()
 	s.refreshAll(ctx)
+	s.updateTerminalTitle(ctx)
+	s.schedulePostBindTitleReapply(ctx)
 	if !surface.Native() {
 		s.installTerminalHeaderFooter(ctx)
 	}
@@ -1751,8 +1802,11 @@ func (s *chromeState) installTerminalHeaderFooter(ctx sdk.Context) {
 	_ = ctx.SetEditorComponent(func(base *sdk.Editor) sdk.EditorComponent {
 		return newOmpBandEditor(base, ctx)
 	})
-	_ = ctx.SetFooterRenderer(func(_ int) []string {
+	_ = ctx.SetFooterRenderer(func(width int) []string {
 		s.onFooterDataChanged(ctx)
+		if settingString(ctx, "statusLine.preset", "") == "compact" && settingString(ctx, "composer.shape", "band") != "band" {
+			return RenderCompactFooter(ctx.UITheme(), s.snapshot(ctx), width)
+		}
 		return []string{}
 	})
 	if stopCh != nil {
@@ -1896,6 +1950,17 @@ func (s *chromeState) snapshot(ctx sdk.Context) StatusLineData {
 			d.HookStatuses = hooks
 		}
 	}
+	if SubagentCount != nil {
+		d.Subagents = SubagentCount(ctx)
+	}
+	if JobsSummary != nil {
+		count, glance, spark := JobsSummary(ctx)
+		d.JobsCount = count
+		d.JobGlanceText = glance
+		d.JobGlanceSpark = spark
+	}
+	d.ReduceMotion = settingBool(ctx, "tui.reduceMotion", false)
+	d.Now = time.Now()
 	return d
 }
 
@@ -1910,6 +1975,8 @@ func (s *chromeState) refreshAll(ctx sdk.Context) {
 	s.updateContext(ctx)
 	s.updateSessionInfo(ctx)
 	s.seedBranchCost(ctx)
+	s.updateTreeMetrics(ctx)
+	s.maybeRefreshPR(ctx)
 	s.publishComposerMeta(ctx)
 }
 
@@ -2024,7 +2091,7 @@ func (s *chromeState) updateModel(ctx sdk.Context) bool {
 		Reasoning:           model.Reasoning,
 		ThinkingLevels:      levels,
 	})
-	usingSub := model.InputCostPer1M == 0 && model.OutputCostPer1M == 0 && model.Provider != ""
+	usingSub := isProviderUsingSubscription(ctx, model, rawModel)
 	s.mu.Lock()
 	s.data.ModelID = model.ID
 	s.data.ModelProvider = model.Provider
@@ -2130,6 +2197,7 @@ func (s *chromeState) updateSessionInfo(ctx sdk.Context) bool {
 func (s *chromeState) refreshSessionInfo(ctx sdk.Context) {
 	if s.updateSessionInfo(ctx) {
 		s.requestFooterRepaint()
+		s.updateTerminalTitle(ctx)
 	}
 }
 
@@ -2211,6 +2279,11 @@ func (s *chromeState) onTurnEnd(ctx sdk.Context, data map[string]any) {
 				s.data.TokensCacheWrite += cwInt
 				s.turnCost += stepCost
 				s.turnHasUsage = true
+				if crInt > 0 {
+					s.data.PromptCacheState = "warm"
+				} else if cwInt > 0 || inInt > 0 {
+					s.data.PromptCacheState = "cold"
+				}
 			}
 			if premReq > 0 {
 				s.premiumRequests += premReq
@@ -2239,6 +2312,7 @@ func (s *chromeState) onTurnEnd(ctx sdk.Context, data map[string]any) {
 			}
 			s.mu.Lock()
 			s.data.PinnedError = errMsg
+			s.data.ShowRetryHint = true
 			s.mu.Unlock()
 			if surface.Native() {
 				s.syncNativeErrorBanner(ctx, errMsg)
@@ -2246,6 +2320,8 @@ func (s *chromeState) onTurnEnd(ctx sdk.Context, data map[string]any) {
 		}
 	}
 	s.maybeStartAutoTitle(ctx)
+	s.updateTreeMetrics(ctx)
+	s.maybeRefreshPR(ctx)
 	s.publishComposerMeta(ctx)
 	s.requestFooterRepaint()
 }
@@ -2497,4 +2573,346 @@ func (s *chromeState) publishComposerMeta(ctx sdk.Context) {
 		m.PremiumRequests = prem
 		m.TokensPerSec = tokPerSec
 	})
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Live status-segment feeds: PR lookup, provider usage/quota headers,
+// stream activity, session tree metrics, compaction counter, retry status.
+// ═══════════════════════════════════════════════════════════════════════════
+
+var (
+	retryAttemptRe = regexp.MustCompile(`(?i)(?:attempt|retry)\s+(\d+)\s*(?:/|of)\s*(\d+)`)
+	retrySecondsRe = regexp.MustCompile(`(?i)\b(\d+(?:\.\d+)?)\s*s\b`)
+)
+
+// onEditorWorkingStatus receives live host working/retry status snapshots from
+// ompBandEditor.SetWorkingStatusIndicator and populates RetryAttempt/Deadline
+// so RenderRetryWorkingRow renders live during auto-retry.
+func (s *chromeState) onEditorWorkingStatus(status *sdk.EditorStatus) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if status == nil || !strings.EqualFold(status.Kind, "retry") {
+		changed := s.data.RetryAttempt != 0 || s.data.RetryMaxAttempts != 0
+		s.data.RetryAttempt = 0
+		s.data.RetryMaxAttempts = 0
+		s.data.RetryReason = ""
+		s.data.RetryDeadline = time.Time{}
+		s.data.RetryTotalSeconds = 0
+		s.mu.Unlock()
+		if changed {
+			s.requestFooterRepaint()
+		}
+		return
+	}
+	msg := strings.TrimSpace(StripANSI(status.Message))
+	attempt, maxAttempts := 1, 3
+	if m := retryAttemptRe.FindStringSubmatch(msg); len(m) == 3 {
+		if a, err := strconv.Atoi(m[1]); err == nil && a > 0 {
+			attempt = a
+		}
+		if mx, err := strconv.Atoi(m[2]); err == nil && mx >= attempt {
+			maxAttempts = mx
+		}
+	}
+	remSec := 0
+	if m := retrySecondsRe.FindStringSubmatch(msg); len(m) == 2 {
+		if f, err := strconv.ParseFloat(m[1], 64); err == nil && f > 0 {
+			remSec = int(math.Ceil(f))
+		}
+	}
+	s.data.RetryAttempt = attempt
+	s.data.RetryMaxAttempts = maxAttempts
+	s.data.RetryReason = msg
+	if remSec > 0 {
+		s.data.RetryDeadline = time.Now().Add(time.Duration(remSec) * time.Second)
+		if s.data.RetryTotalSeconds < remSec {
+			s.data.RetryTotalSeconds = remSec
+		}
+	}
+	s.data.ShowRetryHint = false
+	s.mu.Unlock()
+	s.requestFooterRepaint()
+}
+
+// onSessionCompact increments the compaction counter and repaints the band.
+func (s *chromeState) onSessionCompact(ctx sdk.Context) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.data.Compactions++
+	s.mu.Unlock()
+	s.updateContext(ctx)
+	s.requestFooterRepaint()
+}
+
+// onProviderStreamEvent marks the session stream live while provider SSE chunks
+// arrive so the `stream` status segment reflects active streaming.
+func (s *chromeState) onProviderStreamEvent(_ map[string]any) {
+	if s == nil {
+		return
+	}
+	now := time.Now()
+	s.mu.Lock()
+	wasLive := s.data.StreamLive
+	s.data.StreamLive = true
+	s.lastStreamAt = now
+	s.mu.Unlock()
+	if !wasLive {
+		s.requestFooterRepaint()
+	}
+}
+
+// onAfterProviderResponse parses rate-limit / quota response headers and prompt
+// cache indicators from `after_provider_response` payloads into StatusLineData.
+func (s *chromeState) onAfterProviderResponse(_ sdk.Context, data map[string]any) {
+	if s == nil || data == nil {
+		return
+	}
+	headers := extractLowerHeaders(data["headers"])
+	if len(headers) == 0 {
+		if resp := asMap(data["response"]); resp != nil {
+			headers = extractLowerHeaders(resp["headers"])
+		}
+	}
+	if len(headers) == 0 {
+		return
+	}
+	changed := false
+	s.mu.Lock()
+	if q := parseQuotaFromHeaders(headers); q != nil {
+		s.data.Quota = q
+		changed = true
+	}
+	if cacheHdr := headers["x-cache"]; cacheHdr != "" {
+		if strings.Contains(strings.ToLower(cacheHdr), "hit") {
+			s.data.PromptCacheState = "warm"
+			changed = true
+		} else if strings.Contains(strings.ToLower(cacheHdr), "miss") {
+			s.data.PromptCacheState = "cold"
+			changed = true
+		}
+	}
+	s.mu.Unlock()
+	if changed {
+		s.requestFooterRepaint()
+	}
+}
+
+func extractLowerHeaders(raw any) map[string]string {
+	m := asMap(raw)
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		switch val := v.(type) {
+		case string:
+			out[lk] = strings.TrimSpace(val)
+		case []any:
+			if len(val) > 0 {
+				if s, ok := val[0].(string); ok {
+					out[lk] = strings.TrimSpace(s)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func parseQuotaFromHeaders(headers map[string]string) *StatusQuota {
+	parseUtil := func(key string) (float64, bool) {
+		raw := headers[key]
+		if raw == "" {
+			return 0, false
+		}
+		f, err := strconv.ParseFloat(raw, 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		if f <= 1.0 && f >= 0 {
+			f *= 100.0
+		}
+		return f, true
+	}
+	parseResetMin := func(key string) *int {
+		raw := headers[key]
+		if raw == "" {
+			return nil
+		}
+		if ts, err := strconv.ParseInt(raw, 10, 64); err == nil && ts > 0 {
+			mins := int(math.Max(0, math.Round(time.Until(time.Unix(ts, 0)).Minutes())))
+			return &mins
+		}
+		if t, err := time.Parse(time.RFC3339, raw); err == nil {
+			mins := int(math.Max(0, math.Round(time.Until(t).Minutes())))
+			return &mins
+		}
+		return nil
+	}
+	q := &StatusQuota{}
+	anySet := false
+	// Anthropic unified rate-limit headers
+	if pct, ok := parseUtil("anthropic-ratelimit-unified-5h-utilization"); ok {
+		q.FiveHour = &StatusQuotaWindow{Percent: pct, Reset: parseResetMin("anthropic-ratelimit-unified-5h-reset")}
+		anySet = true
+	}
+	if pct, ok := parseUtil("anthropic-ratelimit-unified-7d-utilization"); ok {
+		var resetHr *int
+		if m := parseResetMin("anthropic-ratelimit-unified-7d-reset"); m != nil {
+			h := (*m + 30) / 60
+			resetHr = &h
+		}
+		q.SevenDay = &StatusQuotaWindow{Percent: pct, Reset: resetHr}
+		anySet = true
+	}
+	// OpenAI / generic x-ratelimit-remaining-tokens + x-ratelimit-limit-tokens
+	if !anySet {
+		remStr := headers["x-ratelimit-remaining-tokens"]
+		limStr := headers["x-ratelimit-limit-tokens"]
+		if remStr != "" && limStr != "" {
+			rem, err1 := strconv.ParseFloat(remStr, 64)
+			lim, err2 := strconv.ParseFloat(limStr, 64)
+			if err1 == nil && err2 == nil && lim > 0 {
+				usedPct := math.Max(0, math.Min(100, ((lim-rem)/lim)*100.0))
+				q.FiveHour = &StatusQuotaWindow{Percent: usedPct}
+				anySet = true
+			}
+		}
+	}
+	if !anySet {
+		return nil
+	}
+	return q
+}
+
+// updateTreeMetrics computes session branch tree counts (active branch index,
+// total leaf branches, and entries ahead of the last branch point) from
+// ctx.GetEntries() / ctx.GetBranch() for the `tree` status segment.
+func (s *chromeState) updateTreeMetrics(ctx sdk.Context) {
+	var zero sdk.Context
+	if s == nil || ctx == zero {
+		return
+	}
+	entries, err := ctx.GetEntries()
+	if err != nil || len(entries) == 0 {
+		return
+	}
+	type treeNode struct {
+		ID       string `json:"id"`
+		ParentID string `json:"parentId"`
+	}
+	children := make(map[string][]string, len(entries))
+	var order []string
+	hasNode := make(map[string]bool, len(entries))
+	for _, raw := range entries {
+		var n treeNode
+		if json.Unmarshal(raw, &n) != nil || n.ID == "" {
+			continue
+		}
+		hasNode[n.ID] = true
+		order = append(order, n.ID)
+		if n.ParentID != "" {
+			children[n.ParentID] = append(children[n.ParentID], n.ID)
+		}
+	}
+	var leaves []string
+	for _, id := range order {
+		if len(children[id]) == 0 {
+			leaves = append(leaves, id)
+		}
+	}
+	if len(leaves) <= 1 {
+		s.mu.Lock()
+		s.data.TreeBranchIndex = 0
+		s.data.TreeBranchCount = 0
+		s.data.TreeAhead = 0
+		s.mu.Unlock()
+		return
+	}
+	leafID, _ := ctx.GetLeafID()
+	activeIdx := 1
+	if leafID != nil && *leafID != "" {
+		for i, id := range leaves {
+			if id == *leafID {
+				activeIdx = i + 1
+				break
+			}
+		}
+	}
+	ahead := 0
+	if branch, err := ctx.GetBranch(); err == nil && len(branch) > 0 {
+		for i := len(branch) - 1; i >= 0; i-- {
+			if len(children[branch[i].ID]) > 1 {
+				ahead = len(branch) - 1 - i
+				break
+			}
+		}
+	}
+	s.mu.Lock()
+	s.data.TreeBranchIndex = activeIdx
+	s.data.TreeBranchCount = len(leaves)
+	s.data.TreeAhead = ahead
+	s.mu.Unlock()
+}
+
+// maybeRefreshPR asynchronously resolves the current git branch's open GitHub PR
+// number and URL via `gh pr view --json number,url` (throttled to 60s per branch).
+func (s *chromeState) maybeRefreshPR(ctx sdk.Context) {
+	var zero sdk.Context
+	if s == nil || ctx == zero {
+		return
+	}
+	fd := ctx.FooterData()
+	branch, _ := fd.GitBranch()
+	cwd := ctx.Cwd()
+	if branch == "" || cwd == "" || branch == "HEAD" {
+		return
+	}
+	s.mu.Lock()
+	if s.closed || s.prInFlight || (s.prBranch == branch && time.Since(s.prFetchedAt) < 60*time.Second) {
+		s.mu.Unlock()
+		return
+	}
+	s.prInFlight = true
+	s.prBranch = branch
+	s.mu.Unlock()
+
+	go func() {
+		defer func() {
+			s.mu.Lock()
+			s.prInFlight = false
+			s.prFetchedAt = time.Now()
+			s.mu.Unlock()
+		}()
+		if _, err := exec.LookPath("gh"); err != nil {
+			return
+		}
+		cmdCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(cmdCtx, "gh", "pr", "view", "--json", "number,url")
+		cmd.Dir = cwd
+		out, err := cmd.Output()
+		if err != nil {
+			return
+		}
+		var pr struct {
+			Number int    `json:"number"`
+			URL    string `json:"url"`
+		}
+		if json.Unmarshal(out, &pr) != nil || pr.Number <= 0 {
+			return
+		}
+		s.mu.Lock()
+		changed := s.data.PRNumber != pr.Number || s.data.PRURL != pr.URL
+		s.data.PRNumber = pr.Number
+		s.data.PRURL = pr.URL
+		s.mu.Unlock()
+		if changed {
+			s.requestFooterRepaint()
+		}
+	}()
 }

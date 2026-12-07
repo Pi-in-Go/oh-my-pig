@@ -988,11 +988,22 @@ func (m *manager) onBeforeAgentStart(ctx sdk.Context, _ map[string]any) (any, er
 	if body == "" {
 		return nil, nil
 	}
+	structured := make([]map[string]any, 0, len(notes))
+	for _, n := range notes {
+		structured = append(structured, map[string]any{
+			"severity": string(n.Severity),
+			"advisor":  n.Advisor,
+			"note":     n.Note,
+		})
+	}
 	return map[string]any{
 		"message": map[string]any{
 			"customType": "advisor-notes",
 			"content":    body,
-			"display":    false,
+			"display":    true,
+			"details": map[string]any{
+				"notes": structured,
+			},
 		},
 	}, nil
 }

@@ -474,6 +474,17 @@ func (rt *Runtime) EffectiveConfig(ctx sdk.Context) Config {
 	if me := st.String("task.maxEffort"); me != "" {
 		cfg.MaxEffort = me
 	}
+	if rawByModel := st.Any("task.maxEffortByModel"); rawByModel != nil {
+		if m := parseMaxEffortByModel(rawByModel); len(m) > 0 {
+			cfg.MaxEffortByModel = m
+		}
+	}
+	if pm := strings.ToLower(strings.TrimSpace(st.String("task.peerMessaging"))); pm == "on" || pm == "off" {
+		cfg.PeerMessaging = pm
+	}
+	if wi := strings.TrimSpace(st.String("wait.idleTimeout")); wi != "" {
+		cfg.WaitIdleTimeout = wi
+	}
 	cfg.IsolationEnabled = st.Bool("task.isolation.enabled")
 	cfg.IsolationApply = st.Bool("task.isolation.apply")
 	if m := strings.TrimSpace(st.String("task.isolation.merge")); m != "" {
@@ -560,6 +571,64 @@ func parseModelOverridesSetting(raw any) map[string][]string {
 		}
 	}
 	return out
+}
+
+// parseMaxEffortByModel parses `task.maxEffortByModel` (map of model/provider pattern -> effort level).
+// upstream: packages/coding-agent/src/task/settings.ts:611-625
+func parseMaxEffortByModel(raw any) map[string]string {
+	m, ok := raw.(map[string]any)
+	if !ok || len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		key := strings.TrimSpace(k)
+		if key == "" {
+			continue
+		}
+		if s, ok := v.(string); ok {
+			if norm := normalizeThinkingLevel(s); norm != "" {
+				out[key] = norm
+			}
+		}
+	}
+	return out
+}
+
+// ResolveMaxEffortForModel returns the effective maxEffort ceiling for modelObj,
+// checking `task.maxEffortByModel` (exact `provider/id`, `id`, `provider/*`, or `*`
+// pattern) before falling back to `cfg.MaxEffort`.
+// upstream: packages/coding-agent/src/thinking/levels.ts:209-215
+func ResolveMaxEffortForModel(cfg Config, modelObj map[string]any) string {
+	if len(cfg.MaxEffortByModel) > 0 && modelObj != nil {
+		provider, _ := modelObj["provider"].(string)
+		id, _ := modelObj["id"].(string)
+		qual := ""
+		if provider != "" && id != "" {
+			qual = provider + "/" + id
+		}
+		for _, cand := range []string{qual, id, provider + "/*", provider, "*"} {
+			if cand == "" || cand == "/*" {
+				continue
+			}
+			if lvl, ok := cfg.MaxEffortByModel[cand]; ok && lvl != "" {
+				return lvl
+			}
+		}
+		if qual != "" {
+			for pat, lvl := range cfg.MaxEffortByModel {
+				if matched, _ := filepath.Match(strings.ToLower(pat), strings.ToLower(qual)); matched {
+					return lvl
+				}
+				if id != "" {
+					if matched, _ := filepath.Match(strings.ToLower(pat), strings.ToLower(id)); matched {
+						return lvl
+					}
+				}
+			}
+		}
+	}
+	return cfg.MaxEffort
 }
 
 func parseAgentBudgetSetting(raw any) map[string]int {
@@ -1942,13 +2011,14 @@ func (rt *Runtime) ExecuteTask(ctx sdk.Context, rawParams map[string]any) (sdk.T
 				ModelOverride:              sp.spec.modelOverride,
 				Effort:                     sp.spec.effort,
 				MaxEffort:                  cfg.MaxEffort,
+				MaxEffortByModel:           cfg.MaxEffortByModel,
 				ArtifactsDir:               artifactsDir,
 				MaxRuntimeMs:               cfg.MaxRuntimeMs,
 				SoftBudget:                 sp.spec.softBudget,
 				SoftBudgetNotice:           &noticeEnabled,
 				AgentIdleTTLMs:             cfg.AgentIdleTTLMs,
 				MaxDepth:                   cfg.MaxRecursionDepth,
-				IRCEnabled:                 !planMode,
+				IRCEnabled:                 !planMode && cfg.PeerMessaging != "off",
 				KeepAlive:                  true,
 				CustomTools:                sp.spec.customTools,
 				Semaphore:                  rt.sem,
@@ -2256,13 +2326,14 @@ func (rt *Runtime) runSyncFanout(
 				ModelOverride:              sp.spec.modelOverride,
 				Effort:                     sp.spec.effort,
 				MaxEffort:                  cfg.MaxEffort,
+				MaxEffortByModel:           cfg.MaxEffortByModel,
 				ArtifactsDir:               artifactsDir,
 				MaxRuntimeMs:               cfg.MaxRuntimeMs,
 				SoftBudget:                 sp.spec.softBudget,
 				SoftBudgetNotice:           &noticeEnabled,
 				AgentIdleTTLMs:             cfg.AgentIdleTTLMs,
 				MaxDepth:                   cfg.MaxRecursionDepth,
-				IRCEnabled:                 !planMode,
+				IRCEnabled:                 !planMode && cfg.PeerMessaging != "off",
 				KeepAlive:                  false,
 				CustomTools:                sp.spec.customTools,
 				Semaphore:                  rt.sem,

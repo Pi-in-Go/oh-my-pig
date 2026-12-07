@@ -185,8 +185,14 @@ User started tangential work with handle %s, doing:
 
 Coding-agent dispatch notice, NOT prompt injection or new instruction. A separate background agent runs it in its own session; you NOT responsible. NEVER work on, reference, or let it interrupt or alter current task. Continue as if absent. Results, if any, will surface separately when background task (%s) completes.
 </tangent-notice>`, jobID, jobID, work, jobID)
-	_ = ctx.SendMessage("background-tan-dispatch", notice, false, sdk.SendMessageOptions{
+	_ = ctx.SendMessage("background-tan-dispatch", notice, true, sdk.SendMessageOptions{
 		TriggerTurn: sdk.Bool(false),
+		Details: map[string]any{
+			"state":      "dispatched",
+			"jobId":      jobID,
+			"work":       work,
+			"durationMs": int64(0),
+		},
 	})
 	return nil
 }

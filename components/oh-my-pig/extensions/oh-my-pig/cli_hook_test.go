@@ -132,3 +132,60 @@ func TestImportOmpSessionsRespectsHarnessDiscoveryDisabled(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyStartupCwdHomeRedirectAndFlags(t *testing.T) {
+	home := t.TempDir()
+	homeTmp := filepath.Join(home, "tmp")
+	if err := os.MkdirAll(homeTmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var chdirTarget string
+	fakeChdir := func(dir string) error {
+		chdirTarget = dir
+		return nil
+	}
+
+	// 1. Launched in $HOME -> switches to ~/tmp silently.
+	args, nextCwd, err := applyStartupCwd([]string{"-ne"}, home, home, fakeChdir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if chdirTarget != homeTmp || nextCwd != homeTmp {
+		t.Fatalf("chdir=%q nextCwd=%q, want %q", chdirTarget, nextCwd, homeTmp)
+	}
+	if !slices.Equal(args, []string{"-ne"}) {
+		t.Fatalf("args = %v, want [-ne]", args)
+	}
+
+	// 2. --allow-home suppresses redirect and strips flag.
+	chdirTarget = ""
+	args, nextCwd, err = applyStartupCwd([]string{"--allow-home", "-ne"}, home, home, fakeChdir)
+	if err != nil || chdirTarget != "" || nextCwd != home {
+		t.Fatalf("--allow-home: chdir=%q nextCwd=%q err=%v", chdirTarget, nextCwd, err)
+	}
+	if !slices.Equal(args, []string{"-ne"}) {
+		t.Fatalf("--allow-home stripped args = %v, want [-ne]", args)
+	}
+
+	// 3. --cwd overrides target and strips flag.
+	chdirTarget = ""
+	sub := filepath.Join(home, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	args, _, err = applyStartupCwd([]string{"--cwd", sub, "-ne"}, home, home, fakeChdir)
+	if err != nil || chdirTarget != sub {
+		t.Fatalf("--cwd: chdir=%q err=%v", chdirTarget, err)
+	}
+	if !slices.Equal(args, []string{"-ne"}) {
+		t.Fatalf("--cwd stripped args = %v, want [-ne]", args)
+	}
+
+	// 4. Non-home cwd is left untouched.
+	chdirTarget = ""
+	_, nextCwd, err = applyStartupCwd([]string{"-ne"}, home, sub, fakeChdir)
+	if err != nil || chdirTarget != "" || nextCwd != sub {
+		t.Fatalf("non-home cwd: chdir=%q nextCwd=%q err=%v", chdirTarget, nextCwd, err)
+	}
+}

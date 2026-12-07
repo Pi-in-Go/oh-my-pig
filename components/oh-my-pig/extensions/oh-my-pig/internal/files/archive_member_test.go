@@ -98,13 +98,13 @@ func TestReadArchiveMemberZipAndTarGz(t *testing.T) {
 		t.Fatalf("tar.gz read failed: data=%q openErr=%v readErr=%v", string(data), openErr, readErr)
 	}
 
-	// Unsupported stdlib format (.7z).
+	// Invalid .7z archive returns openErr.
 	sevenZ := filepath.Join(dir, "a.7z")
 	if err := os.WriteFile(sevenZ, []byte("7z"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, openErr, readErr = ReadArchiveMember(sevenZ, "x.txt")
-	if openErr == nil || readErr != nil || !strings.Contains(openErr.Error(), "Reading 7z archives is not supported") {
-		t.Fatalf("expected unsupported format openErr, got openErr=%v readErr=%v", openErr, readErr)
+	if openErr == nil || readErr != nil {
+		t.Fatalf("expected invalid 7z openErr, got openErr=%v readErr=%v", openErr, readErr)
 	}
 }

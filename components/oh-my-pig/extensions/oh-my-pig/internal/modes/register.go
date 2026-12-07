@@ -305,11 +305,125 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 		Description: "Open the git UI (split diff viewer, staging, commit composer)",
 		Handler:     m.handleGitCommand,
 	})
+	e.RegisterCommand("delete", sdk.CommandOptions{
+		Description: "Delete the current session and start a new one",
+		Handler:     m.handleDeleteCommand,
+	})
+	e.RegisterCommand("restart", sdk.CommandOptions{
+		Description: "Restart omp with the same launch flags, resuming this session",
+		Handler:     m.handleRestartCommand,
+	})
+	e.RegisterCommand("wt", sdk.CommandOptions{
+		Description: "Move this session into a new worktree, changes included",
+		Handler:     m.handleWtCommand,
+	})
+	e.RegisterCommand("worktree", sdk.CommandOptions{
+		Description: "Move this session into a new worktree, changes included",
+		Handler:     m.handleWtCommand,
+	})
+	e.RegisterCommand("local", sdk.CommandOptions{
+		Description: "Open a session local:// file in $EDITOR (picker when no name given)",
+		Handler:     m.handleLocalCommand,
+	})
+	e.RegisterCommand("extensions", sdk.CommandOptions{
+		Description: "Open Extension Control Center dashboard",
+		Handler:     m.handleExtensionsCommand,
+	})
+	e.RegisterCommand("status", sdk.CommandOptions{
+		Description: "Open Extension Control Center dashboard",
+		Handler:     m.handleExtensionsCommand,
+	})
+	e.RegisterCommand("setup", sdk.CommandOptions{
+		Description: "Open provider setup",
+		GetArgumentCompletions: staticSubcommandCompletions([]sdk.AutocompleteItem{
+			{Value: "providers ", Label: "providers", Description: "Configure sign-in and web search providers"},
+		}),
+		Handler: m.handleSetupCommand,
+	})
+	e.RegisterCommand("providers", sdk.CommandOptions{
+		Description: "Open provider setup",
+		Handler:     m.handleSetupCommand,
+	})
+	e.RegisterCommand("security", sdk.CommandOptions{
+		Description: "Plan, run, inspect, import, and compare OMP-native security assessments",
+		GetArgumentCompletions: staticSubcommandCompletions([]sdk.AutocompleteItem{
+			{Value: "plan ", Label: "plan", Description: "Create an immutable security scan plan"},
+			{Value: "scan ", Label: "scan", Description: "Start a planned or newly planned native scan"},
+			{Value: "status ", Label: "status", Description: "Show native scan operation status"},
+			{Value: "cancel ", Label: "cancel", Description: "Cancel an active security scan"},
+			{Value: "scans ", Label: "scans", Description: "List recorded security scans"},
+			{Value: "show ", Label: "show", Description: "Show details of a security scan"},
+			{Value: "validate ", Label: "validate", Description: "Validate a security scan report"},
+			{Value: "compare ", Label: "compare", Description: "Compare two security scans"},
+		}),
+		Handler: m.handleSecurityCommand,
+	})
+	e.RegisterCommand("sampling", sdk.CommandOptions{
+		Description: "Show or set sampling overrides for this session (provider support varies)",
+		GetArgumentCompletions: staticSubcommandCompletions([]sdk.AutocompleteItem{
+			{Value: "temperature ", Label: "temperature", Description: "Sampling temperature (0..2 or default)"},
+			{Value: "top_p ", Label: "top_p", Description: "Nucleus sampling threshold (0..1 or default)"},
+			{Value: "top_k ", Label: "top_k", Description: "Top-K sampling cutoff (positive integer or default)"},
+		}),
+		Handler: m.handleSamplingCommand,
+	})
+	e.RegisterCommand("schedule", sdk.CommandOptions{
+		Description: "Send a prompt later: after a duration, at a time, or when the rate limit resets",
+		GetArgumentCompletions: staticSubcommandCompletions([]sdk.AutocompleteItem{
+			{Value: "list ", Label: "list", Description: "List scheduled prompts"},
+			{Value: "cancel ", Label: "cancel", Description: "Cancel a scheduled prompt (<id>|all)"},
+		}),
+		Handler: m.handleScheduleCommand,
+	})
+	e.RegisterCommand("marketplace", sdk.CommandOptions{
+		Description: "Manage marketplace plugin sources and installed plugins",
+		GetArgumentCompletions: staticSubcommandCompletions([]sdk.AutocompleteItem{
+			{Value: "add ", Label: "add", Description: "Add a marketplace source"},
+			{Value: "remove ", Label: "remove", Description: "Remove a marketplace source"},
+			{Value: "update ", Label: "update", Description: "Update marketplace catalog(s)"},
+			{Value: "list ", Label: "list", Description: "List configured marketplaces"},
+		}),
+		Handler: m.handleMarketplaceCommand,
+	})
+	e.RegisterCommand("plugins", sdk.CommandOptions{
+		Description: "View and manage installed plugins",
+		GetArgumentCompletions: staticSubcommandCompletions([]sdk.AutocompleteItem{
+			{Value: "list ", Label: "list", Description: "List all installed plugins"},
+			{Value: "enable ", Label: "enable", Description: "Enable an installed plugin"},
+			{Value: "disable ", Label: "disable", Description: "Disable an installed plugin"},
+		}),
+		Handler: m.handlePluginsCommand,
+	})
+	e.RegisterCommand("plugin", sdk.CommandOptions{
+		Description: "View and manage installed plugins",
+		Handler:     m.handlePluginsCommand,
+	})
+	e.RegisterCommand("reload-plugins", sdk.CommandOptions{
+		Description: "Reload plugin skills, commands, agents, and MCP",
+		Handler:     m.handleReloadPluginsCommand,
+	})
+	e.RegisterCommand("trace", sdk.CommandOptions{
+		Description: "Open this session's trace in the stats dashboard",
+		Handler:     m.handleTraceCommand,
+	})
 
-	// Keybindings matching omp 19.4.7 app-keybindings.ts (ctrl+s / ctrl+r collide
-	// with PiG built-in shortcuts and trigger startup conflict banners; ctrl+r is
-	// handled via OnTerminalInput instead).
-	e.Shortcut("alt+shift+p", "Toggle plan mode", func(ctx sdk.Context) error {
+	// Keybindings matching omp 19.4.7 app-keybindings.ts:
+	// - `ctrl+r` opens history search (Global: true suppresses the non-reserved
+	//   `app.session.rename` conflict warning; `app.session.rename` is only active
+	//   inside the session-selector modal, never in the main editor).
+	// - `alt+shift+p` toggles plan mode (CSI-u `\x1b[112;4u` + modifyOtherKeys
+	//   `\x1b[27;4;112~`; legacy ESC+P is also handled via OnTerminalInput).
+	e.ShortcutWithOptions("ctrl+r", sdk.ShortcutOptions{
+		Description: "Search prompt history",
+		Action:      "app.history.search",
+		Global:      true,
+	}, func(ctx sdk.Context) error {
+		return m.handleHistorySearchShortcut(ctx)
+	})
+	e.ShortcutWithOptions("alt+shift+p", sdk.ShortcutOptions{
+		Description: "Toggle plan mode",
+		Action:      "app.plan.toggle",
+	}, func(ctx sdk.Context) error {
 		return m.handlePlanCommand(ctx, "")
 	})
 	e.Shortcut("alt+a", "Open the agent hub", func(ctx sdk.Context) error {
@@ -407,7 +521,7 @@ func (m *manager) onSessionStart(ctx sdk.Context, _ map[string]any) (any, error)
 	m.maybeEnterPlanDefaultOnStartup(ctx, sid)
 	// Auto-arm prewalk on session start when prewalk.enabled is true (default false).
 	m.maybeArmConfiguredPrewalk(ctx, sid)
-	// Install Escape priority chain listener in interactive TUI mode.
+	// Install Escape priority chain + legacy key fallback listener in interactive TUI mode.
 	if ctx.HasUI() && ctx.Mode() == "tui" {
 		_, _ = ctx.OnTerminalInput(func(data string) sdk.TerminalInputResult {
 			switch data {
@@ -415,8 +529,11 @@ func (m *manager) onSessionStart(ctx sdk.Context, _ map[string]any) (any, error)
 				if m.HandleEscapeChain(ctx) {
 					return sdk.TerminalInputResult{Consume: true}
 				}
-			case "\x12": // Ctrl+R -> app.history.search
+			case "\x12", "\x1b[114;5u", "\x1b[27;5;114~": // Ctrl+R fallback -> app.history.search
 				go func() { _ = m.handleHistorySearchShortcut(ctx) }()
+				return sdk.TerminalInputResult{Consume: true}
+			case "\x1bP", "\x1b[112;4u", "\x1b[80;4u", "\x1b[27;4;112~", "\x1b[27;4;80~": // Alt+Shift+P -> toggle plan mode
+				go func() { _ = m.handlePlanCommand(ctx, "") }()
 				return sdk.TerminalInputResult{Consume: true}
 			}
 			return sdk.TerminalInputResult{}
@@ -645,7 +762,13 @@ func (m *manager) onInput(ctx sdk.Context, data map[string]any) (any, error) {
 	source, _ := data["source"].(string)
 	trimmed := strings.TrimSpace(text)
 
-	// Intercept `/copy <arg>` (PiG's built-in `/copy` only matches bare `/copy`).
+	// Intercept bare `/copy` (omp opens the interactive copy picker) and `/copy <arg>`.
+	if trimmed == "/copy" {
+		if err := m.handleCopyWithArgs(ctx, "pick"); err != nil {
+			return nil, err
+		}
+		return map[string]any{"action": "handled"}, nil
+	}
 	if strings.HasPrefix(trimmed, "/copy ") {
 		if err := m.handleCopyWithArgs(ctx, trimmed[len("/copy "):]); err != nil {
 			return nil, err

@@ -51,12 +51,29 @@ func newManager() *manager {
 var defaultManager = newManager()
 
 func defaultAgentDir() string {
+	if v := strings.TrimSpace(os.Getenv("PIG_CODING_AGENT_DIR")); v != "" {
+		return v
+	}
+	if d, err := sdk.AgentDir(); err == nil && strings.TrimSpace(d) != "" {
+		return strings.TrimSpace(d)
+	}
+	if v := strings.TrimSpace(os.Getenv("PIG_HOME")); v != "" {
+		return filepath.Join(v, "agent")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ".pig/agent"
+	}
+	return filepath.Join(home, ".pig", "agent")
+}
+
+func ompFallbackAgentDir() string {
 	if v := strings.TrimSpace(os.Getenv("OMP_AGENT_DIR")); v != "" {
 		return v
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return ".omp/agent"
+		return ""
 	}
 	return filepath.Join(home, ".omp", "agent")
 }
@@ -112,6 +129,7 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 	e.OnEvent(sdk.EventToolCall, m.onToolCall)
 	e.OnEvent(sdk.EventToolResult, m.onToolResult)
 	e.OnEvent(sdk.EventSessionShutdown, m.onSessionShutdown)
+	registerSecurityScanTool(e)
 
 	e.RegisterCommand("secrets", sdk.CommandOptions{
 		Description: "Manage saved and session secrets (list, add, rm)",
@@ -163,18 +181,25 @@ func (m *manager) ensureSession(ctx sdk.Context) *sessionState {
 
 func buildSessionState(cwd, agentDir string, mode SecretsMode, prev *sessionState) *sessionState {
 	st := &sessionState{mode: mode}
+	fallbackDir := ompFallbackAgentDir()
+	if filepath.Clean(fallbackDir) == filepath.Clean(agentDir) {
+		fallbackDir = ""
+	}
 	if prev != nil && prev.vault != nil {
 		st.vault = prev.vault
-	} else if v, err := OpenVault(agentDir, nil); err == nil {
+	} else if v, err := OpenVaultWithFallback(agentDir, fallbackDir, nil); err == nil {
 		st.vault = v
 	}
 	if mode == ModeOff {
 		return st
 	}
-	key := LoadOrCreatePlaceholderKey(agentDir)
+	key := LoadOrCreatePlaceholderKeyWithFallback(agentDir, fallbackDir)
 	var rules []Rule
 	useBuiltins := false
 	if mode == ModeOn {
+		if fallbackDir != "" {
+			rules = append(rules, parseSecretsYMLFile(filepath.Join(fallbackDir, "secrets.yml"))...)
+		}
 		rules = append(rules, LoadSecretsYML(cwd, agentDir)...)
 		rules = append(rules, ScanEnvSecrets(nil)...)
 		useBuiltins = true

@@ -153,6 +153,7 @@ type SearchParams struct {
 	NumSearchResults int
 	Temperature      *float64
 	Timeout          time.Duration
+	ExaSearchMode    string // "auto" | "fast" | "deep" (`exa.searchMode`)
 }
 
 func (p SearchParams) requestedResults() int {

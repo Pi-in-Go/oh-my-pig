@@ -41,6 +41,17 @@ func Register(e *sdk.Extension) {
 		})
 		return nil, nil
 	})
+	e.OnEvent(sdk.EventInput, func(_ sdk.Context, data map[string]any) (any, error) {
+		text, _ := data["text"].(string)
+		trimmed := strings.TrimSpace(text)
+		if strings.HasPrefix(trimmed, "/") && len(trimmed) > 1 {
+			fields := strings.Fields(trimmed[1:])
+			if len(fields) > 0 && fields[0] != "" {
+				RecordCommandUsage(fields[0], 0)
+			}
+		}
+		return nil, nil
+	})
 }
 
 // WrapProvider wraps base with omp 19.4.7 slash-command ordering, icons,
@@ -96,6 +107,9 @@ func WrapProvider(base *sdk.AutocompleteProvider, state *LiveStateProvider) *sdk
 		}
 		slashPrefix, fullPrefix, isSlashName := parseLeadingSlashName(lines, cursorLine, cursorCol)
 		if !isSlashName {
+			if scopeID, q, pfx, ok := matchAtMention(lines, cursorLine, cursorCol); ok {
+				return buildMentionSuggestions(ctx, base, lines, cursorLine, cursorCol, force, scopeID, q, pfx), nil
+			}
 			if kind, q, pfx, ok := matchInlineTrigger(lines, cursorLine, cursorCol); ok {
 				switch kind {
 				case ':':
@@ -144,7 +158,8 @@ func WrapProvider(base *sdk.AutocompleteProvider, state *LiveStateProvider) *sdk
 		snap := newSnapshot(ctx, state)
 		sourceByName := commandSourceMap(ctx)
 		entries := buildCandidates(rawItems, sourceByName, snap)
-		ranked := rankSlashCommands(entries, strings.ToLower(slashPrefix))
+		usageScores := loadCommandUsageScores("", 0)
+		ranked := rankSlashCommandsWithUsage(entries, strings.ToLower(slashPrefix), usageScores)
 		if len(ranked) == 0 {
 			// If nothing matched as a command and the prefix contains another `/`,
 			// fall through to base (could be an absolute path like `/tmp/foo`).
@@ -165,6 +180,20 @@ func WrapProvider(base *sdk.AutocompleteProvider, state *LiveStateProvider) *sdk
 		// matching omp autocomplete.ts:760-772.
 		if item.Value == skillNamespace && strings.HasPrefix(strings.TrimLeftFunc(prefix, unicode.IsSpace), "/") {
 			return applySkillNamespaceCompletion(lines, cursorLine, cursorCol, prefix), nil
+		}
+		if strings.HasPrefix(prefix, "@") {
+			if item.Value == mentionTabRowValue {
+				scopeID, _, _, _ := matchAtMention(lines, cursorLine, cursorCol)
+				return applyInlinePrefixCompletion(lines, cursorLine, cursorCol, nextMentionScopePrefix(scopeID), prefix), nil
+			}
+			if item.Value == mentionEmptyRowValue {
+				return sdk.AutocompleteCompletion{Lines: lines, CursorLine: cursorLine, CursorCol: cursorCol}, nil
+			}
+			if strings.HasPrefix(item.Value, "^") || strings.HasPrefix(item.Value, "session://") ||
+				strings.HasPrefix(item.Value, "git://") || strings.HasPrefix(item.Value, "mcp://") ||
+				strings.HasPrefix(item.Value, "ssh://") || strings.HasPrefix(item.Value, "@s:") {
+				return applyInlinePrefixCompletion(lines, cursorLine, cursorCol, item.Value, prefix), nil
+			}
 		}
 		if strings.HasPrefix(prefix, ":") || strings.HasPrefix(prefix, "^") {
 			return applyInlinePrefixCompletion(lines, cursorLine, cursorCol, item.Value, prefix), nil
@@ -237,6 +266,16 @@ func commandSourceMap(ctx sdk.Context) map[string]string {
 }
 
 func buildCandidates(raw []sdk.AutocompleteItem, sourceByName map[string]string, snap *snapshot) []candidateEntry {
+	presentNames := make(map[string]bool, len(raw))
+	for _, item := range raw {
+		n := item.Value
+		if n == "" {
+			n = item.Label
+		}
+		if n != "" {
+			presentNames[n] = true
+		}
+	}
 	entries := make([]candidateEntry, 0, len(raw))
 	for i, item := range raw {
 		name := item.Value
@@ -246,9 +285,16 @@ func buildCandidates(raw []sdk.AutocompleteItem, sourceByName map[string]string,
 		if name == "" {
 			continue
 		}
+		// Hide standalone alias commands (e.g. "cd" when "move" is present, "rewind"
+		// when "branch" is present) so they only surface through omp's alias matching
+		// on the primary entry, never as duplicate rows.
+		if isStandaloneAliasOfOmpPrimary(name) {
+			if primary, ok := ompAliasToSpec[name]; ok && presentNames[primary.name] {
+				continue
+			}
+		}
 		source := sourceByName[name]
 		spec, hasSpec := lookupSpec(name)
-
 		// Strip PiG's [t]/[u]/[p] source provenance tag from descriptions.
 		desc := stripSourceTag(item.Description)
 		// Strip PiG's "<arg> — " argument hint prefix when omp has a canonical

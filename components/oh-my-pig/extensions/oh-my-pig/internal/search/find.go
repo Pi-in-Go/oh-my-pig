@@ -2440,7 +2440,8 @@ func executeFind(ctx sdk.Context, params map[string]any) (any, error) {
 		_ = ctx.OnUpdate(msg)
 	}
 	threshold := findHitThresholdSetting(ctx)
-	return runFindWithJudge(bgCtx, ctx.Cwd(), urls.Context{SDK: ctx, Cwd: ctx.Cwd()}, judge, threshold, findTimeout, onProgress, params)
+	timeout := findTimeoutSetting(ctx)
+	return runFindWithJudge(bgCtx, ctx.Cwd(), urls.Context{SDK: ctx, Cwd: ctx.Cwd()}, judge, threshold, timeout, onProgress, params)
 }
 
 func runFindWithJudge(

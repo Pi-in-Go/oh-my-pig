@@ -750,6 +750,20 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 		return readMarkitDocument(sig, store, absPath, displayPath, fileSize, parsed, immutable, suffixRes)
 	}
 
+	// SQLite, video, and 7z/rar readers (before binary guard, skipped in :raw mode).
+	// upstream: packages/coding-agent/src/tools/read.ts
+	if !parsed.IsRaw() {
+		if isSQLiteFile(absPath, headerBytes) {
+			return readSQLiteFile(sig, absPath, displayPath, selStr, fileSize, suffixRes)
+		}
+		if isVideoFile(absPath) {
+			return readVideoFile(sig, absPath, displayPath, fileSize, suffixRes)
+		}
+		if archKind := isSevenZOrRarFile(absPath, headerBytes); archKind != "" {
+			return readSevenZOrRarListing(sig, absPath, displayPath, archKind, fileSize, suffixRes)
+		}
+	}
+
 	// Binary guard (skipped in :raw mode).
 	// upstream: packages/coding-agent/src/tools/read.ts:2803-2811
 	if !parsed.IsRaw() && isProbablyBinary(headerBytes) {

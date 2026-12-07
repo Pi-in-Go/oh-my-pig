@@ -33,8 +33,108 @@ func init() {
 		if err != nil || homeErr != nil {
 			return clihook.Result{Args: h.Args}
 		}
-		return clihook.Result{Args: importOmpSessions(h.Args, home, cwd, h.Getenv, h.Stderr)}
+		for _, a := range h.Args {
+			if a == "--" {
+				break
+			}
+			if a == "--no-skills" || a == "-ns" {
+				ompdropin.NoSkillsFlag = true
+				break
+			}
+		}
+		args, nextCwd, chdirErr := applyStartupCwd(h.Args, home, cwd, h.Chdir)
+		if chdirErr != nil {
+			_, _ = fmt.Fprintf(h.Stderr, "Error: %v\n", chdirErr)
+			return clihook.Result{Handled: true, Exit: 1}
+		}
+		return clihook.Result{Args: importOmpSessions(args, home, nextCwd, h.Getenv, h.Stderr)}
 	})
+}
+
+// applyStartupCwd ports upstream packages/coding-agent/src/cli/startup-cwd.ts:4-49.
+// Handles `--cwd <dir>` / `--cwd=<dir>` and `--allow-home` (stripping both flags so
+// PiG's CLI parser does not reject them). When launched directly in $HOME without
+// `--allow-home` or `--cwd`, silently switches cwd via chdir to the first existing
+// directory among ~/tmp, /tmp, /var/tmp, or os.TempDir().
+func applyStartupCwd(args []string, home, cwd string, chdir func(string) error) ([]string, string, error) {
+	var (
+		allowHome bool
+		explicit  string
+		filtered  = make([]string, 0, len(args))
+	)
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			filtered = append(filtered, args[i:]...)
+			i = len(args)
+		case a == "--allow-home":
+			allowHome = true
+		case a == "--cwd" && i+1 < len(args):
+			explicit = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--cwd="):
+			explicit = strings.TrimPrefix(a, "--cwd=")
+		default:
+			filtered = append(filtered, a)
+		}
+	}
+
+	if chdir == nil {
+		return filtered, cwd, nil
+	}
+
+	if explicit != "" {
+		target := explicit
+		if target == "~" && home != "" {
+			target = home
+		} else if strings.HasPrefix(target, "~/") && home != "" {
+			target = filepath.Join(home, target[2:])
+		}
+		if err := chdir(target); err != nil {
+			return filtered, cwd, fmt.Errorf("Cannot change working directory to %s: %w", explicit, err)
+		}
+		if next, err := os.Getwd(); err == nil {
+			return filtered, next, nil
+		}
+		return filtered, target, nil
+	}
+
+	if allowHome || home == "" {
+		return filtered, cwd, nil
+	}
+
+	normPath := func(p string) string {
+		clean := filepath.Clean(p)
+		if real, err := filepath.EvalSymlinks(clean); err == nil {
+			return filepath.Clean(real)
+		}
+		return clean
+	}
+	normCwd := normPath(cwd)
+	normHome := normPath(home)
+	if normCwd != normHome {
+		return filtered, cwd, nil
+	}
+
+	candidates := []string{
+		filepath.Join(home, "tmp"),
+		"/tmp",
+		"/var/tmp",
+	}
+	if tmp := os.TempDir(); tmp != "" && normPath(tmp) != normHome {
+		candidates = append(candidates, tmp)
+	}
+	for _, cand := range candidates {
+		st, err := os.Stat(cand)
+		if err != nil || !st.IsDir() {
+			continue
+		}
+		if err := chdir(cand); err == nil {
+			return filtered, cand, nil
+		}
+	}
+	return filtered, cwd, nil
 }
 
 // importOmpSessions is the command line PiG parses: args, with an omp session file named by --session or

@@ -21,6 +21,9 @@ type Settings struct {
 	Enabled                bool
 	Lazy                   bool
 	Shared                 bool
+	ProjectConfig          bool
+	LocalBinaries          bool
+	WorkspaceDiagnostics   bool
 	FormatOnWrite          bool
 	DiagnosticsOnWrite     bool
 	DiagnosticsOnEdit      bool
@@ -36,6 +39,9 @@ func DefaultSettings() Settings {
 		Enabled:                true,
 		Lazy:                   true,
 		Shared:                 true,
+		ProjectConfig:          true,
+		LocalBinaries:          true,
+		WorkspaceDiagnostics:   true,
 		FormatOnWrite:          false,
 		DiagnosticsOnWrite:     true,
 		DiagnosticsOnEdit:      false,
@@ -99,6 +105,15 @@ func readSettings(ctx sdk.Context) Settings {
 		}
 		if v, ok := lookupBool(raw, "lsp.shared"); ok {
 			s.Shared = v
+		}
+		if v, ok := lookupBool(raw, "lsp.projectConfig"); ok {
+			s.ProjectConfig = v
+		}
+		if v, ok := lookupBool(raw, "lsp.localBinaries"); ok {
+			s.LocalBinaries = v
+		}
+		if v, ok := lookupBool(raw, "lsp.workspaceDiagnostics"); ok {
+			s.WorkspaceDiagnostics = v
 		}
 		if v, ok := lookupBool(raw, "lsp.formatOnWrite"); ok {
 			s.FormatOnWrite = v

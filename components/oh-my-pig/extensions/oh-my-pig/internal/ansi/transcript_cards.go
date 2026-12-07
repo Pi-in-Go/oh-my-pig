@@ -364,3 +364,344 @@ func RenderMCPAuthLinkCard(theme sdk.UITheme, serverName, authURL string, hyperl
 		width:       width,
 	})
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Extension.MessageRenderer registration for all 10 transcript cards & notices
+// ═══════════════════════════════════════════════════════════════════════════
+
+func msgContentText(message map[string]any) string {
+	if message == nil {
+		return ""
+	}
+	if s, ok := message["content"].(string); ok {
+		return s
+	}
+	if blocks, ok := message["content"].([]any); ok {
+		var parts []string
+		for _, b := range blocks {
+			m := asMap(b)
+			if m == nil {
+				continue
+			}
+			if t, ok := m["text"].(string); ok && t != "" {
+				parts = append(parts, t)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	return ""
+}
+
+func msgStringSlice(m map[string]any, key string) []string {
+	if m == nil {
+		return nil
+	}
+	raw, ok := m[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func msgInt(m map[string]any, key string) int {
+	if m == nil {
+		return 0
+	}
+	switch v := m[key].(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	}
+	return 0
+}
+
+func msgInt64(m map[string]any, key string) int64 {
+	if m == nil {
+		return 0
+	}
+	switch v := m[key].(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	}
+	return 0
+}
+
+func parseAdvisorNotesFromMessage(message map[string]any) []AdvisorNote {
+	details := asMap(message["details"])
+	var notes []AdvisorNote
+	if details != nil {
+		if rawList, ok := details["notes"].([]any); ok {
+			for _, item := range rawList {
+				m := asMap(item)
+				if m == nil {
+					continue
+				}
+				noteText := strField(m, "note")
+				if noteText == "" {
+					noteText = strField(m, "text")
+				}
+				if strings.TrimSpace(noteText) == "" {
+					continue
+				}
+				notes = append(notes, AdvisorNote{
+					Severity: strField(m, "severity"),
+					Advisor:  strField(m, "advisor"),
+					Note:     noteText,
+				})
+			}
+		}
+	}
+	if len(notes) > 0 {
+		return notes
+	}
+	// Fallback: parse plain or XML-tagged text lines from content.
+	raw := strings.TrimSpace(msgContentText(message))
+	if raw == "" {
+		return nil
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		l := strings.TrimSpace(line)
+		if l == "" || strings.HasPrefix(l, "<") && strings.HasSuffix(l, ">") {
+			continue
+		}
+		l = strings.TrimPrefix(l, "- ")
+		l = strings.TrimPrefix(l, "* ")
+		sev := "note"
+		low := strings.ToLower(l)
+		for _, cand := range []string{"blocker", "concern", "nit", "note"} {
+			if strings.HasPrefix(low, "["+cand+"]") {
+				sev = cand
+				l = strings.TrimSpace(l[len(cand)+2:])
+				break
+			}
+			if strings.HasPrefix(low, cand+":") {
+				sev = cand
+				l = strings.TrimSpace(l[len(cand)+1:])
+				break
+			}
+		}
+		if l != "" {
+			notes = append(notes, AdvisorNote{Severity: sev, Note: l})
+		}
+	}
+	return notes
+}
+
+// RegisterTranscriptCardRenderers wires all 10 omp transcript card and notice
+// renderers onto Extension.MessageRenderer so live custom messages render with
+// omp's exact terminal cards.
+func RegisterTranscriptCardRenderers(e *sdk.Extension) {
+	// 1. Advisor review card (`omp.advisor`, `advisor-notes`)
+	advisorRenderer := func(ctx sdk.Context, message map[string]any, options sdk.MessageRenderOptions, width int) ([]string, error) {
+		notes := parseAdvisorNotesFromMessage(message)
+		if len(notes) == 0 {
+			return nil, nil
+		}
+		return RenderAdvisorCard(ctx.UITheme(), notes, options.Expanded, width), nil
+	}
+	e.MessageRenderer("omp.advisor", advisorRenderer)
+	e.MessageRenderer("advisor-notes", advisorRenderer)
+
+	// 2. Skill invocation card (`omp.skill`, `skill-invocation`)
+	skillRenderer := func(ctx sdk.Context, message map[string]any, options sdk.MessageRenderOptions, width int) ([]string, error) {
+		details := asMap(message["details"])
+		name := strField(details, "name")
+		if name == "" {
+			name = strField(details, "skill")
+		}
+		argsText := strField(details, "args")
+		promptBody := strField(details, "prompt")
+		if promptBody == "" {
+			promptBody = msgContentText(message)
+		}
+		lineCount := msgInt(details, "lineCount")
+		if lineCount <= 0 && promptBody != "" {
+			lineCount = strings.Count(promptBody, "\n") + 1
+		}
+		return RenderSkillCard(ctx.UITheme(), name, argsText, promptBody, lineCount, options.Expanded, width), nil
+	}
+	e.MessageRenderer("omp.skill", skillRenderer)
+	e.MessageRenderer("skill-invocation", skillRenderer)
+
+	// 3. Handoff summary card (`omp.handoff`, `handoff-summary`)
+	handoffRenderer := func(ctx sdk.Context, message map[string]any, options sdk.MessageRenderOptions, width int) ([]string, error) {
+		raw := msgContentText(message)
+		return RenderHandoffSummary(ctx.UITheme(), raw, options.Expanded, width), nil
+	}
+	e.MessageRenderer("omp.handoff", handoffRenderer)
+	e.MessageRenderer("handoff-summary", handoffRenderer)
+
+	// 4. TTSR rule-injection notice (`omp.notice.ttsr`, `ttsr-notice`)
+	ttsrRenderer := func(ctx sdk.Context, message map[string]any, options sdk.MessageRenderOptions, width int) ([]string, error) {
+		details := asMap(message["details"])
+		rules := msgStringSlice(details, "rules")
+		if len(rules) == 0 {
+			rules = msgStringSlice(details, "injectedRules")
+		}
+		if len(rules) == 0 {
+			if raw := strings.TrimSpace(msgContentText(message)); raw != "" {
+				for _, line := range strings.Split(raw, "\n") {
+					if l := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "- ")); l != "" {
+						rules = append(rules, l)
+					}
+				}
+			}
+		}
+		return RenderTTSRNotice(ctx.UITheme(), rules, options.Expanded, width), nil
+	}
+	e.MessageRenderer("omp.notice.ttsr", ttsrRenderer)
+	e.MessageRenderer("ttsr-notice", ttsrRenderer)
+
+	// 5. Incomplete todo reminder notice (`omp.notice.todo`, `todo-reminder`)
+	todoReminderRenderer := func(ctx sdk.Context, message map[string]any, _ sdk.MessageRenderOptions, width int) ([]string, error) {
+		details := asMap(message["details"])
+		attempt := msgInt(details, "attempt")
+		maxAttempts := msgInt(details, "maxAttempts")
+		items := msgStringSlice(details, "items")
+		if attempt <= 0 {
+			attempt = 1
+		}
+		if maxAttempts < attempt {
+			maxAttempts = attempt
+		}
+		if len(items) == 0 {
+			for _, line := range strings.Split(msgContentText(message), "\n") {
+				l := strings.TrimSpace(line)
+				if strings.HasPrefix(l, "- ") || strings.HasPrefix(l, "* ") || strings.HasPrefix(l, "☐ ") {
+					items = append(items, strings.TrimSpace(l[2:]))
+				}
+			}
+		}
+		return RenderTodoReminderNotice(ctx.UITheme(), attempt, maxAttempts, items, width), nil
+	}
+	e.MessageRenderer("omp.notice.todo", todoReminderRenderer)
+	e.MessageRenderer("todo-reminder", todoReminderRenderer)
+
+	// 6. Away recap notice (`omp.recap`, `idle_recap`)
+	recapRenderer := func(ctx sdk.Context, message map[string]any, _ sdk.MessageRenderOptions, width int) ([]string, error) {
+		details := asMap(message["details"])
+		recap := strField(details, "recap")
+		if recap == "" {
+			recap = msgContentText(message)
+		}
+		return RenderRecapNotice(ctx.UITheme(), recap, width), nil
+	}
+	e.MessageRenderer("omp.recap", recapRenderer)
+	e.MessageRenderer("idle_recap", recapRenderer)
+
+	// 7. Elided tool-calls marker (`omp.tool.elided`)
+	e.MessageRenderer("omp.tool.elided", func(ctx sdk.Context, message map[string]any, _ sdk.MessageRenderOptions, width int) ([]string, error) {
+		details := asMap(message["details"])
+		count := msgInt(details, "count")
+		if count <= 0 {
+			count = 1
+		}
+		row := RenderElidedToolsMarker(ctx.UITheme(), count, width)
+		if row == "" {
+			return nil, nil
+		}
+		return []string{row}, nil
+	})
+
+	// 8. Tangent notices (`omp.tangent`, `background-tan-dispatch`)
+	tangentRenderer := func(ctx sdk.Context, message map[string]any, _ sdk.MessageRenderOptions, width int) ([]string, error) {
+		details := asMap(message["details"])
+		state := strField(details, "state")
+		if state == "" {
+			state = "dispatched"
+		}
+		jobID := strField(details, "jobId")
+		if jobID == "" {
+			jobID = strField(details, "jobID")
+		}
+		work := strField(details, "work")
+		if work == "" {
+			work = previewLine(msgContentText(message), 120)
+		}
+		durMs := msgInt64(details, "durationMs")
+		row := RenderTangentNotice(ctx.UITheme(), state, jobID, work, durMs, width)
+		if row == "" {
+			return nil, nil
+		}
+		return []string{row}, nil
+	}
+	e.MessageRenderer("omp.tangent", tangentRenderer)
+	e.MessageRenderer("background-tan-dispatch", tangentRenderer)
+
+	// 9. Cache-miss & served-model markers (`omp.marker.cache-miss`, `omp.marker.served-model`)
+	e.MessageRenderer("omp.marker.cache-miss", func(ctx sdk.Context, message map[string]any, _ sdk.MessageRenderOptions, width int) ([]string, error) {
+		details := asMap(message["details"])
+		reprocessed := msgInt(details, "reprocessedTokens")
+		row := RenderCacheMissMarker(ctx.UITheme(), reprocessed, width)
+		if row == "" {
+			return nil, nil
+		}
+		return []string{row}, nil
+	})
+	e.MessageRenderer("omp.marker.served-model", func(ctx sdk.Context, message map[string]any, _ sdk.MessageRenderOptions, width int) ([]string, error) {
+		details := asMap(message["details"])
+		requested := strField(details, "requested")
+		served := strField(details, "served")
+		row := RenderServedModelMarker(ctx.UITheme(), requested, served, width)
+		if row == "" {
+			return nil, nil
+		}
+		return []string{row}, nil
+	})
+
+	// 10. MCP OAuth authorization link card (`omp.mcp.auth-link`)
+	e.MessageRenderer("omp.mcp.auth-link", func(ctx sdk.Context, message map[string]any, _ sdk.MessageRenderOptions, width int) ([]string, error) {
+		details := asMap(message["details"])
+		serverName := strField(details, "serverName")
+		authURL := strField(details, "authUrl")
+		if authURL == "" {
+			authURL = strField(details, "authURL")
+		}
+		if authURL == "" {
+			authURL = strings.TrimSpace(msgContentText(message))
+		}
+		return RenderMCPAuthLinkCard(ctx.UITheme(), serverName, authURL, true, width), nil
+	})
+
+	// 11. IRC / workpool incoming message card (`irc:incoming`, `omp.irc`)
+	ircRenderer := func(ctx sdk.Context, message map[string]any, options sdk.MessageRenderOptions, width int) ([]string, error) {
+		details := asMap(message["details"])
+		kind := strField(details, "kind")
+		if kind == "" {
+			kind = "incoming"
+		}
+		sender := strField(details, "from", "sender")
+		if sender == "" {
+			sender = "agent"
+		}
+		target := strField(details, "to", "target")
+		body := strField(details, "body")
+		if body == "" {
+			body = msgContentText(message)
+		}
+		age := strField(details, "age")
+		meta := msgStringSlice(details, "tags")
+		return RenderIRCCard(ctx.UITheme(), kind, sender, target, body, age, meta, options.Expanded, width), nil
+	}
+	e.MessageRenderer("irc:incoming", ircRenderer)
+	e.MessageRenderer("omp.irc", ircRenderer)
+}

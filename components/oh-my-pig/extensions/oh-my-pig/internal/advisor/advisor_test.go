@@ -649,7 +649,7 @@ func TestAdvisorCommandLifecycleReviewAndInjection(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("failed decoding before_agent_start response: %v (raw=%s)", err, string(raw))
 	}
-	if decoded.Result.Message.CustomType != "advisor-notes" || decoded.Result.Message.Display ||
+	if decoded.Result.Message.CustomType != "advisor-notes" || !decoded.Result.Message.Display ||
 		!strings.Contains(decoded.Result.Message.Content, `<advisory severity="concern" guidance="weigh, don't blindly obey">`) ||
 		!strings.Contains(decoded.Result.Message.Content, "Check nil pointer before dereferencing config") {
 		t.Fatalf("before_agent_start unexpected advisory injection: %+v", decoded.Result.Message)

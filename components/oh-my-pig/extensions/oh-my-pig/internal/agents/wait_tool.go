@@ -19,6 +19,23 @@ const (
 	waitProgressStepMs = 500
 )
 
+// parseWaitIdleTimeout parses `wait.idleTimeout`: "ladder", "none", or a
+// Go/omp duration like "90s", "5m", "1h30m".
+// upstream: packages/coding-agent/src/tools/settings.ts:1176-1188
+func parseWaitIdleTimeout(raw string) (mode string, dur time.Duration) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch s {
+	case "", "ladder":
+		return "ladder", 0
+	case "none":
+		return "none", 0
+	}
+	if d, err := time.ParseDuration(s); err == nil && d > 0 {
+		return "duration", d
+	}
+	return "ladder", 0
+}
+
 // WaitSchema returns omp's empty object schema for `wait`.
 // upstream: packages/coding-agent/src/tools/wait.ts:29
 func WaitSchema() sdk.Schema {
@@ -179,13 +196,20 @@ func (rt *Runtime) ExecuteWait(ctx sdk.Context) (sdk.ToolResult, error) {
 		settleMs = 0
 	}
 
-	// Match omp (`tools/wait.ts:470`): interactive TUI job waits jump straight to
-	// top window; print mode uses floor (5s) then top (4m) on back-to-back waits.
+	// Honor wait.idleTimeout: "none" (no idle timer), explicit duration (e.g. "90s",
+	// "5m", "1h30m"), or "ladder" (interactive TUI jumps to top window; print mode
+	// uses floor 5s then top 4m on back-to-back waits).
+	// upstream: packages/coding-agent/src/tools/settings.ts:1176-1216
+	effCfg := rt.EffectiveConfig(ctx)
+	idleMode, idleDur := parseWaitIdleTimeout(effCfg.WaitIdleTimeout)
 	windowMs := floorMs
-	if prevStreak != nil || (endTurn && len(running) > 0) {
+	if idleMode == "duration" && idleDur > 0 {
+		windowMs = int(idleDur.Milliseconds())
+	} else if idleMode == "none" {
+		windowMs = 0
+	} else if prevStreak != nil || (endTurn && len(running) > 0) {
 		windowMs = topMs
 	}
-
 	// Emit initial progress snapshot.
 	emitProgress := func() {
 		_ = ctx.OnUpdate(sdk.ToolResult{
@@ -216,8 +240,13 @@ func (rt *Runtime) ExecuteWait(ctx sdk.Context) (sdk.ToolResult, error) {
 	}
 	defer close(stopWatch)
 
-	windowTimer := time.NewTimer(time.Duration(windowMs) * time.Millisecond)
-	defer windowTimer.Stop()
+	var windowTimer *time.Timer
+	var windowC <-chan time.Time
+	if windowMs > 0 {
+		windowTimer = time.NewTimer(time.Duration(windowMs) * time.Millisecond)
+		defer windowTimer.Stop()
+		windowC = windowTimer.C
+	}
 	progTicker := time.NewTicker(waitProgressStepMs * time.Millisecond)
 	defer progTicker.Stop()
 
@@ -227,7 +256,7 @@ func (rt *Runtime) ExecuteWait(ctx sdk.Context) (sdk.ToolResult, error) {
 		select {
 		case <-jobSettledCh:
 			wake = "job"
-		case <-windowTimer.C:
+		case <-windowC:
 			wake = "timeout"
 		case <-doneCh:
 			wake = "abort"

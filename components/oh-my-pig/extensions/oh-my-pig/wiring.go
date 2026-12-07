@@ -323,6 +323,49 @@ func wireSettings() {
 	ansi.Setting = settings.Any
 	ansi.PigletVersion = surface.Version
 	ansi.IsSubagent = agents.IsSubagent
+	ansi.SubagentCount = func(ctx sdk.Context) int {
+		var sid string
+		func() {
+			defer func() { _ = recover() }()
+			if id, err := ctx.GetSessionID(); err == nil {
+				sid = strings.TrimSpace(id)
+			}
+		}()
+		if sid == "" {
+			return 0
+		}
+		n := 0
+		for _, j := range jobs.List(sid) {
+			if j.Status() == "running" && j.Kind() == jobs.KindAgent {
+				n++
+			}
+		}
+		return n
+	}
+	ansi.JobsSummary = func(ctx sdk.Context) (int, string, []float64) {
+		var sid string
+		func() {
+			defer func() { _ = recover() }()
+			if id, err := ctx.GetSessionID(); err == nil {
+				sid = strings.TrimSpace(id)
+			}
+		}()
+		if sid == "" {
+			return 0, "", nil
+		}
+		running := 0
+		var glance string
+		for _, j := range jobs.List(sid) {
+			if j.Status() != "running" {
+				continue
+			}
+			running++
+			if glance == "" {
+				glance = strings.TrimSpace(j.Label())
+			}
+		}
+		return running, glance, nil
+	}
 	surface.SetShellVizBuilder(ansi.BuildShellVizPresentation)
 	autothinking.Setting = settings.Any
 	autothinking.ResolveModelRole = providerwire.ResolveRoleWithThinking
@@ -491,9 +534,19 @@ func wireSettings() {
 			"lsp.requestTimeout",
 			"tools.maxTimeout",
 		}
-		out := make(map[string]any, len(keys))
+		operatorKeys := []string{
+			"lsp.projectConfig",
+			"lsp.localBinaries",
+			"lsp.workspaceDiagnostics",
+		}
+		out := make(map[string]any, len(keys)+len(operatorKeys))
 		for _, k := range keys {
 			if v, ok := store.Get(k); ok {
+				out[k] = v
+			}
+		}
+		for _, k := range operatorKeys {
+			if v, ok := store.GetOperator(k); ok {
 				out[k] = v
 			}
 		}
@@ -721,6 +774,32 @@ func wireSlashUI() {
 				return 0, false
 			}
 			return len(st.Presets), true
+		},
+		SkillCount: func(ctx sdk.Context) int {
+			seen := map[string]bool{}
+			func() {
+				defer func() { _ = recover() }()
+				if opts, err := ctx.GetSystemPromptOptions(); err == nil {
+					for _, sk := range opts.Skills {
+						if sk.Name != "" {
+							seen[sk.Name] = true
+						}
+					}
+				}
+			}()
+			cwd := ""
+			func() {
+				defer func() { _ = recover() }()
+				cwd = ctx.Cwd()
+			}()
+			if res := ompdropin.Discover(ompdropin.DiscoverOptions{Cwd: cwd}); !res.Disabled {
+				for _, sk := range res.Skills {
+					if sk.Name != "" {
+						seen[sk.Name] = true
+					}
+				}
+			}
+			return len(seen)
 		},
 	}
 }

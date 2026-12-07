@@ -581,6 +581,14 @@ func executeSearchWithProviders(
 	} else if maxD := MaxWebSearchTimeoutSeconds * time.Second; params.Timeout > maxD {
 		params.Timeout = maxD
 	}
+	if params.ExaSearchMode == "" {
+		if m, ok := settingString(ctx, "exa.searchMode"); ok {
+			switch strings.ToLower(strings.TrimSpace(m)) {
+			case "auto", "fast", "deep", "neural", "keyword":
+				params.ExaSearchMode = strings.ToLower(strings.TrimSpace(m))
+			}
+		}
+	}
 
 	// Route site:news.ycombinator.com queries to Hacker News first.
 	// upstream: packages/coding-agent/src/web/search/providers/hackernews.ts:6-7

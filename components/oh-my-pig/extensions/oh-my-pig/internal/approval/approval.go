@@ -1911,6 +1911,12 @@ func HandleToolCallVeto(ctx sdk.Context, event map[string]any) (any, error) {
 	}
 	input, _ := event["input"].(map[string]any)
 
+	if msg, blocked := EvaluateToolInterceptor(ctx, toolName, input); blocked {
+		return map[string]any{
+			"block":  true,
+			"reason": msg,
+		}, nil
+	}
 	decision := EvaluateToolDecision(ctx, toolName, input)
 	sessionID := strictSessionID(ctx)
 	cwd := safeCwd(ctx)
@@ -2087,4 +2093,127 @@ func promptOrDenyHeadless(
 		"block":  true,
 		"reason": HeadlessPromptError(toolName),
 	}
+}
+
+// ToolInterceptorRule mirrors one rule from `toolInterceptor.rules`.
+// upstream: packages/coding-agent/src/tools/settings.ts:25-90
+type ToolInterceptorRule struct {
+	Pattern       string
+	Flags         string
+	Message       string
+	SuggestedTool string
+	Tools         []string
+}
+
+// EvaluateToolInterceptor checks `toolInterceptor.enabled` and `toolInterceptor.rules`
+// before prompting for approval. Matches pattern against serialized tool arguments
+// (or `command` / `path` / JSON) for matching tool names.
+// upstream: packages/coding-agent/src/tools/settings.ts:435-463
+func EvaluateToolInterceptor(ctx sdk.Context, toolName string, input map[string]any) (string, bool) {
+	readFn := SessionSetting
+	if readFn == nil {
+		readFn = Setting
+	}
+	if readFn == nil {
+		return "", false
+	}
+	enabled, _ := readFn(ctx, "toolInterceptor.enabled").(bool)
+	if !enabled {
+		return "", false
+	}
+	rawRules := readFn(ctx, "toolInterceptor.rules")
+	rules := parseToolInterceptorRules(rawRules)
+	if len(rules) == 0 {
+		return "", false
+	}
+	haystack := serializeToolInputForInterceptor(input)
+	for _, r := range rules {
+		if len(r.Tools) > 0 && !toolMatchesRule(toolName, r.Tools) {
+			continue
+		}
+		if r.Pattern == "" {
+			continue
+		}
+		pat := r.Pattern
+		if strings.Contains(r.Flags, "i") && !strings.HasPrefix(pat, "(?i)") {
+			pat = "(?i)" + pat
+		}
+		re, err := regexp.Compile(pat)
+		if err != nil {
+			continue
+		}
+		if re.MatchString(haystack) {
+			return r.Message, true
+		}
+	}
+	return "", false
+}
+
+func parseToolInterceptorRules(raw any) []ToolInterceptorRule {
+	list, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	var out []ToolInterceptorRule
+	for _, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, nestedKey := range []string{"rules", "values", "items"} {
+			if sub, ok := m[nestedKey].([]any); ok {
+				out = append(out, parseToolInterceptorRules(sub)...)
+			}
+		}
+		msg, _ := m["message"].(string)
+		pat, _ := m["pattern"].(string)
+		if strings.TrimSpace(msg) == "" || pat == "" {
+			continue
+		}
+		flags, _ := m["flags"].(string)
+		suggested, _ := m["suggestedTool"].(string)
+		var tools []string
+		switch tv := m["tools"].(type) {
+		case string:
+			if s := strings.TrimSpace(tv); s != "" {
+				tools = []string{s}
+			}
+		case []any:
+			for _, x := range tv {
+				if s, ok := x.(string); ok && strings.TrimSpace(s) != "" {
+					tools = append(tools, strings.TrimSpace(s))
+				}
+			}
+		}
+		out = append(out, ToolInterceptorRule{
+			Pattern:       pat,
+			Flags:         flags,
+			Message:       msg,
+			SuggestedTool: suggested,
+			Tools:         tools,
+		})
+	}
+	return out
+}
+
+func toolMatchesRule(toolName string, tools []string) bool {
+	for _, t := range tools {
+		if t == "*" || strings.EqualFold(t, toolName) {
+			return true
+		}
+	}
+	return false
+}
+
+func serializeToolInputForInterceptor(input map[string]any) string {
+	if len(input) == 0 {
+		return ""
+	}
+	if cmd, ok := input["command"].(string); ok && cmd != "" {
+		return cmd
+	}
+	if b, err := json.Marshal(input); err == nil {
+		return string(b)
+	}
+	return ""
 }

@@ -1,0 +1,40 @@
+
+                                              █▀▀█  █▀▀█
+                                            ▄▀██▀████▀██▀▄
+                                            ████▀████▀████
+                                            ██▀▀▀▀██▀▀▀▀██         ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                       ▄▄▄▄▄█████▀▀▀▀█████▄▄▄▄▄    ▀▄▄▀ █ █ █ █▄▄▀
+                                       ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀               █
+                                       ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    v0.1.0
+                                             ▀▀▀▀    ▀▀▀▀
+                                             ▀▀▀▀    ▀▀▀▀
+                                             ▀▄▀▄    ▀▀▀▀
+                                             ▀ ▀     ▀▀▀▀
+
+                           Tip: Drop the word ultrathink in your message for harder multi-step
+                                                        reasoning
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Extension issues
+   auto (user) /tmp/realhome-agent.VU968z/extensions/web-search
+     skipped tool "web_search" (conflicts with builtin:oh-my-pig)
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+ Warning: Extension "/tmp/realhome-agent.VU968z/extensions/web-search": skipped tool "web_search" (conflicts with
+ builtin:oh-my-pig)
+
+ π > ◑ GPT-6.1 Sol > 🗑️ ~/tmp > (sub) ▶─2%────────────────────────────────────────────────┃──────────────────────────1.1M─
+╰─ /
+❯ ✦  skill:            30 skills                                                                                         █
+  🗜  compact           Compact: context 2% used                                                                          │
+  🆔 session           Session management commands                                                                       │
+  🌳 tree              Navigate session tree (switch branches)                                                           │
+  ◫  context           Context: 2% (18,889/1,050,000)                                                                    │
+  🎛  settings          Open settings menu                                                                                │
+  🕘 resume            Resume a different session                                                                        │
+  ⬢  model             Model: github-copilot/gpt-6.1-sol                                                                 │
+  🎯 goal              Goal: off                                                                                         │
+  🔒 secrets           Manage saved and session secrets (list, add, rm)                                                  │
+

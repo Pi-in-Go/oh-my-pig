@@ -36,6 +36,7 @@ var expectedRegisteredTools = []string{
 	"eval",
 	"find",
 	"github",
+	"gitlab",
 	"glob",
 	"goal",
 	"grep",
@@ -51,10 +52,12 @@ var expectedRegisteredTools = []string{
 	"recall",
 	"reflect",
 	"reject",
+	"report_issue",
 	"resolve",
 	"retain",
 	"rewind",
 	"run_experiment",
+	"security_scan",
 	"task",
 	"think",
 	"todo",
@@ -116,6 +119,10 @@ func TestExtensionDoubleRegisterAndSchemaOrder(t *testing.T) {
 	for _, toolName := range expectedRegisteredTools {
 		ompEntry := ompEntries[toolName]
 		if ompEntry == nil {
+			// Tools added in omp 19.4.7 after the 19.1.1 omp_schemas.json snapshot.
+			if toolName == "gitlab" || toolName == "report_issue" || toolName == "security_scan" {
+				continue
+			}
 			t.Fatalf("missing omp_schemas.json entry for %s", toolName)
 		}
 		mode := intent.ModeFor(toolName)

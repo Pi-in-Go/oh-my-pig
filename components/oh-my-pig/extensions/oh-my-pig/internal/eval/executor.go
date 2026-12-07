@@ -58,6 +58,8 @@ type SessionSettings struct {
 	PythonInterpreter         string
 	PythonKernelMode          string // "session" | "per-call"
 	MaxTimeout                float64
+	EnvPassthroughNames       []string
+	EnvPassthroughPrefixes    []string
 }
 
 func clampAutoBackgroundThresholdMs(raw float64) int {
@@ -102,6 +104,12 @@ func readSessionSettings(ctx sdk.Context) SessionSettings {
 		if v, ok := settingAsFloat(Setting(ctx, "tools.maxTimeout")); ok && v > 0 {
 			s.MaxTimeout = v
 		}
+		if v := settingAsStrings(Setting(ctx, "eval.envPassthrough.names")); len(v) > 0 {
+			s.EnvPassthroughNames = v
+		}
+		if v := settingAsStrings(Setting(ctx, "eval.envPassthrough.prefixes")); len(v) > 0 {
+			s.EnvPassthroughPrefixes = v
+		}
 		return s
 	}
 	if v := strings.TrimSpace(os.Getenv("PI_PY")); v == "0" || strings.EqualFold(v, "false") {
@@ -141,6 +149,30 @@ func readSessionSettings(ctx sdk.Context) SessionSettings {
 func settingAsBool(v any) (bool, bool) {
 	b, ok := v.(bool)
 	return b, ok
+}
+
+func settingAsStrings(v any) []string {
+	switch list := v.(type) {
+	case []string:
+		var out []string
+		for _, s := range list {
+			if t := strings.TrimSpace(s); t != "" {
+				out = append(out, t)
+			}
+		}
+		return out
+	case []any:
+		var out []string
+		for _, item := range list {
+			if s, ok := item.(string); ok {
+				if t := strings.TrimSpace(s); t != "" {
+					out = append(out, t)
+				}
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func settingAsString(v any) (string, bool) {
@@ -1258,7 +1290,7 @@ func (m *Manager) runPythonCell(
 			runCtx, disarm = armTimeout(runCtx)
 			defer disarm()
 		}
-		k, err := startPythonKernel(runCtx, cwd, settings.PythonInterpreter, strEnv)
+		k, err := startPythonKernelWithPassthrough(runCtx, cwd, settings.PythonInterpreter, strEnv, EnvPassthrough{Names: settings.EnvPassthroughNames, Prefixes: settings.EnvPassthroughPrefixes})
 		if err != nil {
 			return kernelResult{}, "", err
 		}
@@ -1313,7 +1345,7 @@ func (m *Manager) runPythonCell(
 	}
 
 	if slot.liveKernel() == nil {
-		k, err := startPythonKernel(runCtx, cwd, settings.PythonInterpreter, strEnv)
+		k, err := startPythonKernelWithPassthrough(runCtx, cwd, settings.PythonInterpreter, strEnv, EnvPassthrough{Names: settings.EnvPassthroughNames, Prefixes: settings.EnvPassthroughPrefixes})
 		if err != nil {
 			return kernelResult{}, "", err
 		}

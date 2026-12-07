@@ -140,6 +140,7 @@ type RunRequest struct {
 	ModelOverride              []string
 	Effort                     string
 	MaxEffort                  string
+	MaxEffortByModel           map[string]string
 	ArtifactsDir               string
 	MaxRuntimeMs               int
 	SoftBudget                 int
@@ -799,15 +800,16 @@ func RawChildThinkingLevel(agentLevel, effortOverride, modelSuffix string) strin
 // subagent spawn or revive, invoking ClassifyAutoThinking when the effective
 // selector is `"auto"` and falling back to ResolveChildThinkingLevel (`"high"`).
 func resolveChildThinkingWithAuto(goCtx context.Context, sdkCtx sdk.Context, modelObj map[string]any, req RunRequest, modelThinkSuffix string) string {
+	maxEff := ResolveMaxEffortForModel(Config{MaxEffort: req.MaxEffort, MaxEffortByModel: req.MaxEffortByModel}, modelObj)
 	if RawChildThinkingLevel(req.Agent.ThinkingLevel, req.Effort, modelThinkSuffix) == "auto" {
 		var zero sdk.Context
 		if ClassifyAutoThinking != nil && sdkCtx != zero {
-			if classified, ok := ClassifyAutoThinking(goCtx, sdkCtx, modelObj, req.SolutionSpace, req.Assignment, req.MaxEffort); ok && classified != "" {
-				return ClampThinkingLevelToCeiling(modelObj, classified, req.MaxEffort)
+			if classified, ok := ClassifyAutoThinking(goCtx, sdkCtx, modelObj, req.SolutionSpace, req.Assignment, maxEff); ok && classified != "" {
+				return ClampThinkingLevelToCeiling(modelObj, classified, maxEff)
 			}
 		}
 	}
-	return ClampThinkingLevelToCeiling(modelObj, ResolveChildThinkingLevel(req.Agent.ThinkingLevel, req.Effort, modelThinkSuffix), req.MaxEffort)
+	return ClampThinkingLevelToCeiling(modelObj, ResolveChildThinkingLevel(req.Agent.ThinkingLevel, req.Effort, modelThinkSuffix), maxEff)
 }
 
 // ResolveChildThinkingLevel maps omp's effort ("lo"/"med"/"hi"), explicit

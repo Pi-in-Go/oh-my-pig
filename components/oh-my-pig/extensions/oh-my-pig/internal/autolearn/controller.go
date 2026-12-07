@@ -3,6 +3,7 @@ package autolearn
 import (
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"sync"
@@ -74,6 +75,7 @@ type sessionControllerState struct {
 	toolCalls             int
 	turnStartedInGoalMode bool
 	captureActive         bool
+	captureTurns          int
 	captureInFlight       bool
 	capturePending        bool
 	pendingCtx            sdk.Context
@@ -152,6 +154,60 @@ func minToolCallsFor(ctx sdk.Context) int {
 		}
 	}
 	return DefaultMinToolCalls
+}
+
+func maxTurnsFor(ctx sdk.Context) int {
+	if Setting == nil {
+		return DefaultMaxTurns
+	}
+	raw := Setting(ctx, SettingMaxTurns)
+	switch v := raw.(type) {
+	case int:
+		if v > 0 {
+			return v
+		}
+	case int64:
+		if v > 0 {
+			return int(v)
+		}
+	case float64:
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
+			return int(v)
+		}
+	case json.Number:
+		if n, err := v.Int64(); err == nil && n > 0 {
+			return int(n)
+		}
+	}
+	return DefaultMaxTurns
+}
+
+// OnTurnEnd tracks model requests during an active capture turn and aborts the
+// capture turn once `autolearn.maxTurns` is reached.
+// upstream: packages/coding-agent/src/sdk.ts:3648
+func (c *AutoLearnController) OnTurnEnd(ctx sdk.Context) {
+	if IsSubagent != nil && IsSubagent(ctx) {
+		return
+	}
+	sid := sessionIDForContext(ctx)
+	if sid == "" {
+		return
+	}
+	limit := maxTurnsFor(ctx)
+	c.mu.Lock()
+	st := c.sessions[sid]
+	if st == nil || !st.captureActive {
+		c.mu.Unlock()
+		return
+	}
+	st.captureTurns++
+	exceeded := limit > 0 && st.captureTurns >= limit
+	turns := st.captureTurns
+	c.mu.Unlock()
+	if exceeded {
+		ctx.Notify(fmt.Sprintf("Auto-learn capture stopped after %d model requests (autolearn.maxTurns).", turns), "info")
+		ctx.Abort()
+	}
 }
 
 // OnAgentStart records whether the turn began in goal mode.
@@ -271,6 +327,7 @@ func (c *AutoLearnController) OnAgentSettled(ctx sdk.Context) {
 	c.mu.Lock()
 	if st, ok := c.sessions[sid]; ok {
 		st.captureActive = false
+		st.captureTurns = 0
 	}
 	c.mu.Unlock()
 }
@@ -357,6 +414,10 @@ func registerController(e *sdk.Extension) {
 	})
 	e.OnEvent(sdk.EventToolResult, func(ctx sdk.Context, _ map[string]any) (any, error) {
 		defaultController.OnToolResult(ctx)
+		return nil, nil
+	})
+	e.OnEvent(sdk.EventTurnEnd, func(ctx sdk.Context, _ map[string]any) (any, error) {
+		defaultController.OnTurnEnd(ctx)
 		return nil, nil
 	})
 	e.OnEvent(sdk.EventAgentEnd, func(ctx sdk.Context, data map[string]any) (any, error) {

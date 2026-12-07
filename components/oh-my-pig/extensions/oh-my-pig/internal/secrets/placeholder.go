@@ -55,6 +55,13 @@ func RandomPlaceholderKey() string {
 // Falls back to a process-ephemeral key if persistence fails.
 // upstream: packages/coding-agent/src/secrets/index.ts:8-86 (`SXe`/`Evn`)
 func LoadOrCreatePlaceholderKey(keyDir string) string {
+	return LoadOrCreatePlaceholderKeyWithFallback(keyDir, "")
+}
+
+// LoadOrCreatePlaceholderKeyWithFallback loads `<keyDir>/secret-placeholder.key`;
+// if absent and fallbackDir has a valid key, it returns that key read-only
+// without touching fallbackDir; otherwise it atomically creates `<keyDir>/secret-placeholder.key`.
+func LoadOrCreatePlaceholderKeyWithFallback(keyDir, fallbackDir string) string {
 	path := filepath.Join(keyDir, "secret-placeholder.key")
 	placeholderKeyCacheMu.Lock()
 	if k, ok := placeholderKeyCache[path]; ok {
@@ -67,7 +74,12 @@ func LoadOrCreatePlaceholderKey(keyDir string) string {
 		cachePlaceholderKey(path, k)
 		return k
 	}
-
+	if fallbackDir != "" && filepath.Clean(fallbackDir) != filepath.Clean(keyDir) {
+		if k, ok := readValidPlaceholderKey(filepath.Join(fallbackDir, "secret-placeholder.key")); ok {
+			cachePlaceholderKey(path, k)
+			return k
+		}
+	}
 	candidate := RandomPlaceholderKey()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)

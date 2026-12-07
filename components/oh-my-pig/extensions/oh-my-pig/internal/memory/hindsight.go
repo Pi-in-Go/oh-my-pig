@@ -31,20 +31,21 @@ import (
 // upstream: packages/coding-agent/src/hindsight/state.ts:327-355
 
 const (
-	defaultHindsightBankName         = "omp"
-	defaultHindsightRetainContext    = "omp"
-	defaultHindsightRecallBudget     = "mid"
-	defaultHindsightRecallMaxTokens  = 1024
-	defaultHindsightRequestTimeoutMs = 30_000
-	defaultHindsightRecallTimeoutMs  = 30_000
-	defaultHindsightReflectTimeoutMs = 120_000
-	defaultHindsightRetainTimeoutMs  = 60_000
-	hindsightOutboxMaxEvents         = 1000
-	hindsightOutboxBatchSize         = 16
-	hindsightMaxErrorDetailChars     = 2000
-	hindsightMaxRespBytes            = 8 * 1024 * 1024
-	hindsightMaxOutboxLineBytes      = 4 * 1024 * 1024
-	maxHTTPRedirects                 = 5
+	defaultHindsightBankName             = "omp"
+	defaultHindsightRetainContext        = "omp"
+	defaultHindsightRecallBudget         = "mid"
+	defaultHindsightRecallMaxTokens      = 1024
+	defaultHindsightMentalModelMaxTokens = 2048
+	defaultHindsightRequestTimeoutMs     = 30_000
+	defaultHindsightRecallTimeoutMs      = 30_000
+	defaultHindsightReflectTimeoutMs     = 120_000
+	defaultHindsightRetainTimeoutMs      = 60_000
+	hindsightOutboxMaxEvents             = 1000
+	hindsightOutboxBatchSize             = 16
+	hindsightMaxErrorDetailChars         = 2000
+	hindsightMaxRespBytes                = 8 * 1024 * 1024
+	hindsightMaxOutboxLineBytes          = 4 * 1024 * 1024
+	maxHTTPRedirects                     = 5
 )
 
 var defaultHindsightRecallTypes = []string{"world", "experience"}
@@ -52,23 +53,24 @@ var defaultHindsightRecallTypes = []string{"world", "experience"}
 // HindsightConfig holds resolved Hindsight settings for a session.
 // upstream: packages/coding-agent/src/hindsight/config.ts:41-82
 type HindsightConfig struct {
-	APIURL              string
-	APIToken            string
-	BankID              string
-	BankIDPrefix        string
-	Scoping             string // "global" | "per-project" | "per-project-tagged"
-	GlobalScope         bool
-	BankMission         string
-	RetainMission       string
-	RetainContext       string
-	RecallBudget        string
-	RecallMaxTokens     int
-	RecallTypes         []string
-	RequestTimeoutMs    int
-	RecallTimeoutMs     int
-	ReflectTimeoutMs    int
-	RetainTimeoutMs     int
-	MentalModelsEnabled bool
+	APIURL               string
+	APIToken             string
+	BankID               string
+	BankIDPrefix         string
+	Scoping              string // "global" | "per-project" | "per-project-tagged"
+	GlobalScope          bool
+	BankMission          string
+	RetainMission        string
+	RetainContext        string
+	RecallBudget         string
+	RecallMaxTokens      int
+	RecallTypes          []string
+	RequestTimeoutMs     int
+	RecallTimeoutMs      int
+	ReflectTimeoutMs     int
+	RetainTimeoutMs      int
+	MentalModelsEnabled  bool
+	MentalModelMaxTokens int
 }
 
 // HindsightBankScope describes the resolved bank ID and project tags.
@@ -173,24 +175,35 @@ func LoadHindsightConfig(ctx sdk.Context) HindsightConfig {
 	}
 
 	return HindsightConfig{
-		APIURL:              apiURL,
-		APIToken:            apiToken,
-		BankID:              settingString(ctx, SettingHindsightBankID, ""),
-		BankIDPrefix:        settingString(ctx, SettingHindsightBankIDPrefix, ""),
-		Scoping:             scoping,
-		GlobalScope:         settingBool(ctx, SettingHindsightGlobalScope, false),
-		BankMission:         settingString(ctx, SettingHindsightBankMission, ""),
-		RetainMission:       settingString(ctx, SettingHindsightRetainMission, ""),
-		RetainContext:       retainCtx,
-		RecallBudget:        budget,
-		RecallMaxTokens:     maxTokens,
-		RecallTypes:         recallTypes,
-		RequestTimeoutMs:    reqTimeout,
-		RecallTimeoutMs:     recallTimeout,
-		ReflectTimeoutMs:    reflectTimeout,
-		RetainTimeoutMs:     retainTimeout,
-		MentalModelsEnabled: settingBool(ctx, SettingHindsightMentalModelsEnabled, true),
+		APIURL:               apiURL,
+		APIToken:             apiToken,
+		BankID:               settingString(ctx, SettingHindsightBankID, ""),
+		BankIDPrefix:         settingString(ctx, SettingHindsightBankIDPrefix, ""),
+		Scoping:              scoping,
+		GlobalScope:          settingBool(ctx, SettingHindsightGlobalScope, false),
+		BankMission:          settingString(ctx, SettingHindsightBankMission, ""),
+		RetainMission:        settingString(ctx, SettingHindsightRetainMission, ""),
+		RetainContext:        retainCtx,
+		RecallBudget:         budget,
+		RecallMaxTokens:      maxTokens,
+		RecallTypes:          recallTypes,
+		RequestTimeoutMs:     reqTimeout,
+		RecallTimeoutMs:      recallTimeout,
+		ReflectTimeoutMs:     reflectTimeout,
+		RetainTimeoutMs:      retainTimeout,
+		MentalModelsEnabled:  settingBool(ctx, SettingHindsightMentalModelsEnabled, true),
+		MentalModelMaxTokens: clampMentalModelMaxTokens(settingInt(ctx, SettingHindsightMentalModelMaxTokens, defaultHindsightMentalModelMaxTokens)),
 	}
+}
+
+func clampMentalModelMaxTokens(v int) int {
+	if v < 256 {
+		return defaultHindsightMentalModelMaxTokens
+	}
+	if v > 32768 {
+		return 32768
+	}
+	return v
 }
 
 // AssertGlobalRetainAvailable validates whether `scope: "global"` is permitted.

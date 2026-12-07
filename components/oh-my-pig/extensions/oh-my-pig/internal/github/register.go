@@ -296,4 +296,5 @@ func Register(e *sdk.Extension) {
 	_ = urls.Register(issueHandler{})
 	_ = urls.Register(prHandler{})
 	_ = urls.Register(mrHandler{})
+	registerGitLab(e)
 }

@@ -991,7 +991,7 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 					removeFromActive[sp.name] = true
 				}
 			}
-		} else {
+		} else if !hasExplicitList {
 			applies := sp.applies == nil || sp.applies(ctx)
 			if applies {
 				if !activeSet[sp.name] && !addToActiveSet[sp.name] {
@@ -1001,6 +1001,8 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 			} else {
 				removeFromActive[sp.name] = true
 			}
+		} else if !explicitSet[sp.name] {
+			removeFromActive[sp.name] = true
 		}
 	}
 	// Also protect unregistered-in-specials built-in SpecialToolNames (e.g. propose

@@ -926,12 +926,21 @@ func (a *app) onAgentBeforeSettle(ctx sdk.Context, data map[string]any) (any, er
 		return nil, nil
 	}
 	st.reminderCount++
-	reminder, openCount = BuildStopReminder(ClonePhases(st.phases), st.reminderCount, remindersMax)
+	clonedPhases := ClonePhases(st.phases)
+	reminder, openCount = BuildStopReminder(clonedPhases, st.reminderCount, remindersMax)
 	if openCount == 0 {
 		st.reminderCount = 0
 		st.reminderAwaitingProgress = false
 		storeMu.Unlock()
 		return nil, nil
+	}
+	var openItems []string
+	for _, ph := range clonedPhases {
+		for _, t := range ph.Tasks {
+			if t.Status != StatusCompleted && t.Status != StatusAbandoned {
+				openItems = append(openItems, t.Content)
+			}
+		}
 	}
 	st.mutationsSinceLastTouch = 0
 	st.reminderAwaitingProgress = true
@@ -941,7 +950,12 @@ func (a *app) onAgentBeforeSettle(ctx sdk.Context, data map[string]any) (any, er
 		"type":       "custom_message",
 		"customType": "todo-reminder",
 		"content":    reminder,
-		"display":    false,
+		"display":    true,
+		"details": map[string]any{
+			"attempt":     st.reminderCount,
+			"maxAttempts": remindersMax,
+			"items":       openItems,
+		},
 	}
 	existing, _ := data["entries"].([]any)
 	nextEntries := make([]any, 0, len(existing)+1)

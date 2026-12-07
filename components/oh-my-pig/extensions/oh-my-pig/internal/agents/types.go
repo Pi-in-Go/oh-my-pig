@@ -450,7 +450,10 @@ type Config struct {
 	Structured              bool
 	StepsEnabled            bool
 	EnableEffort            bool
-	MaxEffort               string // "minimal"|"low"|"medium"|"high"|"xhigh"|"max"; default "max"
+	MaxEffort               string            // "minimal"|"low"|"medium"|"high"|"xhigh"|"max"; default "max"
+	MaxEffortByModel        map[string]string // pattern -> maxEffort ceiling (`task.maxEffortByModel`)
+	PeerMessaging           string            // "on" | "off"; default "on" (`task.peerMessaging`)
+	WaitIdleTimeout         string            // "ladder" | "none" | duration e.g. "90s", "5m" (`wait.idleTimeout`)
 	IsolationEnabled        bool
 	IsolationApply          bool   // default true (`task.isolation.apply`)
 	IsolationMerge          string // "patch" | "branch"; default "patch" (`task.isolation.merge`)
@@ -485,6 +488,8 @@ func DefaultConfig() Config {
 		StepsEnabled:            false,
 		EnableEffort:            false,
 		MaxEffort:               "max",
+		PeerMessaging:           "on",
+		WaitIdleTimeout:         "ladder",
 		IsolationEnabled:        false,
 		IsolationApply:          true,
 		IsolationMerge:          "patch",

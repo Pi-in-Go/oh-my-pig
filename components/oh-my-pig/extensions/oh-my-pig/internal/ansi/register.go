@@ -183,6 +183,8 @@ func Register(e *sdk.Extension) {
 		return next()
 	})
 
+	RegisterTranscriptCardRenderers(e)
+
 	e.OnSessionStart(func(ctx sdk.Context, _ map[string]any) (any, error) {
 		if isTopLevelSession(ctx) {
 			surface.ClearTurnUsage()
@@ -271,6 +273,35 @@ func Register(e *sdk.Extension) {
 	e.OnEvent(sdk.EventSessionInfoChanged, func(ctx sdk.Context, _ map[string]any) (any, error) {
 		if st := chromeSession(ctx); st != nil {
 			st.refreshSessionInfo(ctx)
+		}
+		return nil, nil
+	})
+
+	e.OnEvent(sdk.EventAfterProviderResponse, func(ctx sdk.Context, data map[string]any) (any, error) {
+		if st := chromeSession(ctx); st != nil {
+			st.onAfterProviderResponse(ctx, data)
+		}
+		return nil, nil
+	})
+
+	e.OnProviderStreamEvent(func(ctx sdk.Context, data map[string]any) (any, error) {
+		if st := chromeSession(ctx); st != nil {
+			st.onProviderStreamEvent(data)
+		}
+		return nil, nil
+	})
+
+	e.OnEvent(sdk.EventSessionTree, func(ctx sdk.Context, _ map[string]any) (any, error) {
+		if st := chromeSession(ctx); st != nil {
+			st.updateTreeMetrics(ctx)
+			st.requestFooterRepaint()
+		}
+		return nil, nil
+	})
+
+	e.OnEvent(sdk.EventSessionCompact, func(ctx sdk.Context, _ map[string]any) (any, error) {
+		if st := chromeSession(ctx); st != nil {
+			st.onSessionCompact(ctx)
 		}
 		return nil, nil
 	})

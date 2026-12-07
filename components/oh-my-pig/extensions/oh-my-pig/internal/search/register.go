@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/intent"
@@ -143,6 +144,30 @@ func findEnabledSetting(ctx sdk.Context) string {
 		}
 	}
 	return "auto"
+}
+
+// findTimeoutSetting reads `find.timeoutMs` (default 20000ms, clamped to [1000, 300000]).
+// upstream: packages/coding-agent/src/tools/settings.ts:731-745
+func findTimeoutSetting(ctx sdk.Context) time.Duration {
+	raw := readSetting(ctx, "find.timeoutMs")
+	var ms float64
+	switch v := raw.(type) {
+	case int:
+		ms = float64(v)
+	case int64:
+		ms = float64(v)
+	case float64:
+		ms = v
+	default:
+		return findTimeout
+	}
+	if ms < 1000 {
+		ms = 1000
+	}
+	if ms > 300_000 {
+		ms = 300_000
+	}
+	return time.Duration(ms) * time.Millisecond
 }
 
 // grepEnabledSetting reads `grep.enabled` (default true).

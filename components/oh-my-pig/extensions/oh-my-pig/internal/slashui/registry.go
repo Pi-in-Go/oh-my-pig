@@ -209,11 +209,25 @@ func iconForCommand(name, source string) string {
 // canonicalOrder returns the sort key for a command name: omp's registry index
 // for shared commands, or a stable sentinel after all omp commands for
 // PiG-only / third-party commands.
+// canonicalOrder returns the sort key for a command name: omp's registry index
+// for primary omp commands, or a stable sentinel after all omp commands for
+// PiG-only / third-party commands.
 func canonicalOrder(name string) (int, bool) {
-	if spec, ok := lookupSpec(name); ok {
+	if spec, ok := ompSpecByName[name]; ok {
 		return spec.order, true
 	}
 	return len(ompSpecs), false
+}
+
+// isStandaloneAliasOfOmpPrimary reports whether name is an omp alias (like "cd",
+// "rewind", "subagents", "q", "models", "providers", "worktree", "status",
+// "plugin") registered as its own slash command alongside its primary.
+func isStandaloneAliasOfOmpPrimary(name string) bool {
+	if _, isPrimary := ompSpecByName[name]; isPrimary {
+		return false
+	}
+	_, isAlias := ompAliasToSpec[name]
+	return isAlias
 }
 
 // ompBuiltinNames returns all omp built-in command names in registry order (for tests/reporting).

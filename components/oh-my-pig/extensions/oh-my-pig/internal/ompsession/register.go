@@ -47,14 +47,20 @@ var defaultRuntime = &runtimeManager{
 }
 
 func defaultAgentDir() string {
-	if v := strings.TrimSpace(os.Getenv("OMP_AGENT_DIR")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("PIG_CODING_AGENT_DIR")); v != "" {
 		return v
+	}
+	if d, err := sdk.AgentDir(); err == nil && strings.TrimSpace(d) != "" {
+		return strings.TrimSpace(d)
+	}
+	if v := strings.TrimSpace(os.Getenv("PIG_HOME")); v != "" {
+		return filepath.Join(v, "agent")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return ".omp/agent"
+		return ".pig/agent"
 	}
-	return filepath.Join(home, ".omp", "agent")
+	return filepath.Join(home, ".pig", "agent")
 }
 
 // Register wires session lifecycle handlers for ownership leases, composer draft
@@ -120,6 +126,7 @@ func (m *runtimeManager) releaseSession(sid string) {
 	if st != nil && st.lease != nil {
 		st.lease.Release()
 	}
+	releaseGuardState(sid)
 }
 
 func (m *runtimeManager) onSessionStart(ctx sdk.Context, _ map[string]any) (any, error) {
@@ -282,7 +289,10 @@ func (m *runtimeManager) onSessionInfoChanged(ctx sdk.Context, data map[string]a
 // onTurnEnd runs title drift classification every N user prompts (configured via
 // `title.driftInterval`, default 5) and regenerates the title when ShouldRegenerateTitle
 // returns true.
-func (m *runtimeManager) onTurnEnd(ctx sdk.Context, _ map[string]any) (any, error) {
+func (m *runtimeManager) onTurnEnd(ctx sdk.Context, data map[string]any) (any, error) {
+	if sid, _, _ := sessionMetaOf(ctx); sid != "" && data != nil {
+		RecordTurnUsageAndMarkers(ctx, sid, data)
+	}
 	if JudgeTitleDrift == nil || RegenerateTitle == nil {
 		return nil, nil
 	}

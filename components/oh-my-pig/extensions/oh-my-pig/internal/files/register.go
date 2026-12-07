@@ -160,24 +160,12 @@ func Register(e *sdk.Extension) {
 		Label:         "Edit",
 		Description:   strings.TrimSpace(editDescription),
 		ExecutionMode: "sequential",
-		Parameters: sdk.Schema{
-			"type": "object",
-			"properties": map[string]any{
-				"input": map[string]any{
-					"type": "string",
-				},
-			},
-			"required":             []string{"input"},
-			"additionalProperties": false,
-		},
+		Parameters:    EditSchemaForMode("hashline"),
 		Execute: func(ctx sdk.Context, params map[string]any) (any, error) {
-			input, ok := params["input"].(string)
-			if !ok {
-				return nil, fmt.Errorf("invalid edit arguments: input must be a string")
-			}
-			return executeEdit(ctx, hashline.ForSession(ctx), ctx.Cwd(), input)
+			return executeEditDispatch(ctx, hashline.ForSession(ctx), ctx.Cwd(), params)
 		},
 	})
 	e.RegisterTool(intent.Tool(editDef))
 	intent.RegisterSync(e, readDef, writeDef, editDef)
+	registerReportIssue(e)
 }

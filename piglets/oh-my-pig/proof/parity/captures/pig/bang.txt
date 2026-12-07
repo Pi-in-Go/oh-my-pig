@@ -11,10 +11,10 @@
                                             ▀▄▀▄    ▀▀▀▀
                                             ▀ ▀     ▀▀▀▀
 
-                                        Tip: You can /btw to ask a side question
+                                Tip: Use /switch to switch model, and ⌃P to cycle models
 
 
- π > ◑ GPT-6.1 Sol > 🗑️ omp-parity/work ▶─0.7%────────────────────────────────────────────┃────────────────────────1.1M─
+ π > ◑ GPT-6.1 Sol > 🗑️ omp-parity/cap-OmpIntegrate2/work > (sub) ▶─0.7%───────────────────────────┃───────────────1.1M─
 ╰─ !
 
 

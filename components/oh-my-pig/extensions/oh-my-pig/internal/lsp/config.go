@@ -706,12 +706,26 @@ func LoadConfig(cwd string) *LspConfig {
 	return LoadConfigWithTrust(cwd, true)
 }
 
+// ConfigPolicy controls whether project-level LSP config files and project-local
+// binaries are loaded. Project settings cannot relax these (operator-only).
+// upstream: packages/coding-agent/src/lsp/settings.ts:51-75
+type ConfigPolicy struct {
+	ProjectConfig bool
+	LocalBinaries bool
+}
+
 // LoadConfigWithTrust loads LSP configuration from defaults.json + config files.
 // When trusted is false, project-directory config files and project-local bin
 // directories are skipped (PiG project-trust policy), and ProjectConfigSkipped
 // is set if any project config file or project-local binary existed.
 // upstream: packages/coding-agent/src/lsp/config.ts:loadConfig (trust-gated for PiG)
 func LoadConfigWithTrust(cwd string, trusted bool) *LspConfig {
+	return LoadConfigWithPolicy(cwd, ConfigPolicy{ProjectConfig: trusted, LocalBinaries: trusted})
+}
+
+// LoadConfigWithPolicy loads LSP configuration honoring separate ProjectConfig
+// and LocalBinaries gates.
+func LoadConfigWithPolicy(cwd string, policy ConfigPolicy) *LspConfig {
 	merged, order := loadDefaultsOrdered()
 	seenOrder := make(map[string]struct{}, len(order))
 	for _, name := range order {
@@ -721,7 +735,7 @@ func LoadConfigWithTrust(cwd string, trusted bool) *LspConfig {
 	var idleTimeoutMs *int
 	projectConfigSkipped := false
 	for _, src := range configFilePaths(cwd) {
-		if src.isProject && !trusted {
+		if src.isProject && !policy.ProjectConfig {
 			if _, statErr := os.Stat(src.path); statErr == nil {
 				projectConfigSkipped = true
 			}
@@ -775,7 +789,7 @@ func LoadConfigWithTrust(cwd string, trusted bool) *LspConfig {
 			}
 			continue
 		}
-		resolved, skippedLocal := resolveCommandWithTrust(cfg.Command, cwd, trusted)
+		resolved, skippedLocal := resolveCommandWithTrust(cfg.Command, cwd, policy.LocalBinaries)
 		if skippedLocal {
 			projectConfigSkipped = true
 		}
@@ -805,13 +819,14 @@ func LoadConfigWithTrust(cwd string, trusted bool) *LspConfig {
 		Unresolved:           unresolved,
 		UnresolvedOrder:      unresolvedOrder,
 		ProjectConfigSkipped: projectConfigSkipped,
-		trusted:              trusted,
+		trusted:              policy.LocalBinaries,
 	}
 }
 
 type configCacheKey struct {
-	cwd     string
-	trusted bool
+	cwd           string
+	projectConfig bool
+	localBinaries bool
 }
 
 var (
@@ -826,23 +841,31 @@ func GetConfig(cwd string) *LspConfig {
 
 // GetConfigWithTrust returns the cached LspConfig for (cwd, trusted).
 func GetConfigWithTrust(cwd string, trusted bool) *LspConfig {
-	key := configCacheKey{cwd: filepath.Clean(cwd), trusted: trusted}
+	return GetConfigWithPolicy(cwd, ConfigPolicy{ProjectConfig: trusted, LocalBinaries: trusted})
+}
+
+// GetConfigWithPolicy returns the cached LspConfig for (cwd, policy).
+func GetConfigWithPolicy(cwd string, policy ConfigPolicy) *LspConfig {
+	key := configCacheKey{cwd: filepath.Clean(cwd), projectConfig: policy.ProjectConfig, localBinaries: policy.LocalBinaries}
 	configCacheMu.Lock()
 	defer configCacheMu.Unlock()
 	if cfg, ok := configCache[key]; ok {
 		return cfg
 	}
-	cfg := LoadConfigWithTrust(cwd, trusted)
+	cfg := LoadConfigWithPolicy(cwd, policy)
 	configCache[key] = cfg
 	return cfg
 }
 
-// InvalidateConfig drops cached configs for cwd (both trusted and untrusted).
+// InvalidateConfig drops cached configs for cwd (all policy combinations).
 func InvalidateConfig(cwd string) {
 	clean := filepath.Clean(cwd)
 	configCacheMu.Lock()
-	delete(configCache, configCacheKey{cwd: clean, trusted: true})
-	delete(configCache, configCacheKey{cwd: clean, trusted: false})
+	for k := range configCache {
+		if k.cwd == clean {
+			delete(configCache, k)
+		}
+	}
 	configCacheMu.Unlock()
 }
 

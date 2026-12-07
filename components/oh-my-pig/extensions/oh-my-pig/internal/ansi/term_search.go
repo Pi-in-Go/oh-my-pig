@@ -203,12 +203,20 @@ func fitGroupsToBudget(groups [][]int, budget int, isUnit func(int) bool, unit s
 }
 
 func (p palette) styleGroupedRow(lines []string, ctxs []groupedLineCtx, idx int, styleBody func(int) string) string {
+	return p.styleGroupedRowLinked(lines, ctxs, idx, false, styleBody)
+}
+
+func (p palette) styleGroupedRowLinked(lines []string, ctxs []groupedLineCtx, idx int, hyperlinks bool, styleBody func(int) string) string {
 	c := ctxs[idx]
 	if c.kind == "file" {
 		name := replaceTabs(c.displayPath)
 		label := p.formatStyledPath(name)
 		if c.isURL {
 			label = p.fg("customMessageLabel", name)
+		} else if hyperlinks {
+			if href := filePathToURI(name); href != "" {
+				label = osc8Link(label, href, true)
+			}
 		}
 		if c.suffix != "" {
 			return label + " " + p.fg("dim", replaceTabs(c.suffix))
@@ -219,16 +227,27 @@ func (p palette) styleGroupedRow(lines []string, ctxs []groupedLineCtx, idx int,
 }
 
 func (p palette) styleCodeFrameRow(line string) string {
+	return p.styleCodeFrameRowLang(line, "")
+}
+
+func (p palette) styleCodeFrameRowLang(line, lang string) string {
 	m := groupedNumLineRe.FindStringSubmatch(line)
 	if m == nil {
 		return p.fg("toolOutput", line)
 	}
 	// upstream: packages/tui/src/tools/grouped-file-output.ts:496-508 + grep.ts:269:
-	// renderCodeFrameRun paints the gutter in the passed color ("toolOutput" -> muted in titanium).
+	// renderCodeFrameRun paints the gutter in the passed color ("toolOutput" -> muted in titanium),
+	// and highlights code body when a supported language is known.
 	gutter := m[1] + m[2] + m[3]
 	body := m[4]
 	if strings.Contains(m[1], "*") {
-		return p.fg("toolOutput", gutter) + p.fg("toolOutput", body)
+		styledBody := p.fg("toolOutput", body)
+		if lang != "" {
+			if hl := p.highlightCodeLine(body, lang); hl != "" {
+				styledBody = hl
+			}
+		}
+		return p.fg("toolOutput", gutter) + styledBody
 	}
 	return p.fg("dim", gutter) + p.fg("muted", body)
 }
@@ -456,12 +475,17 @@ func termGrepResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 	budget = max(0, budget-len(extraLines))
 	shown, summary := fitGroupsToBudget(activeGroups, budget, isMatch, "match", matchCount)
 
+	hyperlinks := settingBool(ctx, "tui.hyperlinks", false)
 	styledGroups := make([][]string, len(shown))
 	for i, grp := range shown {
 		rows := make([]string, len(grp))
+		fileLang := ""
 		for j, idx := range grp {
-			rows[j] = p.styleGroupedRow(allLines, ctxs, idx, func(k int) string {
-				return p.styleCodeFrameRow(allLines[k])
+			if ctxs[idx].kind == "file" {
+				fileLang = getLanguageFromPath(ctxs[idx].displayPath)
+			}
+			rows[j] = p.styleGroupedRowLinked(allLines, ctxs, idx, hyperlinks, func(k int) string {
+				return p.styleCodeFrameRowLang(allLines[k], fileLang)
 			})
 		}
 		styledGroups[i] = rows
@@ -609,6 +633,7 @@ func termGlobResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 	if opts.Expanded {
 		maxShown = min(len(files), maxExpandedOutputLines)
 	}
+	hyperlinks := settingBool(ctx, "tui.hyperlinks", false)
 	styled := make([]string, 0, min(len(files), maxShown))
 	for _, f := range files[:min(len(files), maxShown)] {
 		isDir := strings.HasSuffix(f, "/")
@@ -616,7 +641,13 @@ func termGlobResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 		if !isDir {
 			ic = langIcon(f)
 		}
-		styled = append(styled, p.fg("muted", ic)+" "+p.formatStyledPath(f))
+		pathStyled := p.formatStyledPath(f)
+		if !isDir && hyperlinks {
+			if href := filePathToURI(f); href != "" {
+				pathStyled = osc8Link(pathStyled, href, true)
+			}
+		}
+		styled = append(styled, p.fg("muted", ic)+" "+pathStyled)
 	}
 	var summary string
 	if hidden := len(files) - len(styled); hidden > 0 {
@@ -752,7 +783,12 @@ func termFindResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 		lbl := p.formatStyledPath(rel)
 		if isURL {
 			lbl = p.fg("customMessageLabel", rel)
+		} else if settingBool(ctx, "tui.hyperlinks", false) {
+			if href := filePathToURI(rel); href != "" {
+				lbl = osc8Link(lbl, href, true)
+			}
 		}
+		hitLang := getLanguageFromPath(rel)
 		scColor := findScoreColor(score)
 		hitLines := []string{fmt.Sprintf("%s %s %s %s",
 			formatProgressBar(score, findGaugeWidth, p, scColor),
@@ -796,11 +832,18 @@ func termFindResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 			if ri == len(parsed)-1 {
 				br = unicodeSymbols.treeLast
 			}
+			snip := flattenLine(r.snippet)
+			styledSnip := p.fg("toolOutput", snip)
+			if hitLang != "" && snip != "" {
+				if hl := p.highlightCodeLine(snip, hitLang); hl != "" {
+					styledSnip = hl
+				}
+			}
 			hitLines = append(hitLines, fmt.Sprintf("  %s %s %s %s",
 				p.fg("dim", br),
 				p.fg("muted", ":"+spanLbl),
 				p.fg("dim", fmt.Sprintf("%.2f", r.prob)),
-				p.fg("toolOutput", flattenLine(r.snippet)),
+				styledSnip,
 			))
 		}
 		groups = append(groups, hitLines)
@@ -947,16 +990,21 @@ func termAstGrepResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolR
 		budget = maxExpandedOutputLines
 	}
 	shown, summary := fitGroupsToBudget(activeGroups, budget, func(idx int) bool { return isMatchRow(allLines[idx]) }, "match", matchCount)
+	hyperlinks := settingBool(ctx, "tui.hyperlinks", false)
 	styledGroups := make([][]string, len(shown))
 	for i, grp := range shown {
 		rows := make([]string, len(grp))
+		fileLang := ""
 		for j, idx := range grp {
-			rows[j] = p.styleGroupedRow(allLines, ctxs, idx, func(k int) string {
+			if ctxs[idx].kind == "file" {
+				fileLang = getLanguageFromPath(ctxs[idx].displayPath)
+			}
+			rows[j] = p.styleGroupedRowLinked(allLines, ctxs, idx, hyperlinks, func(k int) string {
 				l := allLines[k]
 				if strings.HasPrefix(l, "  meta:") {
 					return p.fg("dim", l)
 				}
-				return p.styleCodeFrameRow(l)
+				return p.styleCodeFrameRowLang(l, fileLang)
 			})
 		}
 		styledGroups[i] = rows

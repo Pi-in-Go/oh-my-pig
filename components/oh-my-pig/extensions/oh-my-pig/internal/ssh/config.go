@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -195,17 +196,22 @@ func sshJSONConfigDirName() string {
 }
 
 func sshJSONUserAgentDir(home string) string {
+	if v := strings.TrimSpace(os.Getenv("PIG_CODING_AGENT_DIR")); v != "" {
+		return v
+	}
 	if v := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); v != "" {
 		return v
+	}
+	if d, err := sdk.AgentDir(); err == nil && strings.TrimSpace(d) != "" {
+		return strings.TrimSpace(d)
+	}
+	if v := strings.TrimSpace(os.Getenv("PIG_HOME")); v != "" {
+		return filepath.Join(v, "agent")
 	}
 	if home == "" {
 		return ""
 	}
-	cfgDir := sshJSONConfigDirName()
-	if filepath.IsAbs(cfgDir) {
-		return filepath.Join(cfgDir, "agent")
-	}
-	return filepath.Join(home, cfgDir, "agent")
+	return filepath.Join(home, ".pig", "agent")
 }
 
 func discoverSSHJSON(home, cwd string) ([]Host, []string) {
@@ -219,6 +225,10 @@ func discoverSSHJSON(home, cwd string) ([]Host, []string) {
 	}
 	if userAgentDir := sshJSONUserAgentDir(home); userAgentDir != "" {
 		candidates = append(candidates, source{path: filepath.Join(userAgentDir, "ssh.json"), level: "user"})
+	}
+	// Read-only drop-in fallback to ~/.omp/agent/ssh.json.
+	if home != "" {
+		candidates = append(candidates, source{path: filepath.Join(home, ".omp", "agent", "ssh.json"), level: "user"})
 	}
 	if cwd != "" {
 		candidates = append(candidates,

@@ -211,6 +211,10 @@ type Manager struct {
 	Now func() time.Time
 	// ConfigOpts overrides DiscoverHosts options when resolving ssh:// targets.
 	ConfigOpts *ConfigOptions
+	// DisableMultiplexing, when true (from `ssh.multiplexing: false`), omits
+	// ControlMaster/ControlPath/ControlPersist args so each ssh invocation uses
+	// a direct connection.
+	DisableMultiplexing bool
 
 	mu                  sync.Mutex
 	activeHosts         map[string]ConnectionTarget
@@ -409,7 +413,7 @@ func (m *Manager) buildCommonArgs(host ConnectionTarget, owner controlPathOwner,
 	if plat == "" {
 		plat = m.platform()
 	}
-	if SupportsControlMaster(plat) {
+	if !m.DisableMultiplexing && SupportsControlMaster(plat) {
 		args = append(args, "-o", "ControlMaster=auto")
 		if owner == controlOwnerOmp {
 			args = append(args, "-o", "ControlPath="+m.ControlPathTemplate(), "-o", "ControlPersist=3600")

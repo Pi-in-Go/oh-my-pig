@@ -224,7 +224,10 @@ func executeLspTool(ctx context.Context, sdkCtx sdk.Context, m *ClientManager, c
 	ownerID, releaseOwner := acquireSessionForCall(m, sessionID)
 	defer releaseOwner()
 	trusted := isProjectTrusted(sdkCtx)
-	cfg := GetConfigWithTrust(cwd, trusted)
+	cfg := GetConfigWithPolicy(cwd, ConfigPolicy{
+		ProjectConfig: trusted && settings.ProjectConfig,
+		LocalBinaries: trusted && settings.LocalBinaries,
+	})
 	idleTimeoutMs := configIdleTimeoutMs(cfg)
 	checkTimeoutErr := func(err error, serverName string) error {
 		if err == nil {
@@ -270,7 +273,7 @@ func executeLspTool(ctx context.Context, sdkCtx sdk.Context, m *ClientManager, c
 	case "status":
 		return executeStatus(callCtx, m, cfg, params, makeResult), nil
 	case "diagnostics":
-		return executeDiagnostics(callCtx, m, ownerID, trusted, idleTimeoutMs, cfg, cwd, params, timeoutSec, waitBudget, checkTimeoutErr, makeResult)
+		return executeDiagnostics(callCtx, m, ownerID, trusted, idleTimeoutMs, cfg, cwd, params, settings.WorkspaceDiagnostics, timeoutSec, waitBudget, checkTimeoutErr, makeResult)
 	case "rename_file":
 		return executeRenameFile(callCtx, sdkCtx, m, ownerID, trusted, idleTimeoutMs, cfg, cwd, params, checkTimeoutErr, makeResult)
 	case "capabilities":
@@ -561,12 +564,16 @@ func executeDiagnostics(
 	cfg *LspConfig,
 	cwd string,
 	params LspParams,
+	workspaceDiagnosticsEnabled bool,
 	timeoutSec int,
 	waitBudget time.Duration,
 	checkTimeoutErr func(error, string) error,
 	makeResult func(string, string, bool) sdk.ToolResult,
 ) (sdk.ToolResult, error) {
 	if params.File == "*" {
+		if !workspaceDiagnosticsEnabled {
+			return makeResult(`Workspace diagnostics are disabled (lsp.workspaceDiagnostics). Pass a file path or glob instead of "*".`, "", false), nil
+		}
 		out, desc, err := runWorkspaceDiagnostics(ctx, cwd)
 		if err != nil {
 			if tErr := checkTimeoutErr(err, ""); tErr != nil {

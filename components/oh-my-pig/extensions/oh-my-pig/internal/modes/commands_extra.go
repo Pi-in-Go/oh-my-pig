@@ -1,17 +1,17 @@
 package modes
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
-
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/dirs"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/surface"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 )
 
 // upstream: packages/coding-agent/src/slash-commands/builtin-lifecycle.ts (pin, unpin, retry, fresh, dirs, add-dir, remove-dir, move)
@@ -613,9 +613,13 @@ func (m *manager) handleSkillsCommand(ctx sdk.Context, args string) error {
 			notifyError(ctx, "Usage: /skills search <query>")
 			return nil
 		}
-		notifyInfo(ctx, fmt.Sprintf("Skill registry search for %q requires network registry client (skills.omp.sh).", rest))
+		out, err := searchSkillRegistry(context.Background(), rest)
+		if err != nil {
+			notifyError(ctx, fmt.Sprintf("Skill registry search failed: %v", err))
+			return nil
+		}
+		notifyInfo(ctx, out)
 		return nil
-
 	case "install":
 		if rest == "" {
 			notifyError(ctx, "Usage: /skills install <@scope/name[@range]>… [--global]")
@@ -899,6 +903,9 @@ func parseMCPAddArgs(rest string) (name, scope, urlStr string, cmdArgs []string,
 // upstream: packages/coding-agent/src/slash-commands/builtin-session.ts:612-618
 func (m *manager) handleGitCommand(ctx sdk.Context, args string) error {
 	rev := strings.TrimSpace(args)
+	if rev == "" && ctx.HasUI() {
+		return m.runGitInteractiveUI(ctx)
+	}
 	var cmdArgs []string
 	if rev != "" {
 		cmdArgs = []string{"show", "--stat", rev}

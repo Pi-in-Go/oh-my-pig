@@ -322,11 +322,17 @@ func ResolveSpawnArgs(exe string, appArgs []string, cwd string) []string {
 }
 
 func browserProfilesDir() string {
+	if v := strings.TrimSpace(os.Getenv("PIG_CODING_AGENT_DIR")); v != "" {
+		return filepath.Join(v, "browser-profiles")
+	}
+	if v := strings.TrimSpace(os.Getenv("PIG_HOME")); v != "" {
+		return filepath.Join(v, "agent", "browser-profiles")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return filepath.Join(os.TempDir(), "omp-browser-profiles")
 	}
-	return filepath.Join(home, ".omp", "browser-profiles")
+	return filepath.Join(home, ".pig", "agent", "browser-profiles")
 }
 
 // FindFreeTCPPort allocates an ephemeral loopback TCP port (used for spawned

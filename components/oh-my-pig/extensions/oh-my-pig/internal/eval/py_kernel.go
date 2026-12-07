@@ -112,18 +112,45 @@ var (
 	pyAvailCache = map[string]pythonAvailability{}
 )
 
+// EnvPassthrough holds user-configured extra env var names and prefixes from
+// `eval.envPassthrough.names` and `eval.envPassthrough.prefixes`.
+// upstream: packages/coding-agent/src/eval/py/runtime.ts:98-127
+type EnvPassthrough struct {
+	Names    []string
+	Prefixes []string
+}
+
 func filterPythonEnv(environ []string) map[string]string {
+	return filterPythonEnvWithPassthrough(environ, EnvPassthrough{})
+}
+
+func filterPythonEnvWithPassthrough(environ []string, pt EnvPassthrough) map[string]string {
 	caseInsensitive := runtime.GOOS == "windows"
+	normKey := func(k string) string {
+		if caseInsensitive {
+			return strings.ToUpper(k)
+		}
+		return k
+	}
+	extraNames := make(map[string]bool, len(pt.Names))
+	for _, n := range pt.Names {
+		if t := strings.TrimSpace(n); t != "" {
+			extraNames[normKey(t)] = true
+		}
+	}
+	extraPrefixes := make([]string, 0, len(pt.Prefixes))
+	for _, p := range pt.Prefixes {
+		if t := strings.TrimSpace(p); t != "" {
+			extraPrefixes = append(extraPrefixes, normKey(t))
+		}
+	}
 	filtered := make(map[string]string)
 	for _, kv := range environ {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok {
 			continue
 		}
-		norm := k
-		if caseInsensitive {
-			norm = strings.ToUpper(k)
-		}
+		norm := normKey(k)
 		if pyEnvDenylist[norm] {
 			continue
 		}
@@ -135,8 +162,15 @@ func filterPythonEnv(environ []string) map[string]string {
 			}
 			continue
 		}
-		if strings.HasPrefix(norm, "LC_") || strings.HasPrefix(norm, "XDG_") || strings.HasPrefix(norm, "PI_") {
+		if extraNames[norm] || strings.HasPrefix(norm, "LC_") || strings.HasPrefix(norm, "XDG_") || strings.HasPrefix(norm, "PI_") {
 			filtered[k] = v
+			continue
+		}
+		for _, pfx := range extraPrefixes {
+			if strings.HasPrefix(norm, pfx) {
+				filtered[k] = v
+				break
+			}
 		}
 	}
 	return filtered
@@ -561,13 +595,17 @@ type pythonKernel struct {
 }
 
 func startPythonKernel(ctx context.Context, cwd, interpreter string, env map[string]string) (*pythonKernel, error) {
+	return startPythonKernelWithPassthrough(ctx, cwd, interpreter, env, EnvPassthrough{})
+}
+
+func startPythonKernelWithPassthrough(ctx context.Context, cwd, interpreter string, env map[string]string, pt EnvPassthrough) (*pythonKernel, error) {
 	avail := checkPythonAvailability(ctx, cwd, interpreter)
 	if !avail.OK {
 		return nil, errors.New(avail.Reason)
 	}
 	rt := avail.Runtime
 	if rt == nil {
-		baseEnv := filterPythonEnv(os.Environ())
+		baseEnv := filterPythonEnvWithPassthrough(os.Environ(), pt)
 		if interpreter != "" {
 			r := resolveExplicitPythonRuntime(interpreter, cwd, baseEnv)
 			rt = &r
@@ -586,13 +624,19 @@ func startPythonKernel(ctx context.Context, cwd, interpreter string, env map[str
 	}
 
 	spawnEnv := cloneEnvMap(rt.Env)
+	if len(pt.Names) > 0 || len(pt.Prefixes) > 0 {
+		for k, v := range filterPythonEnvWithPassthrough(os.Environ(), pt) {
+			if _, exists := spawnEnv[k]; !exists {
+				spawnEnv[k] = v
+			}
+		}
+	}
 	for k, v := range env {
 		spawnEnv[k] = v
 	}
 	spawnEnv["PYTHONUNBUFFERED"] = "1"
 	spawnEnv["PYTHONIOENCODING"] = "utf-8"
 	spawnEnv["PYTHONUTF8"] = "1"
-
 	cmd := exec.Command(rt.PythonPath, "-u", scriptPath)
 	cmd.Dir = cwd
 	cmd.Env = mapToEnviron(spawnEnv)

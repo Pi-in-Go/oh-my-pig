@@ -326,8 +326,8 @@ func TestIdleCheckerNeverLoadsTrustedConfigOrExecsProjectBinaries(t *testing.T) 
 	// 2. The trusted config cache entry for dir must NEVER have been populated.
 	cleanDir := filepath.Clean(dir)
 	configCacheMu.Lock()
-	_, hasTrusted := configCache[configCacheKey{cwd: cleanDir, trusted: true}]
-	_, hasUntrusted := configCache[configCacheKey{cwd: cleanDir, trusted: false}]
+	_, hasTrusted := configCache[configCacheKey{cwd: cleanDir, projectConfig: true, localBinaries: true}]
+	_, hasUntrusted := configCache[configCacheKey{cwd: cleanDir, projectConfig: false, localBinaries: false}]
 	configCacheMu.Unlock()
 	if hasTrusted {
 		t.Fatalf("trusted configCache entry was created for untrusted workspace %s", cleanDir)

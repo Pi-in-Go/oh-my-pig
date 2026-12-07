@@ -58,6 +58,12 @@ func ReadArchiveMember(archiveAbs, memberPath string) (data []byte, openErr erro
 		}
 	}
 	switch format {
+	case "7z", "rar":
+		b, err := extractSevenZOrRarMember(archiveAbs, memberPath, format)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read %s archive: %w", format, err), nil
+		}
+		return b, nil, nil
 	case "zip":
 		norm := normalizeArchiveMemberPath(memberPath)
 		if entries, err := listZipEntries(archiveAbs); err == nil {

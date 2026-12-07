@@ -40,6 +40,13 @@ const (
 	// DefaultMinToolCalls is the default value for autolearn.minToolCalls.
 	// upstream: packages/coding-agent/src/autolearn/settings.ts:38
 	DefaultMinToolCalls = 5
+
+	// SettingMaxTurns is the max model requests during an auto-learn capture turn (default 10).
+	// upstream: packages/coding-agent/src/autolearn/settings.ts:33
+	SettingMaxTurns = "autolearn.maxTurns"
+
+	// DefaultMaxTurns is the default value for autolearn.maxTurns.
+	DefaultMaxTurns = 10
 )
 
 var (

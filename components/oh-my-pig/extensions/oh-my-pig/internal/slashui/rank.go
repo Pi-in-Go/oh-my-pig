@@ -165,9 +165,14 @@ func strongestCommandTier(entries []candidateEntry, lowerPrefix string) float64 
 }
 
 // rankSlashCommands orders and filters normalized command entries using omp 19.4.7's
-// buildSlashCommandCompletions algorithm, including `skill:` collapsing.
+// buildSlashCommandCompletions algorithm, including `skill:` collapsing and
+// command_usage frecency tie-breaking.
 // upstream: packages/coding-agent/src/autocomplete/autocomplete.ts:313-404
 func rankSlashCommands(entries []candidateEntry, lowerPrefix string) []sdk.AutocompleteItem {
+	return rankSlashCommandsWithUsage(entries, lowerPrefix, nil)
+}
+
+func rankSlashCommandsWithUsage(entries []candidateEntry, lowerPrefix string, usage map[string]float64) []sdk.AutocompleteItem {
 	// First put entries into canonical omp order (shared commands in omp order,
 	// then PiG-only commands in their original stable order).
 	ordered := make([]candidateEntry, len(entries))
@@ -182,8 +187,9 @@ func rankSlashCommands(entries []candidateEntry, lowerPrefix string) []sdk.Autoc
 	type rankedItem struct {
 		item  sdk.AutocompleteItem
 		score float64
+		usage float64
+		isOmp bool
 	}
-
 	var ranked []rankedItem
 	collapseSkills := !strings.HasPrefix(lowerPrefix, skillNamespace)
 	approachesNamespace := strings.HasPrefix(skillNamespace, lowerPrefix)
@@ -230,8 +236,15 @@ func rankSlashCommands(entries []candidateEntry, lowerPrefix string) []sdk.Autoc
 		if desc == "" {
 			desc = e.staticDesc
 		}
+		isOmp := e.isShared || strings.HasPrefix(e.name, skillNamespace) || e.name == skillNamespace
+		var u float64
+		if usage != nil {
+			u = usage[e.name]
+		}
 		ranked = append(ranked, rankedItem{
 			score: score,
+			usage: u,
+			isOmp: isOmp,
 			item: sdk.AutocompleteItem{
 				Value:       value,
 				Label:       label,
@@ -241,9 +254,21 @@ func rankSlashCommands(entries []candidateEntry, lowerPrefix string) []sdk.Autoc
 		})
 	}
 
-	for _, e := range ordered {
+	var collapsedSkillEntry *candidateEntry
+	for i := range ordered {
+		e := ordered[i]
 		if e.name == "" {
 			continue
+		}
+		// If the host (PiG modern slash provider) already collapsed `skill:*` into
+		// a single `skill:` row with description `"N skills"`, keep it as the
+		// collapsed group instead of recounting it as 1 skill.
+		if e.name == skillNamespace {
+			if collapseSkills && approachesNamespace {
+				cp := e
+				collapsedSkillEntry = &cp
+				continue
+			}
 		}
 		var skillTier float64
 		if strings.HasPrefix(e.name, skillNamespace) {
@@ -289,12 +314,29 @@ func rankSlashCommands(entries []candidateEntry, lowerPrefix string) []sdk.Autoc
 			groupScore = scoreCommandTextMatch(lowerPrefix, skillNamespace)
 		}
 		addRanked(group, groupScore)
+	} else if collapsedSkillEntry != nil {
+		group := *collapsedSkillEntry
+		if group.icon == "" {
+			group.icon = iconSkill
+		}
+		var groupScore float64 = 950
+		if lowerPrefix != "" {
+			groupScore = scoreCommandTextMatch(lowerPrefix, skillNamespace)
+		}
+		addRanked(group, groupScore)
 	}
-
 	sort.SliceStable(ranked, func(i, j int) bool {
-		return ranked[i].score > ranked[j].score
+		if ranked[i].isOmp != ranked[j].isOmp {
+			return ranked[i].isOmp
+		}
+		if ranked[i].score != ranked[j].score {
+			return ranked[i].score > ranked[j].score
+		}
+		if ranked[i].usage != ranked[j].usage {
+			return ranked[i].usage > ranked[j].usage
+		}
+		return false
 	})
-
 	out := make([]sdk.AutocompleteItem, len(ranked))
 	for i, r := range ranked {
 		out[i] = r.item

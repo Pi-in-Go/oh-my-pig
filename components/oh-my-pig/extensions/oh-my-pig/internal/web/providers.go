@@ -331,10 +331,14 @@ func (exaProvider) Search(ctx context.Context, client *http.Client, params Searc
 		numResults = 10
 	}
 
+	searchType := params.ExaSearchMode
+	if searchType == "" {
+		searchType = "auto"
+	}
 	reqBody := map[string]any{
 		"query":      query,
 		"numResults": numResults,
-		"type":       "auto",
+		"type":       searchType,
 		"contents": map[string]any{
 			"summary": map[string]any{"query": query},
 		},

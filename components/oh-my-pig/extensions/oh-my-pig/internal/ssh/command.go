@@ -218,7 +218,7 @@ func sshConfigPath(scope, cwd, home string) string {
 		if userAgentDir != "" {
 			return filepath.Join(userAgentDir, "ssh.json")
 		}
-		return filepath.Join(home, ".omp", "agent", "ssh.json")
+		return filepath.Join(home, ".pig", "agent", "ssh.json")
 	}
 	return filepath.Join(cwd, ".omp", "ssh.json")
 }

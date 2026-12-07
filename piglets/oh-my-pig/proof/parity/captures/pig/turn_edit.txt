@@ -11,8 +11,8 @@
                                             ▀▄▀▄    ▀▀▀▀
                                             ▀ ▀     ▀▀▀▀
 
-                        Tip: With default keybindings, ⌃D deletes the character under the cursor
-                            instead of quitting your draft — see /hotkeys for your exit key
+                        Tip: /copy code grabs the last code block to your clipboard — /copy cmd
+                                          grabs the last shell/python command
 
 
  Use the edit tool to change the word beta to BETA in notes.txt. Then reply with just: done
@@ -20,7 +20,7 @@
 
  ✓ Read notes.txt
 
-╭─── ✎ Edit: 🗒️ /tmp/omp-parity/work/notes.txt ⟦+1/-1⟧ ────────────────────────────────────────────────────────────────╮
+╭─── ✎ Edit: 🗒️ /tmp/omp-parity/cap-OmpIntegrate2/work/notes.txt ⟦+1/-1⟧ ──────────────────────────────────────────────╮
 │   1│alpha                                                                                                            │
 │  -2│beta                                                                                                             │
 │   +│BETA                                                                                                             │
@@ -30,8 +30,8 @@
 
  done
 
-                                                                                            📝 BETA: Change beta to BETA
- π > ◑ GPT-6.1 Sol > 🗑️ omp-parity/work > $0.00 ▶─0.7%──────────────────────────────────────┃──────────────────────1.1M─
+                                                                                   📝 BETA: Capitalize beta in notes.txt
+ π > ◑ GPT-6.1 Sol > 🗑️ omp-parity/cap-OmpIntegrate2/work > S0.00 ▶─0.7%───────────────────────────┃───────────────1.1M─
 ╰─
 
 

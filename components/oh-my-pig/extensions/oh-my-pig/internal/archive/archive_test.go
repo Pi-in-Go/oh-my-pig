@@ -555,6 +555,8 @@ func TestArchivePromptsAndRecaps(t *testing.T) {
 }
 
 func TestPreludeContractValidationAndNonNilDetails(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PIG_CODING_AGENT_DIR", filepath.Join(t.TempDir(), "agent"))
 	ClearCachesForTests()
 	emptyRoot := t.TempDir()
 	origOverride := SessionDirsOverride

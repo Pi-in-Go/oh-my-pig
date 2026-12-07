@@ -32,6 +32,11 @@ const (
 	harnessDiscoverySettingKey = "harnessDiscovery"
 )
 
+// NoSkillsFlag is set by cli_hook when `-ns` or `--no-skills` was passed on
+// the command line, matching upstream omp's `--no-skills` flag which disables
+// all skill discovery.
+var NoSkillsFlag bool
+
 type discoveryDecision struct {
 	disabled bool
 	source   string
@@ -374,13 +379,20 @@ func discoverUnchecked(home, cwd string) DiscoveryResult {
 		})
 	}
 
-	// Skills precedence (first-wins):
-	//   1. <cwd>/.omp/skills
-	//   2. project plugin skills
-	//   3. ~/.omp/agent/skills
-	//   4. user plugin skills
+	// Skills precedence (first-wins, matching omp 19.4.7 discovery priorities):
+	//   1. Project walk-up: .omp/skills, .claude/skills, .agent/skills, .agents/skills (cwd up to git root / home, excluding home)
+	//   2. Project plugin skills (<cwd>/.omp/plugins/*)
+	//   3. User-level: ~/.omp/agent/skills, ~/.claude/skills, ~/.agent/skills, ~/.agents/skills, ~/.codex/skills, ~/.opencode/skills
+	//   4. User plugin skills (~/.omp/plugins/*)
 	seenSkills := map[string]bool{}
 	var skills []DiscoveredSkill
+	if NoSkillsFlag {
+		return DiscoveryResult{
+			MCPServers: mcpServers,
+			Skills:     nil,
+			Plugins:    plugins,
+		}
+	}
 	addSkill := func(s DiscoveredSkill) {
 		if s.Name == "" || seenSkills[s.Name] {
 			return
@@ -390,8 +402,17 @@ func discoverUnchecked(home, cwd string) DiscoveryResult {
 	}
 
 	if cwd != "" {
-		for _, s := range scanSkillDir(filepath.Join(cwd, ".omp", "skills"), "", "project:.omp/skills") {
-			addSkill(s)
+		for _, dir := range projectSkillWalkDirs(cwd, home) {
+			for _, rel := range []string{
+				filepath.Join(".omp", "skills"),
+				filepath.Join(".claude", "skills"),
+				filepath.Join(".agent", "skills"),
+				filepath.Join(".agents", "skills"),
+			} {
+				for _, s := range scanSkillDir(filepath.Join(dir, rel), "", "project:"+rel) {
+					addSkill(s)
+				}
+			}
 		}
 	}
 	for _, p := range projectPlugins {
@@ -400,8 +421,20 @@ func discoverUnchecked(home, cwd string) DiscoveryResult {
 		}
 	}
 	if home != "" {
-		for _, s := range scanSkillDir(filepath.Join(home, ".omp", "agent", "skills"), "", "user:~/.omp/agent/skills") {
-			addSkill(s)
+		for _, entry := range []struct {
+			path   string
+			source string
+		}{
+			{filepath.Join(home, ".omp", "agent", "skills"), "user:~/.omp/agent/skills"},
+			{filepath.Join(home, ".claude", "skills"), "user:~/.claude/skills"},
+			{filepath.Join(home, ".agent", "skills"), "user:~/.agent/skills"},
+			{filepath.Join(home, ".agents", "skills"), "user:~/.agents/skills"},
+			{filepath.Join(home, ".codex", "skills"), "user:~/.codex/skills"},
+			{filepath.Join(home, ".opencode", "skills"), "user:~/.opencode/skills"},
+		} {
+			for _, s := range scanSkillDir(entry.path, "", entry.source) {
+				addSkill(s)
+			}
 		}
 	}
 	for _, p := range userPlugins {
@@ -449,6 +482,37 @@ func Register(e *sdk.Extension) {
 	e.OnSessionStart(func(ctx sdk.Context, _ map[string]any) (any, error) {
 		_, _ = BridgeSessionMCP(ctx)
 		return nil, nil
+	})
+	e.OnEvent(sdk.EventResourcesDiscover, func(ctx sdk.Context, _ map[string]any) (any, error) {
+		cwd := contextCwd(ctx)
+		res := Discover(DiscoverOptions{Cwd: cwd})
+		if res.Disabled || len(res.Skills) == 0 {
+			return nil, nil
+		}
+		// Avoid emitting duplicate skillPaths for skills the host already
+		// loaded (e.g. ~/.agents/skills, ~/.pig/agent/skills) so PiG does not
+		// print collision warnings on startup.
+		existing := map[string]bool{}
+		func() {
+			defer func() { _ = recover() }()
+			if opts, err := ctx.GetSystemPromptOptions(); err == nil {
+				for _, sk := range opts.Skills {
+					if sk.Name != "" {
+						existing[sk.Name] = true
+					}
+				}
+			}
+		}()
+		skillPaths := make([]string, 0, len(res.Skills))
+		for _, sk := range res.Skills {
+			if sk.FilePath != "" && !existing[sk.Name] {
+				skillPaths = append(skillPaths, sk.FilePath)
+			}
+		}
+		if len(skillPaths) == 0 {
+			return nil, nil
+		}
+		return map[string]any{"skillPaths": skillPaths}, nil
 	})
 	e.RegisterCommand("dropin", sdk.CommandOptions{
 		Description: "Inspect or toggle native omp drop-in discovery (status|on|off [--project])",
@@ -1013,8 +1077,17 @@ func scanSkillDir(root, containRoot, source string) []DiscoveredSkill {
 	}
 	var out []DiscoveredSkill
 	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
 		full := filepath.Join(root, e.Name())
-		if e.IsDir() {
+		isDir := e.IsDir()
+		if !isDir && e.Type()&os.ModeSymlink != 0 {
+			if st, err := os.Stat(full); err == nil && st.IsDir() {
+				isDir = true
+			}
+		}
+		if isDir {
 			skillFile := filepath.Join(full, "SKILL.md")
 			if st, err := os.Stat(skillFile); err == nil && !st.IsDir() {
 				name, desc := parseSkillFrontmatter(skillFile, e.Name())
@@ -1094,4 +1167,48 @@ func isWithinDir(parent, child string) bool {
 		return false
 	}
 	return rel == "." || (!strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel))
+}
+
+// projectSkillWalkDirs walks from cwd up to the git repository root (or home),
+// excluding home itself (since home's skill dirs are scanned in the user tier).
+// upstream: packages/coding-agent/src/discovery/agents.ts:64-81, claude.ts:58-75
+func projectSkillWalkDirs(cwd, home string) []string {
+	cur := filepath.Clean(cwd)
+	cleanHome := ""
+	if home != "" {
+		cleanHome = filepath.Clean(home)
+	}
+	// Locate git root if inside a repo.
+	stopAt := cleanHome
+	probe := cur
+	for {
+		if _, err := os.Stat(filepath.Join(probe, ".git")); err == nil {
+			stopAt = probe
+			break
+		}
+		if cleanHome != "" && probe == cleanHome {
+			break
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			break
+		}
+		probe = parent
+	}
+	var dirs []string
+	dir := cur
+	for {
+		if cleanHome == "" || dir != cleanHome {
+			dirs = append(dirs, dir)
+		}
+		if stopAt != "" && dir == stopAt {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return dirs
 }

@@ -215,7 +215,16 @@ func RenderStatusBandWidget(theme sdk.UITheme, d StatusLineData, width int) []st
 		if msg == "" {
 			msg = defaultWorkingMessage
 		}
-		rows = append(rows, dockWorkingRowTrailer(RenderWorkingRow(theme, msg, width), trailer, width))
+		now := d.Now
+		var wrow string
+		if !now.IsZero() && !d.ReduceMotion {
+			wrow = RenderWorkingRowShimmer(theme, msg, now, d.SessionName, false, width)
+		} else {
+			wrow = RenderWorkingRow(theme, msg, width)
+		}
+		rows = append(rows, dockWorkingRowTrailer(wrow, trailer, width))
+	} else if d.ShowRetryHint {
+		rows = append(rows, dockWorkingRowTrailer(RenderRetryHintRow(theme, "F5", width), trailer, width))
 	} else if trailer != "" {
 		// Idle band-mode title row right-aligned directly above the band.
 		// upstream: packages/coding-agent/src/ui/styles/dock/status.ts:43-47
@@ -728,6 +737,19 @@ type ompBandEditor struct {
 
 func newOmpBandEditor(base *sdk.Editor, ctx sdk.Context) *ompBandEditor {
 	return &ompBandEditor{Editor: base, ctx: ctx}
+}
+
+// EmbedWorkingStatus lets ompBandEditor receive live working and auto-retry
+// status snapshots from the PiG host via SetWorkingStatusIndicator.
+func (e *ompBandEditor) EmbedWorkingStatus() bool { return true }
+
+// SetWorkingStatusIndicator forwards host retry countdown status to chromeState
+// so RenderRetryWorkingRow renders live during auto-retry.
+func (e *ompBandEditor) SetWorkingStatusIndicator(status *sdk.EditorStatus) error {
+	if st := chromeSession(e.ctx); st != nil {
+		st.onEditorWorkingStatus(status)
+	}
+	return nil
 }
 
 // isHorizontalBorderRow reports whether plain is a full-width stock editor

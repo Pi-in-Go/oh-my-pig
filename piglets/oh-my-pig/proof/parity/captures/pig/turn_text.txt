@@ -11,8 +11,8 @@
                                             ▀▄▀▄    ▀▀▀▀
                                             ▀ ▀     ▀▀▀▀
 
-                        Tip: Lint/type errors piling up? /cleanse hunts project diagnostics and
-                                     fixes them with parallel subagents — ⎋ cancels
+                           Tip: Agent overthinking? Say chillax — on models with per-message
+                               effort, thinking drops to the lowest level, even mid-turn
 
 
  Reply with exactly the two words: parity ok
@@ -20,9 +20,9 @@
 
  parity ok
 
- π > ◑ GPT-6.1 Sol > 🗑️ omp-parity/work > $0.01 ▶─0.7%──────────────────────────────────────┃──────────────────────1.1M─
+                                                                                         💬 PARITY: Reply with parity ok
+ π > ◑ GPT-6.1 Sol > 🗑️ omp-parity/cap-OmpIntegrate2/work > S0.00 ▶─0.7%───────────────────────────┃───────────────1.1M─
 ╰─
-
 
 
 

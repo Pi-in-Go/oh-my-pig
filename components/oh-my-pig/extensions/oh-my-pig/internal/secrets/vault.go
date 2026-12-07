@@ -145,6 +145,14 @@ type Vault struct {
 
 // OpenVault opens or creates the named-secrets vault under agentDir.
 func OpenVault(agentDir string, c Cipher) (*Vault, error) {
+	return OpenVaultWithFallback(agentDir, "", c)
+}
+
+// OpenVaultWithFallback opens the piglet's vault under agentDir (all writes go
+// to agentDir/user-secrets.json). If agentDir has no vault file yet and
+// fallbackDir has one, its rows are loaded read-only into memory without ever
+// modifying fallbackDir.
+func OpenVaultWithFallback(agentDir, fallbackDir string, c Cipher) (*Vault, error) {
 	if err := os.MkdirAll(agentDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -154,7 +162,11 @@ func OpenVault(agentDir string, c Cipher) (*Vault, error) {
 		cipher: c,
 		rows:   make(map[string]storedRow),
 	}
-	if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
+	loadFrom := func(p string, recoverCorrupt bool) bool {
+		b, err := os.ReadFile(p)
+		if err != nil || len(b) == 0 {
+			return false
+		}
 		var list []storedRow
 		if err := json.Unmarshal(b, &list); err == nil {
 			for _, r := range list {
@@ -162,10 +174,16 @@ func OpenVault(agentDir string, c Cipher) (*Vault, error) {
 					v.rows[r.ID] = r
 				}
 			}
-		} else {
-			// Corruption recovery: preserve corrupt copy and start clean.
-			_ = os.Rename(path, path+".corrupt")
+			return true
 		}
+		if recoverCorrupt {
+			// Corruption recovery: preserve corrupt copy and start clean.
+			_ = os.Rename(p, p+".corrupt")
+		}
+		return false
+	}
+	if !loadFrom(path, true) && fallbackDir != "" && filepath.Clean(fallbackDir) != filepath.Clean(agentDir) {
+		loadFrom(filepath.Join(fallbackDir, "user-secrets.json"), false)
 	}
 	return v, nil
 }
