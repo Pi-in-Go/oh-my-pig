@@ -91,10 +91,32 @@ func (s *snapshot) getContextUsage() *sdk.ContextUsage {
 	if !s.usageLoaded {
 		s.usageLoaded = true
 		if u, err := s.ctx.GetContextUsage(); err == nil {
-			s.usage = u
+			s.usage = effectiveContextUsage(u)
 		}
 	}
 	return s.usage
+}
+
+// effectiveContextUsage promotes BaselineTokens (system prompt + active tool
+// schemas) when the host reports 0 or nil session tokens before the first turn,
+// matching omp 19.4.7's pre-turn `/context` and `/compact` descriptions.
+func effectiveContextUsage(u *sdk.ContextUsage) *sdk.ContextUsage {
+	if u == nil {
+		return nil
+	}
+	if (u.Tokens == nil || *u.Tokens <= 0) && u.BaselineTokens != nil && *u.BaselineTokens > 0 {
+		bt := *u.BaselineTokens
+		cp := *u
+		cp.Tokens = &bt
+		if cp.ContextWindow > 0 {
+			pct := float64(bt) * 100.0 / float64(cp.ContextWindow)
+			cp.Percent = &pct
+		} else {
+			cp.Percent = nil
+		}
+		return &cp
+	}
+	return u
 }
 
 func (s *snapshot) getToolCounts() (active, all int) {

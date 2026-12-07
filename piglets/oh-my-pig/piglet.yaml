@@ -48,4 +48,5 @@ settings:
   autocompleteMaxVisible: 10
   clearOnStart: true
   startupChangelogMode: summary
+  showHardwareCursor: true
   theme: titanium

@@ -922,7 +922,7 @@ func buildStatusLineLeftSegments(p palette, d StatusLineData, includeContext boo
 		if !d.WorkingStartedAt.IsZero() {
 			elapsed = now.Sub(d.WorkingStartedAt)
 		}
-		parts = append(parts, p.fg("accent", glyph+" "+formatBrandTimer(elapsed)))
+		parts = append(parts, p.sessionAccentFg(d.SessionName, "accent", glyph+" "+formatBrandTimer(elapsed)))
 	} else {
 		parts = append(parts, p.fg("dim", unicodeSymbols.iconOmp))
 	}
@@ -956,9 +956,8 @@ func buildStatusLineLeftSegments(p palette, d StatusLineData, includeContext boo
 	if p.fgAnsi(modelTok) == "" {
 		modelTok = "accent"
 	}
-	parts = append(parts, p.fg(modelTok, modelStr))
+	parts = append(parts, p.sessionAccentFg(d.SessionName, modelTok, modelStr))
 	ids = append(ids, "model")
-
 	// 3. mode (if active via extension status["mode"], formatted with omp's mode icons)
 	// upstream: packages/tui/src/status-line/segments.ts:507-555
 	if modeText, modeColor := formatModeSegment(d.ModeLabel); modeText != "" {
@@ -1162,6 +1161,11 @@ type chromeState struct {
 	advisorCost        float64
 	advisorSub         bool
 	lastTokPerSec      float64
+
+	// Auto-titling state (first non-trivial prompt -> background Complete call)
+	titleInput    string
+	titleTried    bool
+	titleInFlight bool
 }
 
 func newChromeState() *chromeState {
@@ -1413,9 +1417,11 @@ func (s *chromeState) startTurn() {
 	if hadPinnedErr && hasSess && surface.Native() {
 		s.syncNativeErrorBanner(c, "")
 	}
+	if hasSess {
+		s.maybeStartAutoTitle(c)
+	}
 	s.requestFooterRepaint()
 }
-
 func (s *chromeState) endTurn(ctx sdk.Context) {
 	s.mu.Lock()
 	s.data.Working = false
@@ -1456,6 +1462,7 @@ func (s *chromeState) endTurn(ctx sdk.Context) {
 	if shouldPublish && isTopLevelSession(ctx) {
 		surface.RecordTurnUsage(rec)
 	}
+	s.maybeStartAutoTitle(ctx)
 	s.requestFooterRepaint()
 }
 
@@ -1861,12 +1868,23 @@ func (s *chromeState) updateContext(ctx sdk.Context) bool {
 	tokens := usage.Tokens
 	percent := usage.Percent
 	// PiG's GetContextUsage returns tokens=0 / percent=0 before any turn has
-	// recorded usage (unlike omp, which leaves percent null until usage is
-	// known). Treat a zero-token reading as unknown so the embedded gauge omits
-	// the percent label at startup rather than showing `─0%─`.
-	if tokens != nil && *tokens <= 0 {
-		tokens = nil
-		percent = nil
+	// recorded usage; when the host provides BaselineTokens (system prompt +
+	// active tool schemas), use it as the pre-turn estimate (matching omp
+	// 19.4.7's `─2%─` pre-turn context figure). Otherwise treat 0 as unknown.
+	if tokens == nil || *tokens <= 0 {
+		if usage.BaselineTokens != nil && *usage.BaselineTokens > 0 {
+			bt := *usage.BaselineTokens
+			tokens = &bt
+			if usage.ContextWindow > 0 {
+				pct := float64(bt) / float64(usage.ContextWindow) * 100.0
+				percent = &pct
+			} else {
+				percent = nil
+			}
+		} else {
+			tokens = nil
+			percent = nil
+		}
 	}
 	s.mu.Lock()
 	s.data.ContextTokens = tokens
@@ -1992,6 +2010,7 @@ func (s *chromeState) onTurnEnd(ctx sdk.Context, data map[string]any) {
 			}
 		}
 	}
+	s.maybeStartAutoTitle(ctx)
 	s.publishComposerMeta(ctx)
 	s.requestFooterRepaint()
 }
@@ -2010,11 +2029,11 @@ func (s *chromeState) refreshFooter(ctx sdk.Context) {
 // ═══════════════════════════════════════════════════════════════════════════
 
 const (
-	defaultCompactionReserveTokens   = 16384
-	defaultCompactionThresholdCeil   = 690000
-	speculationLeadFraction          = 0.125
-	speculationLeadMinTokens         = 8192
-	speculationLeadMaxTokens         = 32000
+	defaultCompactionReserveTokens = 16384
+	defaultCompactionThresholdCeil = 690000
+	speculationLeadFraction        = 0.125
+	speculationLeadMinTokens       = 8192
+	speculationLeadMaxTokens       = 32000
 )
 
 var defaultCompactionMethodOrder = []string{

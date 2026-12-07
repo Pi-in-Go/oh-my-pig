@@ -434,7 +434,7 @@ func TestOmpBandEditorCursorAfterGutter(t *testing.T) {
 		t.Errorf("default gutter missing accent SGR: %q", row)
 	}
 	// Bash mode (`!` prefix) switches gutter to bashMode (#00ff88) and styles text in #e5e5e7.
-	bashRows := formatOmpBandRows(sdk.UITheme{}, []string{"!"}, nil, 80, "high")
+	bashRows := formatOmpBandRows(sdk.UITheme{}, []string{"!"}, nil, 80, "high", "")
 	if !strings.Contains(bashRows[0], "\x1b[38;2;0;255;136m╰─ \x1b[39m") {
 		t.Errorf("bash mode gutter missing readoutGreen SGR: %q", bashRows[0])
 	}
@@ -1615,5 +1615,83 @@ func TestOmpParity_ForegroundSGRFixes(t *testing.T) {
 	joinedGrep := strings.Join(grepRows, "\n")
 	if !strings.Contains(joinedGrep, fgMuted+"*1│\x1b[39m") || strings.Contains(joinedGrep, fgAccent+"*1│") {
 		t.Errorf("grep match gutter '*1│' should be muted (156;163;176), not accent:\n  %q", joinedGrep)
+	}
+}
+
+// TestOmpParity_SessionAccentAndAutoTitle verifies omp 19.4.7's OKLCH session
+// accent derivation against real omp captures (`turn_bash.ansi` and
+// `turn_read.ansi`) and tests card-form title parsing + low-signal filtering.
+func TestOmpParity_SessionAccentAndAutoTitle(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	p := palette{titanium: true, mode: "truecolor"}
+	//   - turn_read.ansi: title `📝 NOTES: Read notes.txt file`      -> rgb(242,68,113)
+	for _, tc := range []struct {
+		title string
+		want  rgbTriplet
+	}{
+		{"🐚 PRINTF: Run bash printf command", rgbTriplet{0, 155, 255}},
+		{"📝 NOTES: Read notes.txt file", rgbTriplet{242, 68, 113}},
+	} {
+		got, ok := p.sessionAccentRGB(tc.title)
+		if !ok {
+			t.Fatalf("sessionAccentRGB(%q) returned ok=false", tc.title)
+		}
+		// Allow ±1 channel tolerance for float64 vs V8 libm rounding.
+		diff := func(a, b uint8) int {
+			d := int(a) - int(b)
+			if d < 0 {
+				return -d
+			}
+			return d
+		}
+		if diff(got.r, tc.want.r) > 1 || diff(got.g, tc.want.g) > 1 || diff(got.b, tc.want.b) > 1 {
+			t.Errorf("sessionAccentRGB(%q) = rgb(%d,%d,%d), want rgb(%d,%d,%d)",
+				tc.title, got.r, got.g, got.b, tc.want.r, tc.want.g, tc.want.b)
+		}
+	}
+
+	// Verify band model, gauge, and prompt gutter pick up the session accent.
+	pct2 := 2.0
+	band := RenderStatusBand(sdk.UITheme{}, StatusLineData{
+		ModelName:      "Gemini 4 Neon (1M)",
+		ModelReasoning: true,
+		ModelHasVision: true,
+		ThinkingLevel:  "high",
+		Cwd:            "/tmp/omp-parity/work",
+		SessionName:    "📝 NOTES: Read notes.txt file",
+		ContextWindow:  1_000_000,
+		ContextPercent: &pct2,
+	}, 120)
+	if !strings.Contains(band, "\x1b[38;2;242;68;113m◒ Gemini 4 Neon (1M)\x1b[39m") {
+		t.Errorf("session-accented model segment missing rgb(242,68,113): %q", band)
+	}
+	if !strings.Contains(band, "\x1b[38;2;242;68;113m─2%") {
+		t.Errorf("session-accented gauge missing rgb(242,68,113): %q", band)
+	}
+	gutterRows := formatOmpBandRows(sdk.UITheme{}, []string{""}, nil, 80, "medium", "📝 NOTES: Read notes.txt file")
+	if !strings.Contains(gutterRows[0], "\x1b[38;2;242;68;113m╰─ \x1b[39m") {
+		t.Errorf("session-accented gutter missing rgb(242,68,113): %q", gutterRows[0])
+	}
+	// Bash mode still overrides session accent with readoutGreen.
+	bashRows := formatOmpBandRows(sdk.UITheme{}, []string{"!"}, nil, 80, "medium", "📝 NOTES: Read notes.txt file")
+	if !strings.Contains(bashRows[0], "\x1b[38;2;0;255;136m╰─ \x1b[39m") {
+		t.Errorf("bash mode must override session accent with readoutGreen: %q", bashRows[0])
+	}
+
+	// Card-form title parser & low-signal filter.
+	if got := parseCardTitleReply(`<title emoji="🐚" code="PRINTF">Run bash printf command</title>`); got != "🐚 PRINTF: Run bash printf command" {
+		t.Errorf("parseCardTitleReply card attrs = %q", got)
+	}
+	if got := parseCardTitleReply(`<think>reasoning</think><title emoji="📝" code="notes">Read notes.txt file.</title>`); got != "📝 NOTES: Read notes.txt file" {
+		t.Errorf("parseCardTitleReply after think tag = %q", got)
+	}
+	if got := parseCardTitleReply(`<title/>`); got != "" {
+		t.Errorf("parseCardTitleReply decline = %q, want empty", got)
+	}
+	if !isLowSignalTitleInput("hi there!") || !isLowSignalTitleInput("ok thanks") {
+		t.Errorf("expected greeting/ack to be low-signal")
+	}
+	if isLowSignalTitleInput("Use the bash tool to run printf") {
+		t.Errorf("expected concrete task prompt not to be low-signal")
 	}
 }

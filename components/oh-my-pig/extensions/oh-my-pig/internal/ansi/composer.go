@@ -350,12 +350,15 @@ func (p palette) buildContextGaugeFill(gapWidth int, d StatusLineData, embedCont
 	if gapWidth <= 0 {
 		return ""
 	}
+	accentRGB, hasSessionAccent := p.sessionAccentRGB(d.SessionName)
 	usedColor := p.fgAnsi("borderAccent")
+	if hasSessionAccent {
+		usedColor = rgbFgAnsi(accentRGB, p.mode)
+	}
 	horizontal := unicodeSymbols.boxHoriz
 	if d.ContextLineMode == "off" || (d.ContextPercent == nil && d.ContextWindow <= 0) {
 		return "\x1b[49m" + usedColor + strings.Repeat(horizontal, gapWidth) + "\x1b[39m"
 	}
-
 	clampedPct := 0.0
 	if d.ContextPercent != nil {
 		clampedPct = math.Min(100, math.Max(0, *d.ContextPercent))
@@ -444,11 +447,12 @@ func (p palette) buildContextGaugeFill(gapWidth int, d StatusLineData, embedCont
 	overflowColor := p.fgAnsi("error")
 	thresholdColor := usedColor
 	if p.titanium {
-		if accent, ok := titaniumFgColors["borderAccent"]; ok {
+		if hasSessionAccent {
+			thresholdColor = rgbFgAnsi(adjustHsvRGB(accentRGB, 0.7, 0.75), p.mode)
+		} else if accent, ok := titaniumFgColors["borderAccent"]; ok {
 			thresholdColor = rgbFgAnsi(adjustHsvRGB(accent, 0.7, 0.75), p.mode)
 		}
 	}
-
 	percentEnd := -1
 	if percentStart >= 0 {
 		percentEnd = percentStart + len(percentLabel)
@@ -717,7 +721,7 @@ func splitEditorFrame(lines []string) (content, popup []string) {
 // scrollbar sits flush against column `width`.
 func renderOmpBandRows(theme sdk.UITheme, lines []string, width int) []string {
 	content, popup := splitEditorFrame(lines)
-	return formatOmpBandRows(theme, content, popup, width, "")
+	return formatOmpBandRows(theme, content, popup, width, "", "")
 }
 
 // ompGutterColorToken mirrors omp 19.4.7 composerBorderColor
@@ -778,15 +782,18 @@ func styleOmpEditorRow(p palette, row string) string {
 	return fg + strings.ReplaceAll(trimmed, "\x1b[39m", "\x1b[39m"+fg) + "\x1b[39m" + pad
 }
 
-func formatOmpBandRows(theme sdk.UITheme, content, popup []string, width int, thinkingLevel string) []string {
+func formatOmpBandRows(theme sdk.UITheme, content, popup []string, width int, thinkingLevel, sessionName string) []string {
 	p := paletteFromTheme(theme)
 	gutter := "╰─ "
 	if !noColorActive() {
 		tok := ompGutterColorToken(content, thinkingLevel)
-		gutter = p.fg(tok, "╰─ ")
+		if tok != "bashMode" && sessionName != "" {
+			gutter = p.sessionAccentFg(sessionName, tok, "╰─ ")
+		} else {
+			gutter = p.fg(tok, "╰─ ")
+		}
 	}
 	cont := "   "
-
 	// Keep the hardware cursor marker (`\x1b_pi:c\x07`) and fake cursor strictly
 	// after the gutter prefix; strip any stray carriage returns before joining so
 	// the cursor can never jump back onto `╰` or `─`.
@@ -835,10 +842,12 @@ func (e *ompBandEditor) Render(width int) ([]string, error) {
 		}
 	}
 	thinkingLevel := ""
+	sessionName := ""
 	if st := chromeSession(e.ctx); st != nil {
 		st.mu.Lock()
 		thinkingLevel = st.data.ThinkingLevel
+		sessionName = st.data.SessionName
 		st.mu.Unlock()
 	}
-	return formatOmpBandRows(e.ctx.UITheme(), content, popup, width, thinkingLevel), nil
+	return formatOmpBandRows(e.ctx.UITheme(), content, popup, width, thinkingLevel, sessionName), nil
 }
