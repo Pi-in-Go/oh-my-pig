@@ -270,7 +270,7 @@ func TestTranscriptCardsAndThemes(t *testing.T) {
 	}
 
 	// Verify all 100 built-in themes exist and are valid JSON.
-	themesDir := filepath.Join("..", "..", "..", "..", "..", "..", "piglets", "oh-my-pig", "themes")
+	themesDir := filepath.Join("..", "..", "..", "..", "themes")
 	entries, err := os.ReadDir(themesDir)
 	if err != nil {
 		t.Fatalf("ReadDir themes: %v", err)
