@@ -210,7 +210,9 @@ func (m *manager) handleHotkeysCommand(ctx sdk.Context, _ string) error {
 		notifyInfo(ctx, strings.TrimSpace(b.String()))
 		return nil
 	}
-	_, err := showFullscreenOverlay(ctx, "Keyboard Shortcuts", newHotkeysOverlay(ctx.UITheme()))
+	ov := newHotkeysOverlay(ctx.UITheme())
+	ov.heightFn = overlayHeight(ctx)
+	_, err := showFullscreenOverlay(ctx, "Keyboard Shortcuts", ov)
 	return err
 }
 
@@ -582,7 +584,9 @@ func (m *manager) handleChangelogCommand(ctx sdk.Context, args string) error {
 		notifyInfo(ctx, body)
 		return nil
 	}
-	_, err := showFullscreenOverlay(ctx, title, newChangelogOverlay(ctx.UITheme(), title, body))
+	ov := newChangelogOverlay(ctx.UITheme(), title, body)
+	ov.heightFn = overlayHeight(ctx)
+	_, err := showFullscreenOverlay(ctx, title, ov)
 	return err
 }
 

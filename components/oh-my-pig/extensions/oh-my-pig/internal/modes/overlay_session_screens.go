@@ -49,6 +49,7 @@ type contextOverlay struct {
 	state      string // "overview" | "category"
 	catOffset  int
 	maxRows    int
+	heightFn   func() int
 }
 
 func formatCompactTokens(n int) string {
@@ -124,7 +125,7 @@ func (o *contextOverlay) Render(width int) []string {
 	sum1 := fmt.Sprintf("Used %s of %s tokens · %d%%", formatCompactTokens(o.used), formatCompactTokens(o.window), usedPct)
 	sum2 := fmt.Sprintf("%s left before auto-compaction at %d%%", formatCompactTokens(o.free), o.compactPct)
 
-	bodyH := max(1, o.maxRows-6) // top, sum1, sum2, rule, hint, bottom
+	bodyH := max(1, resolveOverlayRows(o.heightFn, o.maxRows)-6) // top, sum1, sum2, rule, hint, bottom
 	var body []string
 	if o.state == "overview" {
 		// 16x16 occupancy grid on left (31 cells wide with spaces) + 3-cell gap + legend on right.
@@ -280,10 +281,11 @@ func (o *contextOverlay) HandleInput(data string) (sdk.RemoteComponentResult, er
 // ── /session (Session Info overlay) ──────────────────────────────────────────
 
 type sessionInfoOverlay struct {
-	theme   sdk.UITheme
-	lines   []string
-	offset  int
-	maxRows int
+	theme    sdk.UITheme
+	lines    []string
+	offset   int
+	maxRows  int
+	heightFn func() int
 }
 
 func newSessionInfoOverlay(theme sdk.UITheme, lines []string) *sessionInfoOverlay {
@@ -299,7 +301,7 @@ func (o *sessionInfoOverlay) Render(width int) []string {
 		return []string{"Session Info"}
 	}
 	inner := width - 4
-	viewport := max(1, o.maxRows-4) // top, rule, hint, bottom
+	viewport := max(1, resolveOverlayRows(o.heightFn, o.maxRows)-4) // top, rule, hint, bottom
 
 	wrapped := make([]string, 0, len(o.lines))
 	for _, l := range o.lines {
@@ -441,7 +443,9 @@ func (m *manager) handleSessionCommand(ctx sdk.Context, _ string) error {
 		notifyInfo(ctx, strings.Join(lines, "\n"))
 		return nil
 	}
-	_, err := showFullscreenOverlay(ctx, "Session Info", newSessionInfoOverlay(ctx.UITheme(), lines))
+	ov := newSessionInfoOverlay(ctx.UITheme(), lines)
+	ov.heightFn = overlayHeight(ctx)
+	_, err := showFullscreenOverlay(ctx, "Session Info", ov)
 	return err
 }
 
@@ -460,6 +464,7 @@ type usageOverlay struct {
 	tab      int // 0=Overview, 1=Details
 	offset   int
 	maxRows  int
+	heightFn func() int
 }
 
 func newUsageOverlay(theme sdk.UITheme, provider, model string, input, output, cacheR, cacheW, turns int, cost float64) *usageOverlay {
@@ -491,7 +496,7 @@ func (o *usageOverlay) Render(width int) []string {
 	if width < 10 {
 		return []string{"Usage"}
 	}
-	bodyH := max(1, o.maxRows-4)
+	bodyH := max(1, resolveOverlayRows(o.heightFn, o.maxRows)-4)
 	title := "Usage"
 	if o.tab == 1 {
 		title = "Usage · Details"
@@ -784,6 +789,7 @@ type agentHubOverlay struct {
 	tab      int // 0=Agents, 1=Activity
 	selected int
 	maxRows  int
+	heightFn func() int
 }
 
 func newAgentHubOverlay(theme sdk.UITheme, snap surface.AgentHubSnapshot) *agentHubOverlay {
@@ -803,7 +809,7 @@ func (o *agentHubOverlay) Render(width int) []string {
 	if width < 10 {
 		return []string{"Agent Hub"}
 	}
-	bodyH := max(1, o.maxRows-4)
+	bodyH := max(1, resolveOverlayRows(o.heightFn, o.maxRows)-4)
 	if o.tab == 0 {
 		// Agents tab: omp's two-pane split (Roster on left, Inspector on right).
 		leftW := (width * 60) / 100
@@ -942,6 +948,7 @@ type resumeOverlay struct {
 	query    string
 	selected int
 	maxRows  int
+	heightFn func() int
 	scopeAll bool
 }
 
@@ -1115,7 +1122,7 @@ func (o *resumeOverlay) Render(width int) []string {
 	if o.selected >= len(vis) {
 		o.selected = max(0, len(vis)-1)
 	}
-	bodyH := max(1, o.maxRows-6) // top, blank, search, blank, hint, bottom
+	bodyH := max(1, resolveOverlayRows(o.heightFn, o.maxRows)-6) // top, blank, search, blank, hint, bottom
 	var rows []string
 	if len(vis) == 0 {
 		rows = append(rows, ansi.Fg(o.theme, "muted", "  No sessions found"))
@@ -1208,6 +1215,7 @@ func (m *manager) handleResumeCommand(ctx sdk.Context, _ string) error {
 		return nil
 	}
 	ov := newResumeOverlay(ctx.UITheme(), sessions)
+	ov.heightFn = overlayHeight(ctx)
 	val, err := showFullscreenOverlay(ctx, "Resume Session", ov)
 	if err != nil {
 		return err

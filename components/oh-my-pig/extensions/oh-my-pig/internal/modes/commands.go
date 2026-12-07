@@ -148,6 +148,7 @@ func (m *manager) handleContextCommand(ctx sdk.Context, _ string) error {
 			autoBuf = int(math.Round(float64(window) * 0.34))
 		}
 		ov := newContextOverlay(ctx.UITheme(), modelName, used, window, sysTokens, 0, 0, toolsTokens, 0, msgTokens, 0, 0, 0, 0, autoBuf)
+		ov.heightFn = overlayHeight(ctx)
 		_, err := showFullscreenOverlay(ctx, "Context", ov)
 		return err
 	}
@@ -338,6 +339,7 @@ func (m *manager) handleUsageCommand(ctx sdk.Context, args string) error {
 			return nil
 		}
 		ov := newUsageOverlay(ctx.UITheme(), provider, modelName, input, output, cacheRead, cacheWrite, turns, cost)
+		ov.heightFn = overlayHeight(ctx)
 		_, err := showFullscreenOverlay(ctx, "Usage", ov)
 		return err
 	}

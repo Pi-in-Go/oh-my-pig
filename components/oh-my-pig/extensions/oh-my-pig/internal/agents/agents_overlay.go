@@ -39,6 +39,7 @@ type agentsHubOverlay struct {
 	entries    []agentsHubEntry
 	sidebar    []agentsHubSidebar
 	activeSide int
+	heightFn   func() int
 	focusSide  bool
 	query      string
 	selected   int
@@ -121,7 +122,13 @@ func (o *agentsHubOverlay) Render(width int) []string {
 	}
 	sideW := 16
 	bodyW := max(10, width-sideW-7)
-	bodyH := max(1, o.maxRows-4)
+	rows := o.maxRows
+	if o.heightFn != nil {
+		if h := o.heightFn(); h > 0 {
+			rows = h
+		}
+	}
+	bodyH := max(1, rows-4)
 	sideRows := make([]string, 0, bodyH)
 	for i, s := range o.sidebar {
 		if len(sideRows) >= bodyH {

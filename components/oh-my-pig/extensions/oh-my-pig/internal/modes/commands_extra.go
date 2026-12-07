@@ -201,7 +201,9 @@ func (m *manager) handleHubCommand(ctx sdk.Context, _ string) error {
 	}
 	snap := surface.GetAgentHubSnapshot()
 	if ctx.HasUI() {
-		_, err := showFullscreenOverlay(ctx, "Agent Hub", newAgentHubOverlay(ctx.UITheme(), snap))
+		ov := newAgentHubOverlay(ctx.UITheme(), snap)
+		ov.heightFn = overlayHeight(ctx)
+		_, err := showFullscreenOverlay(ctx, "Agent Hub", ov)
 		return err
 	}
 	if len(snap.Agents) == 0 {

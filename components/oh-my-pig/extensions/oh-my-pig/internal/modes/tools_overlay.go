@@ -23,6 +23,7 @@ type toolsOverlay struct {
 	rows       []toolsTableRow
 	offset     int
 	maxRows    int
+	heightFn   func() int
 	cachedW    int
 	cachedBody []string
 	maxOffset  int
@@ -235,7 +236,7 @@ func (o *toolsOverlay) Render(width int) []string {
 		return []string{"Available Tools"}
 	}
 	innerW := width - 4 // "│ " + content + " │"
-	maxBodyRows := o.maxRows - 5
+	maxBodyRows := resolveOverlayRows(o.heightFn, o.maxRows) - 5
 	if maxBodyRows < 5 {
 		maxBodyRows = 5
 	}
@@ -309,7 +310,7 @@ func (o *toolsOverlay) Render(width int) []string {
 }
 
 func (o *toolsOverlay) HandleInput(data string) (sdk.RemoteComponentResult, error) {
-	pageStep := max(1, o.maxRows-6)
+	pageStep := max(1, resolveOverlayRows(o.heightFn, o.maxRows)-6)
 	switch data {
 	case "\x1b", "q", "Q", "\x03": // Esc, q, Ctrl+C
 		return sdk.RemoteComponentResult{Done: true}, nil
@@ -332,6 +333,7 @@ func (o *toolsOverlay) HandleInput(data string) (sdk.RemoteComponentResult, erro
 // showToolsOverlay opens omp's framed `Available Tools` overlay via ctx.Custom.
 func showToolsOverlay(ctx sdk.Context, active []sdk.ToolInfo, mounted []toolcmd.CommandEntry) error {
 	ov := newToolsOverlay(ctx.UITheme(), active, mounted)
+	ov.heightFn = overlayHeight(ctx)
 	pct100 := sdk.OverlayPercent(100)
 	_, err := ctx.Custom(ov, sdk.RemoteOverlayOptions{
 		Title:          "Available Tools",

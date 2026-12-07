@@ -46,6 +46,7 @@ type modelHubOverlay struct {
 	query       string
 	selected    int
 	maxRows     int
+	heightFn    func() int
 	currentID   string
 	currentProv string
 }
@@ -175,7 +176,7 @@ func (o *modelHubOverlay) Render(width int) []string {
 		sideW = 18
 	}
 	bodyW := max(10, width-sideW-7)
-	bodyH := max(1, o.maxRows-4)
+	bodyH := max(1, resolveOverlayRows(o.heightFn, o.maxRows)-4)
 
 	// Build sidebar rows.
 	sideRows := make([]string, 0, bodyH)
@@ -413,6 +414,7 @@ func (m *manager) handleModelCommand(ctx sdk.Context, args string) error {
 		return nil
 	}
 	ov := newModelHubOverlay(ctx.UITheme(), avail, allModels, curProv, curID)
+	ov.heightFn = overlayHeight(ctx)
 	val, err := showFullscreenOverlay(ctx, "Models", ov)
 	if err != nil {
 		return err
@@ -441,6 +443,7 @@ type extensionsOverlay struct {
 	query     string
 	selected  int
 	maxRows   int
+	heightFn  func() int
 	onToggle  func(item extDashItem) (active bool, err error)
 	statusMsg string
 }
@@ -503,8 +506,7 @@ func (o *extensionsOverlay) Render(width int) []string {
 	inner := width - 4
 	leftW := inner / 2
 	rightW := inner - leftW - 3
-	bodyH := max(1, o.maxRows-6)
-
+	bodyH := max(1, resolveOverlayRows(o.heightFn, o.maxRows)-6)
 	tabLine := ansi.Bold(o.theme, ansi.Fg(o.theme, "accent", fmt.Sprintf(" ALL (%d) ", len(o.items)))) +
 		"   " + ansi.Fg(o.theme, "muted", "Agent Dirs (.agent/.agents)   Builtin Defaults   OMP Extension Packages")
 
@@ -677,6 +679,7 @@ type gitOverlay struct {
 	selected      int
 	offset        int
 	maxRows       int
+	heightFn      func() int
 	onToggleStage func(f gitFileEntry) ([]gitFileEntry, string)
 	statusMsg     string
 }
@@ -696,7 +699,7 @@ func (o *gitOverlay) Render(width int) []string {
 	if width < 20 {
 		return []string{"Git"}
 	}
-	bodyH := max(1, o.maxRows-3)
+	bodyH := max(1, resolveOverlayRows(o.heightFn, o.maxRows)-3)
 	sideW := min(38, width/3)
 	diffW := max(10, width-sideW-3)
 
@@ -882,6 +885,8 @@ func (m *manager) showGitOverlay(ctx sdk.Context) error {
 			return next, "Staged " + f.path
 		}
 	}
-	_, err := showFullscreenOverlay(ctx, "Git", newGitOverlay(ctx.UITheme(), rev, subject, files, toggle))
+	ov := newGitOverlay(ctx.UITheme(), rev, subject, files, toggle)
+	ov.heightFn = overlayHeight(ctx)
+	_, err := showFullscreenOverlay(ctx, "Git", ov)
 	return err
 }

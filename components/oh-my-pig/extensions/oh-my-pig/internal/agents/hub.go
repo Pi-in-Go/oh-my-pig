@@ -687,9 +687,10 @@ func (rt *Runtime) handleAgentsCommand(ctx sdk.Context, args string) error {
 	if ctx.HasUI() {
 		cwd := ctx.Cwd()
 		res := DiscoverAgents(DiscoverOptions{Cwd: cwd})
+		ov := newAgentsHubOverlay(ctx.UITheme(), res.Agents)
+		ov.heightFn = func() int { return ctx.Height() }
 		pct100 := sdk.OverlayPercent(100)
-		_, err := ctx.Custom(newAgentsHubOverlay(ctx.UITheme(), res.Agents), sdk.RemoteOverlayOptions{
-			Overlay:        true,
+		_, err := ctx.Custom(ov, sdk.RemoteOverlayOptions{
 			WidthFraction:  1.0,
 			HeightFraction: 1.0,
 			OverlayOptions: &sdk.OverlayOptions{

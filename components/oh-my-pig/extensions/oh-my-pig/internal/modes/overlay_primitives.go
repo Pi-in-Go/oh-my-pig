@@ -208,8 +208,30 @@ type reportOverlay struct {
 	title     string
 	buildBody func(bodyWidth int) []string
 	maxRows   int
+	heightFn  func() int
 	offset    int
 	maxOffset int
+}
+
+func overlayHeight(ctx sdk.Context) func() int {
+	return func() int {
+		if h := ctx.Height(); h > 0 {
+			return h
+		}
+		return overlayDefaultMaxRows
+	}
+}
+
+func resolveOverlayRows(heightFn func() int, fallback int) int {
+	if heightFn != nil {
+		if h := heightFn(); h > 0 {
+			return h
+		}
+	}
+	if fallback > 0 {
+		return fallback
+	}
+	return overlayDefaultMaxRows
 }
 
 func newReportOverlay(theme sdk.UITheme, title string, buildBody func(bodyWidth int) []string) *reportOverlay {
@@ -226,8 +248,8 @@ func (o *reportOverlay) Render(width int) []string {
 		return []string{o.title}
 	}
 	innerW := width - 4
-	maxBodyRows := max(1, o.maxRows-5)
-
+	rows := resolveOverlayRows(o.heightFn, o.maxRows)
+	maxBodyRows := max(1, rows-5)
 	body := o.buildBody(innerW)
 	scrollable := len(body) > maxBodyRows
 	if scrollable {
@@ -269,7 +291,7 @@ func (o *reportOverlay) Render(width int) []string {
 }
 
 func (o *reportOverlay) HandleInput(data string) (sdk.RemoteComponentResult, error) {
-	pageStep := max(1, o.maxRows-6)
+	pageStep := max(1, resolveOverlayRows(o.heightFn, o.maxRows)-6)
 	switch data {
 	case "\x1b", "\x03": // Esc, Ctrl+C
 		return sdk.RemoteComponentResult{Done: true}, nil

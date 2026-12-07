@@ -282,7 +282,9 @@ func (m *manager) handleExtensionsCommand(ctx sdk.Context, _ string) error {
 			ctx.SetActiveTools(next)
 			return !found, nil
 		}
-		_, err := showFullscreenOverlay(ctx, "Extension Control Center", newExtensionsOverlay(ctx.UITheme(), cmds, allTools, activeTools, onToggle))
+		ov := newExtensionsOverlay(ctx.UITheme(), cmds, allTools, activeTools, onToggle)
+		ov.heightFn = overlayHeight(ctx)
+		_, err := showFullscreenOverlay(ctx, "Extension Control Center", ov)
 		return err
 	}
 	extCmds := 0

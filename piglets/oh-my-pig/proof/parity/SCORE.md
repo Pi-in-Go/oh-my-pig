@@ -1,6 +1,6 @@
 # oh-my-pig Hill Climb Scoreboard
 
-**Total: 45 / 79 identical**
+**Total: 49 / 84 identical**
 
 | id | keys | size | diff_lines | identical |
 |---|---|---|---:|---|
@@ -77,9 +77,14 @@
 | cmd_effort_comp | `[('LITERAL', '/effort ')]` | 122x40 | 2 | no |
 | cmd_mcp_comp | `[('LITERAL', '/mcp ')]` | 122x40 | 22 | no |
 | cmd_skills_comp | `[('LITERAL', '/skills ')]` | 122x40 | 9 | no |
-| cmd_hotkeys_100x30 | `[('LITERAL', '/hotkeys'), 'Enter']` | 100x30 | 14 | no |
-| cmd_hotkeys_80x24 | `[('LITERAL', '/hotkeys'), 'Enter']` | 80x24 | 18 | no |
+| cmd_hotkeys_100x30 | `[('LITERAL', '/hotkeys'), 'Enter']` | 100x30 | 4 | no |
+| cmd_hotkeys_80x24 | `[('LITERAL', '/hotkeys'), 'Enter']` | 80x24 | 4 | no |
 | cmd_debug_100x30 | `[('LITERAL', '/debug'), 'Enter']` | 100x30 | 1 | no |
+| cmd_debug_80x24 | `[('LITERAL', '/debug'), 'Enter']` | 80x24 | 0 | yes |
 | cmd_goal_80x24 | `[('LITERAL', '/goal'), 'Enter']` | 80x24 | 0 | yes |
-| cmd_hub_100x30 | `[('LITERAL', '/hub'), 'Enter']` | 100x30 | 6 | no |
+| cmd_hub_100x30 | `[('LITERAL', '/hub'), 'Enter']` | 100x30 | 0 | yes |
+| cmd_hub_80x24 | `[('LITERAL', '/hub'), 'Enter']` | 80x24 | 2 | no |
 | cmd_plan_toggle | `[('LITERAL', '/plan'), 'Enter', ('LITERAL', '/plan'), 'Enter']` | 122x40 | 2 | no |
+| cmd_jobs_full | `[('LITERAL', '/jobs full'), 'Enter']` | 122x40 | 0 | yes |
+| cmd_skills_installed | `[('LITERAL', '/skills installed'), 'Enter']` | 122x40 | 2 | no |
+| cmd_sampling_temp | `[('LITERAL', '/sampling temperature'), 'Enter']` | 122x40 | 0 | yes |
