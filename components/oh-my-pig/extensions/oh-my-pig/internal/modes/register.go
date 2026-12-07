@@ -138,13 +138,12 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 	e.RegisterCommand("effort", sdk.CommandOptions{
 		Description: "Set reasoning effort (thinking level, intelligence) for this session; shift+tab cycles levels",
 		GetArgumentCompletions: staticSubcommandCompletions([]sdk.AutocompleteItem{
-			{Value: "off ", Label: "off", Description: "Disable extended thinking"},
-			{Value: "minimal ", Label: "minimal", Description: "Minimal reasoning effort"},
-			{Value: "low ", Label: "low", Description: "Low reasoning effort"},
-			{Value: "medium ", Label: "medium", Description: "Medium reasoning effort"},
-			{Value: "high ", Label: "high", Description: "High reasoning effort"},
-			{Value: "xhigh ", Label: "xhigh", Description: "Extra-high reasoning effort"},
-			{Value: "max ", Label: "max", Description: "Maximum reasoning effort"},
+			{Value: "off ", Label: "off", Description: "No reasoning"},
+			{Value: "auto ", Label: "auto", Description: "Auto-detect per prompt"},
+			{Value: "low ", Label: "low", Description: "Light reasoning (~2k tokens)"},
+			{Value: "medium ", Label: "medium", Description: "Moderate reasoning (~8k tokens)"},
+			{Value: "high ", Label: "high", Description: "Deep reasoning (~16k tokens)"},
+			{Value: "xhigh ", Label: "xhigh", Description: "Extended reasoning (~32k tokens)"},
 		}),
 		Handler: m.handleEffortCommand,
 	})

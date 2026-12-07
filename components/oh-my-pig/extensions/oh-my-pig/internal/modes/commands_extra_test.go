@@ -146,8 +146,8 @@ func TestDirsAddRemoveAndMoveCommands(t *testing.T) {
 	defer h.stop()
 
 	_, _ = h.callCommand("dirs", "")
-	if got := h.lastNotify(); !strings.Contains(got, "(working directory)") {
-		t.Fatalf("/dirs = %q", got)
+	if len(h.callsTo("ui.setWidget")) == 0 && !strings.Contains(h.lastNotify(), "(working directory)") {
+		t.Fatalf("/dirs neither set inline report widget nor notified, notify=%q", h.lastNotify())
 	}
 
 	_, _ = h.callCommand("add-dir", extra)

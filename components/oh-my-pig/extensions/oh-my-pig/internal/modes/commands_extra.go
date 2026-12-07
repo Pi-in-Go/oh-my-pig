@@ -373,6 +373,10 @@ func (m *manager) handleDirsCommand(ctx sdk.Context, _ string) error {
 	m.mu.Lock()
 	lines := m.workspaceDirsLocked(ctx, sid)
 	m.mu.Unlock()
+	if ctx.HasUI() && ctx.Mode() == "tui" {
+		showInlineReportWidget(ctx, "Workspace Directories", lines)
+		return nil
+	}
 	notifyInfo(ctx, formatWorkspaceDirs(lines, ""))
 	return nil
 }

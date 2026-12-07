@@ -748,6 +748,8 @@ func newOmpBandEditor(base *sdk.Editor, ctx sdk.Context) *ompBandEditor {
 // and other triggers.
 func (e *ompBandEditor) HandleInput(data string) error {
 	switch data {
+	case "\x1b":
+		ClearInlineReportWidget(e.ctx)
 	case "@":
 		if e.maxVisRows != 9 {
 			if err := e.Editor.SetAutocompleteMaxVisible(9); err == nil {

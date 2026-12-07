@@ -160,7 +160,7 @@ func notifyContext(ctx sdk.Context, message, level string) {
 func handleMemoryView(ctx sdk.Context) (string, string) {
 	backend := BackendFor(ctx)
 	if backend == BackendOff {
-		return "Memory backend is disabled (memory.backend=off).", "warning"
+		return "Memory payload is empty (memory backend off, disabled, or no memory available).", "warning"
 	}
 	payload := BuildMemoryPromptInstructions(ctx)
 	switch backend {

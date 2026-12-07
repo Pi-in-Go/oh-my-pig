@@ -395,7 +395,7 @@ func (m *manager) handleBranchCommand(ctx sdk.Context, _ string) error {
 		}
 	}
 	if len(points) == 0 {
-		notifyInfo(ctx, "No user messages to rewind to.")
+		notifyInfo(ctx, "No messages to branch from")
 		return nil
 	}
 	if !ctx.HasUI() {
@@ -1053,6 +1053,10 @@ func (m *manager) handleJobsCommand(ctx sdk.Context, args string) error {
 	}
 
 	if len(all) == 0 {
+		if ctx.HasUI() && ctx.Mode() == "tui" {
+			showInlineReportWidget(ctx, "Background Jobs", []string{"Running: 0", "", "No async jobs yet."})
+			return nil
+		}
 		notifyInfo(ctx, "No background jobs running.")
 		return nil
 	}

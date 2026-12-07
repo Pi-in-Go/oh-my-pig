@@ -501,7 +501,7 @@ func (m *manager) handleScheduleCommand(ctx sdk.Context, args string) error {
 		items := slices.Clone(scheduleBySID[sid])
 		scheduleMu.Unlock()
 		if len(items) == 0 {
-			notifyInfo(ctx, "No scheduled prompts. Usage: /schedule <duration> <prompt> (e.g. /schedule 5m check tests)")
+			notifyInfo(ctx, "No scheduled prompts. Schedule one with /schedule <2h30m|14:05|reset> <prompt>.")
 			return nil
 		}
 		var b strings.Builder

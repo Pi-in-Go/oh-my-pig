@@ -1898,6 +1898,55 @@ func (s *chromeState) requestFooterRepaint() {
 	}()
 }
 
+const inlineReportWidgetKey = "omp-inline-report"
+
+// ShowInlineReportWidget displays omp's inline rounded report panel
+// (`╭─ Title ───╮ ... │ ⎋ to close │ ╰───╯`) above `omp-status-band` and keeps
+// `omp-status-band` directly above the editor, matching omp's `report-panel.ts`.
+func ShowInlineReportWidget(ctx sdk.Context, title string, bodyLines []string) {
+	theme := ctx.UITheme()
+	linesCopy := append([]string(nil), bodyLines...)
+	_ = ctx.SetWidgetRenderer(inlineReportWidgetKey, func(width int) []string {
+		if width < 20 {
+			width = 122
+		}
+		innerW := width - 4
+		titleChunk := " " + title + " "
+		fillW := max(0, width-3-tui.VisibleWidth(titleChunk))
+		topLine := Fg(theme, "border", "╭─") +
+			Bold(theme, Fg(theme, "accent", titleChunk)) +
+			Fg(theme, "border", strings.Repeat("─", fillW)+"╮")
+		botLine := Fg(theme, "border", "╰"+strings.Repeat("─", width-2)+"╯")
+		leftWall := Fg(theme, "border", "│") + " "
+		rightWall := " " + Fg(theme, "border", "│")
+		frameRow := func(content string) string {
+			pad := strings.Repeat(" ", max(0, innerW-tui.VisibleWidth(content)))
+			return leftWall + content + pad + rightWall
+		}
+		footer := Fg(theme, "muted", "⎋ to close")
+		out := make([]string, 0, len(linesCopy)+5)
+		out = append(out, topLine, frameRow(""))
+		for _, line := range linesCopy {
+			out = append(out, frameRow(line))
+		}
+		out = append(out, frameRow(""), frameRow(footer), botLine)
+		return out
+	})
+	// Re-mount status band after the report widget so the report sits ABOVE the band,
+	// matching omp's layout (report panel -> status band -> ╰─ prompt).
+	if st := chromeSession(ctx); st != nil {
+		st.mu.Lock()
+		st.bandOrderDirty = true
+		st.mu.Unlock()
+		st.requestFooterRepaint()
+	}
+}
+
+// ClearInlineReportWidget dismisses the active inline report panel if any.
+func ClearInlineReportWidget(ctx sdk.Context) {
+	_ = ctx.SetWidgetRenderer(inlineReportWidgetKey, nil)
+}
+
 // snapshot returns the cached StatusLineData merged with cheap in-process
 // FooterData reads (no host IPC calls per refresh).
 func (s *chromeState) snapshot(ctx sdk.Context) StatusLineData {

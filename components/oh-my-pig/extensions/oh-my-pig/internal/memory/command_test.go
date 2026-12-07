@@ -20,7 +20,13 @@ func TestMemoryCommandOffBackend(t *testing.T) {
 	setupMemoryTestEnv(t, nil)
 	var zero sdk.Context
 
-	for _, args := range []string{"", "view", "clear", "reset", "enqueue", "rebuild", "sync"} {
+	for _, args := range []string{"", "view"} {
+		msg, level := ExecuteMemoryCommand(zero, args)
+		if level != "warning" || msg != "Memory payload is empty (memory backend off, disabled, or no memory available)." {
+			t.Fatalf("args=%q: expected omp empty memory warning, got (%q, %q)", args, level, msg)
+		}
+	}
+	for _, args := range []string{"clear", "reset", "enqueue", "rebuild", "sync"} {
 		msg, level := ExecuteMemoryCommand(zero, args)
 		if level != "warning" || !strings.Contains(msg, "memory.backend=off") {
 			t.Fatalf("args=%q: expected off warning, got (%q, %q)", args, level, msg)

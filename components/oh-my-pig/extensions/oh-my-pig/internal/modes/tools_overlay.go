@@ -283,8 +283,7 @@ func (o *toolsOverlay) Render(width int) []string {
 
 	// Assemble rounded frame matching report-panel.ts:29-31.
 	titleChunk := " " + o.title + " "
-	titleVisW := tui.VisibleWidth(titleChunk)
-	fillW := max(0, width-4-titleVisW) // "╭─" + titleChunk + fill + "╮"
+	fillW := max(0, width-3-tui.VisibleWidth(titleChunk)) // "╭─" + titleChunk + fill + "╮"
 	topLine := ansi.Fg(o.theme, "border", "╭─") +
 		ansi.Bold(o.theme, ansi.Fg(o.theme, "accent", titleChunk)) +
 		ansi.Fg(o.theme, "border", strings.Repeat("─", fillW)+"╮")
@@ -346,6 +345,10 @@ func showToolsOverlay(ctx sdk.Context, active []sdk.ToolInfo, mounted []toolcmd.
 		},
 	})
 	return err
+}
+
+func showInlineReportWidget(ctx sdk.Context, title string, bodyLines []string) {
+	ansi.ShowInlineReportWidget(ctx, title, bodyLines)
 }
 
 // Verify fmt is used if needed; keep error formatting clean.

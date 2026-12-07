@@ -3,6 +3,7 @@ package secrets
 import (
 	"fmt"
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ansi"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lifecycle"
 	"os"
 	"path/filepath"
@@ -489,13 +490,16 @@ func (m *manager) handleSecretsCommand(ctx sdk.Context, args string) error {
 		if st.vault.Encrypted() {
 			storage = "OS keychain"
 		}
-		body := strings.Join(append(append(
+		lines := append(append(
 			[]string{"Storage: " + storage, "Saved secrets:"},
 			saved...,
-		), append([]string{"Session-only secrets:"}, eph...)...), "\n")
-		ctx.Notify(body, "info")
+		), append([]string{"Session-only secrets:"}, eph...)...)
+		if ctx.HasUI() && ctx.Mode() == "tui" {
+			ansi.ShowInlineReportWidget(ctx, "Secrets", lines)
+			return nil
+		}
+		ctx.Notify(strings.Join(lines, "\n"), "info")
 		return nil
-
 	case "rm":
 		id, ok := NormalizeID(arg)
 		if !ok || LooksLikeSecret(arg, "") {
