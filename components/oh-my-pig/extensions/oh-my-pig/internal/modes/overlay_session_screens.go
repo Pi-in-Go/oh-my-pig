@@ -804,25 +804,24 @@ func (o *agentHubOverlay) Render(width int) []string {
 		return []string{"Agent Hub"}
 	}
 	bodyH := max(1, o.maxRows-4)
-	t1 := " 1 Agents "
-	t2 := " 2 Activity "
 	if o.tab == 0 {
-		t1 = ansi.Bold(o.theme, ansi.Fg(o.theme, "accent", t1))
-		t2 = ansi.Fg(o.theme, "muted", t2)
-	} else {
-		t1 = ansi.Fg(o.theme, "muted", t1)
-		t2 = ansi.Bold(o.theme, ansi.Fg(o.theme, "accent", t2))
-	}
-	tabRow := t1 + ansi.Fg(o.theme, "dim", " · ") + t2
-	filterRow := ansi.Fg(o.theme, "dim", "all agents · all · following · search: —")
+		// Agents tab: omp's two-pane split (Roster on left, Inspector on right).
+		leftW := (width * 60) / 100
+		if leftW < 30 {
+			leftW = 30
+		}
+		rightW := max(16, width-leftW-3)
+		leftInner := max(10, leftW-2)
+		rightInner := max(10, rightW-2)
 
-	var body []string
-	body = append(body, tabRow)
-	body = append(body, filterRow)
-	body = append(body, "")
-	if o.tab == 0 {
+		var leftRows []string
+		leftRows = append(leftRows, ansi.Bold(o.theme, "Roster")+" ·  "+ansi.Fg(o.theme, "accent", "Flat")+" / "+ansi.Fg(o.theme, "dim", "By parent"))
+		leftRows = append(leftRows, ansi.Fg(o.theme, "dim", fmt.Sprintf("Usage — · %d/%d measured", len(o.snap.Agents), len(o.snap.Agents))))
+		leftRows = append(leftRows, "")
 		if len(o.snap.Agents) == 0 {
-			body = append(body, ansi.Fg(o.theme, "accent", "❯ ")+ansi.Fg(o.theme, "success", "● ")+ansi.Bold(o.theme, "Main")+ansi.Fg(o.theme, "dim", "  (current session)"))
+			leftRows = append(leftRows, ansi.Fg(o.theme, "dim", "○ No agents in this session"))
+			leftRows = append(leftRows, truncateVisibleEllipsis(ansi.Fg(o.theme, "dim", "Finished, parked, and killed subagents remain with the session that created them."), leftInner))
+			leftRows = append(leftRows, truncateVisibleEllipsis(ansi.Fg(o.theme, "dim", "Resume that session with --continue, or spawn a task here."), leftInner))
 		} else {
 			for i, ag := range o.snap.Agents {
 				ptr := "  "
@@ -833,12 +832,58 @@ func (o *agentHubOverlay) Render(width int) []string {
 				if name == "" {
 					name = ag.ID
 				}
-				body = append(body, fmt.Sprintf("%s[%s] %s (%s) %s", ptr, ag.Status, name, ag.AgentType, ag.Model))
+				leftRows = append(leftRows, truncateVisibleEllipsis(fmt.Sprintf("%s[%s] %s (%s) %s", ptr, ag.Status, name, ag.AgentType, ag.Model), leftInner))
 			}
 		}
-	} else {
-		body = append(body, ansi.Fg(o.theme, "muted", "No agent activity recorded yet"))
+		for len(leftRows) < bodyH {
+			leftRows = append(leftRows, "")
+		}
+
+		var rightRows []string
+		if len(o.snap.Agents) == 0 || o.selected >= len(o.snap.Agents) {
+			rightRows = append(rightRows, ansi.Fg(o.theme, "dim", "Select an agent to inspect"))
+		} else {
+			ag := o.snap.Agents[o.selected]
+			name := ag.DisplayName
+			if name == "" {
+				name = ag.ID
+			}
+			rightRows = append(rightRows, ansi.Bold(o.theme, name))
+			rightRows = append(rightRows, ansi.Fg(o.theme, "dim", fmt.Sprintf("%s · %s · %s", ag.Status, ag.AgentType, ag.Model)))
+			if ag.Task != "" {
+				rightRows = append(rightRows, "")
+				for _, w := range wrapPlainLine(ag.Task, rightInner) {
+					rightRows = append(rightRows, w)
+				}
+			}
+		}
+		for len(rightRows) < bodyH {
+			rightRows = append(rightRows, "")
+		}
+
+		out := make([]string, 0, bodyH+4)
+		out = append(out, overlayBoxTopSplit(o.theme, leftW, rightW, "Agent Hub"))
+		for i := range bodyH {
+			out = append(out, overlayBoxRowSplit(o.theme, leftW, rightW, leftRows[i], rightRows[i]))
+		}
+		out = append(out, overlayBoxRule(o.theme, width))
+		out = append(out, overlayBoxRow(o.theme, width, ansi.Fg(o.theme, "dim", "2:activity  j/k:select  ⏎:focus  r:revive  x:kill  t:tree  /:search  ⎋:close")))
+		out = append(out, tui.CursorMarker+overlayBoxBottom(o.theme, width))
+		return out
 	}
+
+	t1 := " 1 Agents "
+	t2 := " 2 Activity "
+	t1 = ansi.Fg(o.theme, "muted", t1)
+	t2 = ansi.Bold(o.theme, ansi.Fg(o.theme, "accent", t2))
+	tabRow := t1 + ansi.Fg(o.theme, "dim", " · ") + t2
+	filterRow := ansi.Fg(o.theme, "dim", "all agents · all · following · search: —")
+
+	var body []string
+	body = append(body, tabRow)
+	body = append(body, filterRow)
+	body = append(body, "")
+	body = append(body, ansi.Fg(o.theme, "muted", "No agent activity recorded yet"))
 	for len(body) < bodyH {
 		body = append(body, "")
 	}
@@ -852,11 +897,7 @@ func (o *agentHubOverlay) Render(width int) []string {
 		out = append(out, overlayBoxRow(o.theme, width, r))
 	}
 	out = append(out, overlayBoxRule(o.theme, width))
-	hint := "1:agents  j/k:select  ⏎:transcript  ␣:follow  f:filter  s:scope  /:search  ⎋:close"
-	if o.tab == 0 {
-		hint = "2:activity  j/k:select  ⏎:focus  r:revive  x:kill  t:tree  /:search  ⎋:close"
-	}
-	out = append(out, overlayBoxRow(o.theme, width, ansi.Fg(o.theme, "dim", hint)))
+	out = append(out, overlayBoxRow(o.theme, width, ansi.Fg(o.theme, "dim", "1:agents  j/k:select  ⏎:transcript  ␣:follow  f:filter  s:scope  /:search  ⎋:close")))
 	out = append(out, tui.CursorMarker+overlayBoxBottom(o.theme, width))
 	return out
 }

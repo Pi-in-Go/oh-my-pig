@@ -426,321 +426,6 @@ func (m *manager) handleModelCommand(ctx sdk.Context, args string) error {
 	return nil
 }
 
-// ── /settings (Settings fullscreen overlay) ──────────────────────────────────
-
-type settingsRowSpec struct {
-	section string
-	label   string
-	value   string
-}
-
-type settingsTabSpec struct {
-	id       string
-	icon     string
-	label    string
-	sections []string
-	rows     []settingsRowSpec
-}
-
-var ompSettingsTabs = []settingsTabSpec{
-	{
-		id: "appearance", icon: "🎨", label: "Appearance",
-		sections: []string{"Theme", "Composer", "Status Line", "Display", "Images"},
-		rows: []settingsRowSpec{
-			{section: "Theme", label: "Dark Theme", value: "titanium"},
-			{section: "Theme", label: "Light Theme", value: "light"},
-			{section: "Theme", label: "Symbol Preset", value: "unicode"},
-			{section: "Theme", label: "Color-Blind Mode", value: "false"},
-			{section: "Composer", label: "Composer Shape", value: "band"},
-			{section: "Composer", label: "Generation Rate", value: "false"},
-			{section: "Composer", label: "Provider Icon", value: "false"},
-			{section: "Status Line", label: "Status Line Preset", value: "default"},
-			{section: "Status Line", label: "Status Line Separator", value: "powerline-thin"},
-			{section: "Status Line", label: "Context-Reactive Line", value: "embedded"},
-			{section: "Status Line", label: "Session Accent", value: "true"},
-			{section: "Status Line", label: "Transparent Status Line", value: "false"},
-			{section: "Status Line", label: "Compact Thinking Level", value: "true"},
-			{section: "Status Line", label: "Show Hook Status", value: "true"},
-			{section: "Display", label: "Resize Scrollback", value: "rebuild"},
-			{section: "Display", label: "Show Hardware Cursor", value: "true"},
-			{section: "Images", label: "Auto-Resize Images", value: "true"},
-		},
-	},
-	{
-		id: "model", icon: "🤖", label: "Model",
-		sections: []string{"Thinking", "Sampling", "Prompt", "Retries"},
-		rows: []settingsRowSpec{
-			{section: "Thinking", label: "Default Thinking Level", value: "high"},
-			{section: "Thinking", label: "Hide Thinking Block", value: "false"},
-			{section: "Sampling", label: "Temperature", value: "default"},
-			{section: "Prompt", label: "Append System Prompt", value: "(none)"},
-			{section: "Retries", label: "Auto-Retry Enabled", value: "true"},
-		},
-	},
-	{
-		id: "interaction", icon: "⌨️", label: "Interaction",
-		sections: []string{"Input", "Startup", "Notifications"},
-		rows: []settingsRowSpec{
-			{section: "Input", label: "Steering Mode", value: "one-at-a-time"},
-			{section: "Input", label: "Follow-Up Mode", value: "one-at-a-time"},
-			{section: "Startup", label: "Quiet Startup", value: "header"},
-			{section: "Notifications", label: "Terminal Bell", value: "true"},
-		},
-	},
-	{
-		id: "context", icon: "📋", label: "Context",
-		sections: []string{"Compaction", "Snapcompact"},
-		rows: []settingsRowSpec{
-			{section: "Compaction", label: "Auto-Compact Enabled", value: "true"},
-			{section: "Compaction", label: "Threshold Percent", value: "66"},
-			{section: "Snapcompact", label: "Shape", value: "auto"},
-		},
-	},
-	{
-		id: "memory", icon: "🧠", label: "Memory",
-		sections: []string{"Backend"},
-		rows: []settingsRowSpec{
-			{section: "Backend", label: "Memory Backend", value: "local"},
-		},
-	},
-	{
-		id: "files", icon: "📁", label: "Files",
-		sections: []string{"Reading", "LSP"},
-		rows: []settingsRowSpec{
-			{section: "Reading", label: "Default Read Limit", value: "2000"},
-			{section: "LSP", label: "LSP Diagnostics", value: "true"},
-		},
-	},
-	{
-		id: "shell", icon: "💻", label: "Shell",
-		sections: []string{"Bash", "Eval"},
-		rows: []settingsRowSpec{
-			{section: "Bash", label: "Command Timeout", value: "300s"},
-			{section: "Eval", label: "Python Kernel", value: "enabled"},
-		},
-	},
-	{
-		id: "tools", icon: "🔧", label: "Tools",
-		sections: []string{"General", "MCP"},
-		rows: []settingsRowSpec{
-			{section: "General", label: "Tool Output Mode", value: "concise"},
-			{section: "MCP", label: "Project MCP Config", value: "true"},
-		},
-	},
-	{
-		id: "tasks", icon: "📦", label: "Tasks",
-		sections: []string{"Subagents", "Modes"},
-		rows: []settingsRowSpec{
-			{section: "Subagents", label: "Max Recursion Depth", value: "2"},
-			{section: "Modes", label: "Goal Mode Enabled", value: "true"},
-		},
-	},
-	{
-		id: "providers", icon: "🌐", label: "Providers",
-		sections: []string{"Network", "Privacy"},
-		rows: []settingsRowSpec{
-			{section: "Network", label: "Request Timeout", value: "120s"},
-			{section: "Privacy", label: "Telemetry", value: "false"},
-		},
-	},
-	{
-		id: "plugins", icon: "📦", label: "Plugins",
-		sections: []string{"Installed"},
-		rows: []settingsRowSpec{
-			{section: "Installed", label: "No plugins installed", value: ""},
-		},
-	},
-}
-
-type settingsOverlay struct {
-	theme    sdk.UITheme
-	tabIdx   int
-	selected int
-	scroll   int
-	maxRows  int
-}
-
-func newSettingsOverlay(theme sdk.UITheme) *settingsOverlay {
-	return &settingsOverlay{
-		theme:   theme,
-		maxRows: overlayDefaultMaxRows,
-	}
-}
-
-func (o *settingsOverlay) Render(width int) []string {
-	if width < 20 {
-		return []string{"Settings"}
-	}
-	inner := width - 4
-	tab := ompSettingsTabs[o.tabIdx]
-	if o.selected >= len(tab.rows) {
-		o.selected = max(0, len(tab.rows)-1)
-	}
-
-	// Build tab strip (full labels while space permits, icon-only for trailing tabs matching prefs.ts).
-	var tabParts []string
-	usedW := 0
-	for i, t := range ompSettingsTabs {
-		full := fmt.Sprintf(" %s %s ", t.icon, t.label)
-		compact := fmt.Sprintf(" %s ", t.icon)
-		piece := full
-		if i > o.tabIdx+5 || (i > o.tabIdx+4 && usedW+tui.VisibleWidth(full) > inner-24) {
-			piece = compact
-		}
-		usedW += tui.VisibleWidth(piece) + 2
-		if i == o.tabIdx {
-			piece = ansi.Bold(o.theme, ansi.Fg(o.theme, "accent", piece))
-		} else {
-			piece = ansi.Fg(o.theme, "muted", piece)
-		}
-		tabParts = append(tabParts, piece)
-	}
-	tabLine := strings.Join(tabParts, "  ")
-
-	sideW := 20
-	bodyW := max(10, width-sideW-7)
-	bodyH := max(1, o.maxRows-6) // top, tabs, rule, rule, hint, bottom
-
-	// Section sidebar.
-	curSec := ""
-	if len(tab.rows) > 0 && o.selected < len(tab.rows) {
-		curSec = tab.rows[o.selected].section
-	}
-	sideRows := make([]string, 0, bodyH)
-	for _, s := range tab.sections {
-		lbl := "  " + s
-		if s == curSec {
-			lbl = ansi.Bold(o.theme, ansi.Fg(o.theme, "accent", lbl))
-		} else {
-			lbl = ansi.Fg(o.theme, "muted", lbl)
-		}
-		sideRows = append(sideRows, lbl)
-	}
-	for len(sideRows) < bodyH {
-		sideRows = append(sideRows, "")
-	}
-
-	// Build flattened display rows (section headers + setting rows) and track selected display index.
-	type dispRow struct {
-		text   string
-		rowIdx int // -1 for section header
-	}
-	var disp []dispRow
-	lastSec := ""
-	selDispIdx := 0
-	for i, r := range tab.rows {
-		if r.section != lastSec {
-			lastSec = r.section
-			disp = append(disp, dispRow{text: "  " + ansi.Bold(o.theme, r.section), rowIdx: -1})
-		}
-		if i == o.selected {
-			selDispIdx = len(disp)
-		}
-		ptr := "  "
-		if i == o.selected {
-			ptr = ansi.Fg(o.theme, "accent", "❯ ")
-		}
-		lbl := r.label
-		val := r.value
-		if i == o.selected {
-			lbl = ansi.Fg(o.theme, "accent", lbl)
-			val = ansi.Fg(o.theme, "accent", val)
-		} else {
-			val = ansi.Fg(o.theme, "muted", val)
-		}
-		col := 32
-		pad := strings.Repeat(" ", max(1, col-tui.VisibleWidth(r.label)))
-		disp = append(disp, dispRow{text: ptr + lbl + pad + val, rowIdx: i})
-	}
-
-	overflow := len(disp) > bodyH
-	start, end := overlayScrollWindow(len(disp), selDispIdx, bodyH, o.scroll)
-	o.scroll = start
-	var bar []string
-	rowW := bodyW
-	if overflow {
-		rowW = bodyW - 1
-		bar = overlayScrollbar(o.theme, len(disp), start, bodyH, end-start, "dim")
-	}
-	bodyRows := make([]string, 0, bodyH)
-	for i := start; i < end; i++ {
-		line := disp[i].text
-		if overflow {
-			fit := truncateVisiblePlain(line, rowW)
-			pad := strings.Repeat(" ", max(0, rowW-tui.VisibleWidth(fit)))
-			line = fit + pad + bar[i-start]
-		}
-		bodyRows = append(bodyRows, line)
-	}
-	for len(bodyRows) < bodyH {
-		bodyRows = append(bodyRows, "")
-	}
-
-	leftPaneW := sideW + 2
-	rightPaneW := bodyW + 2
-	out := make([]string, 0, bodyH+6)
-	out = append(out, overlayBoxTop(o.theme, width, "Settings"))
-	out = append(out, overlayBoxRow(o.theme, width, tabLine))
-	out = append(out, overlayBoxRule(o.theme, width))
-	for i := range bodyH {
-		out = append(out, overlayBoxRowSplit(o.theme, leftPaneW, rightPaneW, sideRows[i], bodyRows[i]))
-	}
-	out = append(out, overlayBoxRule(o.theme, width))
-	out = append(out, overlayBoxRow(o.theme, width, ansi.Fg(o.theme, "dim", "←/→ tabs · ↑/↓ navigate · ⏎ edit · ⎋ close")))
-	out = append(out, tui.CursorMarker+overlayBoxBottom(o.theme, width))
-	return out
-}
-
-func (o *settingsOverlay) HandleInput(data string) (sdk.RemoteComponentResult, error) {
-	tab := ompSettingsTabs[o.tabIdx]
-	n := len(tab.rows)
-	switch data {
-	case "\x1b", "\x03":
-		return sdk.RemoteComponentResult{Done: true}, nil
-	case "\x1b[C", "\t": // Right / Tab -> next tab
-		o.tabIdx = (o.tabIdx + 1) % len(ompSettingsTabs)
-		o.selected = 0
-		o.scroll = 0
-	case "\x1b[D", "\x1b[Z": // Left / Shift+Tab -> prev tab
-		o.tabIdx = (o.tabIdx - 1 + len(ompSettingsTabs)) % len(ompSettingsTabs)
-		o.selected = 0
-		o.scroll = 0
-	case "\x1b[B", "j":
-		if n > 0 {
-			o.selected = min(n-1, o.selected+1)
-		}
-	case "\x1b[A", "k":
-		if n > 0 {
-			o.selected = max(0, o.selected-1)
-		}
-	case "\x1b[6~": // PgDn
-		if n > 0 {
-			o.selected = min(n-1, o.selected+10)
-		}
-	case "\x1b[5~": // PgUp
-		if n > 0 {
-			o.selected = max(0, o.selected-10)
-		}
-	case "\x1b[H", "\x1b[1~":
-		o.selected = 0
-		o.scroll = 0
-	case "\x1b[F", "\x1b[4~":
-		if n > 0 {
-			o.selected = n - 1
-		}
-	}
-	return sdk.RemoteComponentResult{}, nil
-}
-
-func (m *manager) handleSettingsCommand(ctx sdk.Context, _ string) error {
-	if !ctx.HasUI() {
-		notifyInfo(ctx, "Settings require interactive TUI mode.")
-		return nil
-	}
-	_, err := showFullscreenOverlay(ctx, "Settings", newSettingsOverlay(ctx.UITheme()))
-	return err
-}
-
 // ── /extensions (Extension Control Center overlay) ───────────────────────────
 
 type extDashItem struct {
@@ -751,14 +436,20 @@ type extDashItem struct {
 }
 
 type extensionsOverlay struct {
-	theme    sdk.UITheme
-	items    []extDashItem
-	query    string
-	selected int
-	maxRows  int
+	theme     sdk.UITheme
+	items     []extDashItem
+	query     string
+	selected  int
+	maxRows   int
+	onToggle  func(item extDashItem) (active bool, err error)
+	statusMsg string
 }
 
-func newExtensionsOverlay(theme sdk.UITheme, cmds []sdk.CommandInfo, tools []sdk.ToolInfo) *extensionsOverlay {
+func newExtensionsOverlay(theme sdk.UITheme, cmds []sdk.CommandInfo, tools []sdk.ToolInfo, activeTools []string, onToggle func(extDashItem) (bool, error)) *extensionsOverlay {
+	activeSet := map[string]bool{}
+	for _, name := range activeTools {
+		activeSet[name] = true
+	}
 	items := make([]extDashItem, 0, len(cmds)+len(tools))
 	for _, c := range cmds {
 		if c.Source == "skill" {
@@ -770,18 +461,24 @@ func newExtensionsOverlay(theme sdk.UITheme, cmds []sdk.CommandInfo, tools []sdk
 			})
 		}
 	}
+	sort.Slice(items, func(i, j int) bool { return items[i].name < items[j].name })
+	toolItems := make([]extDashItem, 0, len(tools))
 	for _, t := range tools {
-		items = append(items, extDashItem{
+		isActive := len(activeSet) == 0 || activeSet[t.Name]
+		toolItems = append(toolItems, extDashItem{
 			name:        t.Name,
 			source:      "Tools",
 			description: t.Description,
-			active:      true,
+			active:      isActive,
 		})
 	}
+	sort.Slice(toolItems, func(i, j int) bool { return toolItems[i].name < toolItems[j].name })
+	items = append(items, toolItems...)
 	return &extensionsOverlay{
-		theme:   theme,
-		items:   items,
-		maxRows: overlayDefaultMaxRows,
+		theme:    theme,
+		items:    items,
+		maxRows:  overlayDefaultMaxRows,
+		onToggle: onToggle,
 	}
 }
 
@@ -836,9 +533,14 @@ func (o *extensionsOverlay) Render(width int) []string {
 			ptr = ansi.Fg(o.theme, "accent", " ❯ ")
 		}
 		dot := ansi.Fg(o.theme, "success", "●")
+		if !it.active {
+			dot = ansi.Fg(o.theme, "dim", "○")
+		}
 		lbl := it.name
 		if i == o.selected {
 			lbl = ansi.Fg(o.theme, "accent", lbl)
+		} else if !it.active {
+			lbl = ansi.Fg(o.theme, "dim", lbl)
 		}
 		line := ptr + dot + " " + lbl
 		if overflow {
@@ -858,7 +560,11 @@ func (o *extensionsOverlay) Render(width int) []string {
 		sel := vis[o.selected]
 		rightRows = append(rightRows, ansi.Bold(o.theme, sel.name))
 		rightRows = append(rightRows, "")
-		rightRows = append(rightRows, ansi.Fg(o.theme, "success", "● Active"))
+		if sel.active {
+			rightRows = append(rightRows, ansi.Fg(o.theme, "success", "● Active"))
+		} else {
+			rightRows = append(rightRows, ansi.Fg(o.theme, "dim", "○ Disabled"))
+		}
 		rightRows = append(rightRows, "")
 		if sel.description != "" {
 			for _, w := range wrapPlainLine(sel.description, max(10, rightW)) {
@@ -884,7 +590,14 @@ func (o *extensionsOverlay) Render(width int) []string {
 		out = append(out, overlayBoxRowSplit(o.theme, leftPaneW, rightPaneW, leftRows[i], rightRows[i]))
 	}
 	out = append(out, overlayBoxRule(o.theme, width))
-	out = append(out, overlayBoxRow(o.theme, width, ansi.Fg(o.theme, "dim", "↑/↓ select · type to search · ⎋ close")))
+	hint := "↑/↓ select · type to search · ⎋ close"
+	if o.onToggle != nil {
+		hint = "↑/↓ select · Space toggle tool · type to search · ⎋ close"
+	}
+	if o.statusMsg != "" {
+		hint = o.statusMsg
+	}
+	out = append(out, overlayBoxRow(o.theme, width, ansi.Fg(o.theme, "dim", hint)))
 	out = append(out, tui.CursorMarker+overlayBoxBottom(o.theme, width))
 	return out
 }
@@ -916,6 +629,28 @@ func (o *extensionsOverlay) HandleInput(data string) (sdk.RemoteComponentResult,
 		if len(vis) > 0 {
 			o.selected = len(vis) - 1
 		}
+	case " ":
+		if o.onToggle != nil && len(vis) > 0 && o.selected < len(vis) {
+			sel := vis[o.selected]
+			if sel.source == "Tools" {
+				nextActive, err := o.onToggle(sel)
+				if err != nil {
+					o.statusMsg = err.Error()
+				} else {
+					for idx := range o.items {
+						if o.items[idx].name == sel.name && o.items[idx].source == sel.source {
+							o.items[idx].active = nextActive
+							break
+						}
+					}
+					if nextActive {
+						o.statusMsg = "Enabled " + sel.name
+					} else {
+						o.statusMsg = "Disabled " + sel.name
+					}
+				}
+			}
+		}
 	default:
 		if next, ok := handleTextEditKey(o.query, data); ok {
 			o.query = next
@@ -929,27 +664,31 @@ func (o *extensionsOverlay) HandleInput(data string) (sdk.RemoteComponentResult,
 
 type gitFileEntry struct {
 	status string
+	staged bool
 	path   string
 	diff   []string
 }
 
 type gitOverlay struct {
-	theme    sdk.UITheme
-	rev      string
-	subject  string
-	files    []gitFileEntry
-	selected int
-	offset   int
-	maxRows  int
+	theme         sdk.UITheme
+	rev           string
+	subject       string
+	files         []gitFileEntry
+	selected      int
+	offset        int
+	maxRows       int
+	onToggleStage func(f gitFileEntry) ([]gitFileEntry, string)
+	statusMsg     string
 }
 
-func newGitOverlay(theme sdk.UITheme, rev, subject string, files []gitFileEntry) *gitOverlay {
+func newGitOverlay(theme sdk.UITheme, rev, subject string, files []gitFileEntry, onToggleStage func(gitFileEntry) ([]gitFileEntry, string)) *gitOverlay {
 	return &gitOverlay{
-		theme:   theme,
-		rev:     rev,
-		subject: subject,
-		files:   files,
-		maxRows: overlayDefaultMaxRows,
+		theme:         theme,
+		rev:           rev,
+		subject:       subject,
+		files:         files,
+		maxRows:       overlayDefaultMaxRows,
+		onToggleStage: onToggleStage,
 	}
 }
 
@@ -965,8 +704,14 @@ func (o *gitOverlay) Render(width int) []string {
 	if len(o.files) > 0 && o.selected < len(o.files) {
 		topFile = o.files[o.selected].path
 	}
-	topBar := " " + ansi.Bold(o.theme, topFile) + "   " +
-		ansi.Fg(o.theme, "muted", "↑/↓ move · ←/→ fold · ⏎ open · t tree · ? keys · q quit")
+	hintText := "↑/↓ move · PgUp/PgDn scroll · q quit"
+	if o.onToggleStage != nil {
+		hintText = "↑/↓ move · s stage/unstage · PgUp/PgDn scroll · q quit"
+	}
+	if o.statusMsg != "" {
+		hintText = o.statusMsg
+	}
+	topBar := " " + ansi.Bold(o.theme, topFile) + "   " + ansi.Fg(o.theme, "muted", hintText)
 	subBar := "  " + ansi.Fg(o.theme, "accent", o.rev)
 
 	var diffLines []string
@@ -1044,8 +789,63 @@ func (o *gitOverlay) HandleInput(data string) (sdk.RemoteComponentResult, error)
 		if len(o.files) > 0 {
 			o.selected = len(o.files) - 1
 		}
+	case "s":
+		if o.onToggleStage != nil && len(o.files) > 0 && o.selected < len(o.files) {
+			updated, msg := o.onToggleStage(o.files[o.selected])
+			if updated != nil {
+				o.files = updated
+				if o.selected >= len(o.files) {
+					o.selected = max(0, len(o.files)-1)
+				}
+			}
+			o.statusMsg = msg
+		}
 	}
 	return sdk.RemoteComponentResult{}, nil
+}
+
+func loadGitOverlayFiles(ctx sdk.Context) ([]gitFileEntry, bool) {
+	var files []gitFileEntry
+	if r, err := ctx.Exec("git", []string{"status", "--short"}); err == nil && r.ExitCode == 0 && strings.TrimSpace(r.Stdout) != "" {
+		for _, line := range strings.Split(strings.TrimRight(r.Stdout, "\n"), "\n") {
+			if len(line) < 4 {
+				continue
+			}
+			x, y := line[0], line[1]
+			staged := x != ' ' && x != '?'
+			st := strings.TrimSpace(line[:2])
+			if st == "" {
+				st = "M"
+			}
+			p := strings.TrimSpace(line[3:])
+			diffArgs := []string{"diff", "--", p}
+			if staged && y == ' ' {
+				diffArgs = []string{"diff", "--cached", "--", p}
+			}
+			var diffLines []string
+			if dr, derr := ctx.Exec("git", diffArgs); derr == nil && dr.ExitCode == 0 && strings.TrimSpace(dr.Stdout) != "" {
+				diffLines = strings.Split(strings.TrimRight(dr.Stdout, "\n"), "\n")
+			}
+			files = append(files, gitFileEntry{status: st, staged: staged, path: p, diff: diffLines})
+		}
+		return files, true
+	}
+	if r, err := ctx.Exec("git", []string{"show", "--name-status", "--pretty=format:", "HEAD"}); err == nil && r.ExitCode == 0 {
+		for _, line := range strings.Split(strings.TrimSpace(r.Stdout), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			st := fields[0]
+			p := fields[1]
+			var diffLines []string
+			if dr, derr := ctx.Exec("git", []string{"show", "--pretty=format:", "HEAD", "--", p}); derr == nil && dr.ExitCode == 0 && strings.TrimSpace(dr.Stdout) != "" {
+				diffLines = strings.Split(strings.TrimRight(dr.Stdout, "\n"), "\n")
+			}
+			files = append(files, gitFileEntry{status: st, path: p, diff: diffLines})
+		}
+	}
+	return files, false
 }
 
 func (m *manager) showGitOverlay(ctx sdk.Context) error {
@@ -1061,38 +861,27 @@ func (m *manager) showGitOverlay(ctx sdk.Context) error {
 			subject = s
 		}
 	}
-	var files []gitFileEntry
-	if r, err := ctx.Exec("git", []string{"status", "--short"}); err == nil && r.ExitCode == 0 && strings.TrimSpace(r.Stdout) != "" {
-		for _, line := range strings.Split(strings.TrimRight(r.Stdout, "\n"), "\n") {
-			if len(line) < 4 {
-				continue
+	files, dirty := loadGitOverlayFiles(ctx)
+	var toggle func(gitFileEntry) ([]gitFileEntry, string)
+	if dirty {
+		toggle = func(f gitFileEntry) ([]gitFileEntry, string) {
+			var res *sdk.ExecResult
+			var err error
+			if f.staged {
+				res, err = ctx.Exec("git", []string{"reset", "HEAD", "--", f.path})
+			} else {
+				res, err = ctx.Exec("git", []string{"add", "--", f.path})
 			}
-			st := strings.TrimSpace(line[:2])
-			if st == "" {
-				st = "M"
+			if err != nil || res == nil || res.ExitCode != 0 {
+				return nil, fmt.Sprintf("git stage toggle failed for %s", f.path)
 			}
-			p := strings.TrimSpace(line[3:])
-			var diffLines []string
-			if dr, derr := ctx.Exec("git", []string{"diff", "--", p}); derr == nil && dr.ExitCode == 0 && strings.TrimSpace(dr.Stdout) != "" {
-				diffLines = strings.Split(strings.TrimRight(dr.Stdout, "\n"), "\n")
+			next, _ := loadGitOverlayFiles(ctx)
+			if f.staged {
+				return next, "Unstaged " + f.path
 			}
-			files = append(files, gitFileEntry{status: st, path: p, diff: diffLines})
-		}
-	} else if r, err := ctx.Exec("git", []string{"show", "--name-status", "--pretty=format:", "HEAD"}); err == nil && r.ExitCode == 0 {
-		for _, line := range strings.Split(strings.TrimSpace(r.Stdout), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) < 2 {
-				continue
-			}
-			st := fields[0]
-			p := fields[1]
-			var diffLines []string
-			if dr, derr := ctx.Exec("git", []string{"show", "--pretty=format:", "HEAD", "--", p}); derr == nil && dr.ExitCode == 0 && strings.TrimSpace(dr.Stdout) != "" {
-				diffLines = strings.Split(strings.TrimRight(dr.Stdout, "\n"), "\n")
-			}
-			files = append(files, gitFileEntry{status: st, path: p, diff: diffLines})
+			return next, "Staged " + f.path
 		}
 	}
-	_, err := showFullscreenOverlay(ctx, "Git", newGitOverlay(ctx.UITheme(), rev, subject, files))
+	_, err := showFullscreenOverlay(ctx, "Git", newGitOverlay(ctx.UITheme(), rev, subject, files, toggle))
 	return err
 }

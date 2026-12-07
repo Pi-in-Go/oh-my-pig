@@ -262,7 +262,27 @@ func (m *manager) handleExtensionsCommand(ctx sdk.Context, _ string) error {
 	activeTools, _ := ctx.GetActiveTools()
 	mcps, _ := ctx.GetMcpServers()
 	if ctx.HasUI() {
-		_, err := showFullscreenOverlay(ctx, "Extension Control Center", newExtensionsOverlay(ctx.UITheme(), cmds, allTools))
+		onToggle := func(it extDashItem) (bool, error) {
+			cur, err := ctx.GetActiveTools()
+			if err != nil {
+				return it.active, err
+			}
+			next := make([]string, 0, len(cur)+1)
+			found := false
+			for _, n := range cur {
+				if n == it.name {
+					found = true
+					continue
+				}
+				next = append(next, n)
+			}
+			if !found {
+				next = append(next, it.name)
+			}
+			ctx.SetActiveTools(next)
+			return !found, nil
+		}
+		_, err := showFullscreenOverlay(ctx, "Extension Control Center", newExtensionsOverlay(ctx.UITheme(), cmds, allTools, activeTools, onToggle))
 		return err
 	}
 	extCmds := 0

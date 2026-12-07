@@ -88,10 +88,6 @@ func newAgentsHubOverlay(theme sdk.UITheme, defs []AgentDefinition) *agentsHubOv
 	if counts["bundled"] > 0 {
 		sidebar = append(sidebar, agentsHubSidebar{id: "bundled", kind: "source", label: "Bundled", annotation: fmt.Sprintf("%d", counts["bundled"])})
 	}
-	sidebar = append(sidebar,
-		agentsHubSidebar{id: "sep2", kind: "separator"},
-		agentsHubSidebar{id: "new", kind: "new", label: "New agent"},
-	)
 
 	return &agentsHubOverlay{
 		theme:      theme,
@@ -166,7 +162,7 @@ func (o *agentsHubOverlay) Render(width int) []string {
 
 	// Body rows.
 	vis := o.visibleEntries()
-	totalRows := len(vis) + 1 // +1 for "+ New agent…"
+	totalRows := len(vis)
 	if o.selected >= totalRows {
 		o.selected = max(0, totalRows-1)
 	}
@@ -202,11 +198,6 @@ func (o *agentsHubOverlay) Render(width int) []string {
 			bodyRows = append(bodyRows, tui.TruncateToWidth(left, bodyW, "…", false))
 		}
 	}
-	newPtr := "  "
-	if o.selected == len(vis) && !o.focusSide {
-		newPtr = agFg(o.theme, "accent", "❯ ")
-	}
-	bodyRows = append(bodyRows, " "+newPtr+agFg(o.theme, "accent", "+ New agent…"))
 	for len(bodyRows) < bodyH {
 		bodyRows = append(bodyRows, "")
 	}
@@ -261,7 +252,7 @@ func (o *agentsHubOverlay) moveSidebar(delta int) {
 }
 
 func (o *agentsHubOverlay) HandleInput(data string) (sdk.RemoteComponentResult, error) {
-	total := len(o.visibleEntries()) + 1
+	total := len(o.visibleEntries())
 	switch data {
 	case "\x1b", "\x03":
 		return sdk.RemoteComponentResult{Done: true}, nil

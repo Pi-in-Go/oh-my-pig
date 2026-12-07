@@ -1,6 +1,6 @@
 # oh-my-pig Hill Climb Scoreboard
 
-**Total: 44 / 73 identical**
+**Total: 45 / 79 identical**
 
 | id | keys | size | diff_lines | identical |
 |---|---|---|---:|---|
@@ -22,7 +22,7 @@
 | cmd_tools_pgdn | `[('LITERAL', '/tools'), 'Enter', 'PageDown']` | 122x40 | 72 | no |
 | cmd_tools_esc | `[('LITERAL', '/tools'), 'Enter', 'Escape']` | 122x40 | 0 | yes |
 | cmd_hotkeys | `[('LITERAL', '/hotkeys'), 'Enter']` | 122x40 | 0 | yes |
-| cmd_hotkeys_move | `[('LITERAL', '/hotkeys'), 'Enter', 'Down', 'Down', 'Down', 'PageDown', 'End']` | 122x40 | 70 | no |
+| cmd_hotkeys_move | `[('LITERAL', '/hotkeys'), 'Enter', 'Down', 'Down', 'Down', 'PageDown', 'End']` | 122x40 | 4 | no |
 | cmd_hotkeys_esc | `[('LITERAL', '/hotkeys'), 'Enter', 'Escape']` | 122x40 | 0 | yes |
 | cmd_context | `[('LITERAL', '/context'), 'Enter']` | 122x40 | 12 | no |
 | cmd_context_move | `[('LITERAL', '/context'), 'Enter', 'Down', 'Down', 'Down']` | 122x40 | 12 | no |
@@ -38,7 +38,7 @@
 | cmd_skills | `[('LITERAL', '/skills'), 'Enter']` | 122x40 | 0 | yes |
 | cmd_mcp | `[('LITERAL', '/mcp'), 'Enter']` | 122x40 | 29 | no |
 | cmd_mcp_esc | `[('LITERAL', '/mcp'), 'Enter', 'Escape']` | 122x40 | 0 | yes |
-| cmd_agents | `[('LITERAL', '/agents'), 'Enter']` | 122x40 | 26 | no |
+| cmd_agents | `[('LITERAL', '/agents'), 'Enter']` | 122x40 | 28 | no |
 | cmd_agents_esc | `[('LITERAL', '/agents'), 'Enter', 'Escape']` | 122x40 | 0 | yes |
 | cmd_jobs | `[('LITERAL', '/jobs'), 'Enter']` | 122x40 | 0 | yes |
 | cmd_todo | `[('LITERAL', '/todo'), 'Enter']` | 122x40 | 0 | yes |
@@ -49,7 +49,7 @@
 | cmd_stats | `[('LITERAL', '/stats'), 'Enter']` | 122x40 | 0 | yes |
 | cmd_changelog | `[('LITERAL', '/changelog'), 'Enter']` | 122x40 | 62 | no |
 | cmd_changelog_esc | `[('LITERAL', '/changelog'), 'Enter', 'Escape']` | 122x40 | 0 | yes |
-| cmd_extensions | `[('LITERAL', '/extensions'), 'Enter']` | 122x40 | 60 | no |
+| cmd_extensions | `[('LITERAL', '/extensions'), 'Enter']` | 122x40 | 64 | no |
 | cmd_extensions_esc | `[('LITERAL', '/extensions'), 'Enter', 'Escape']` | 122x40 | 0 | yes |
 | cmd_tree | `[('LITERAL', '/tree'), 'Enter']` | 122x40 | 4 | no |
 | cmd_tree_esc | `[('LITERAL', '/tree'), 'Enter', 'Escape']` | 122x40 | 0 | yes |
@@ -77,3 +77,9 @@
 | cmd_effort_comp | `[('LITERAL', '/effort ')]` | 122x40 | 2 | no |
 | cmd_mcp_comp | `[('LITERAL', '/mcp ')]` | 122x40 | 22 | no |
 | cmd_skills_comp | `[('LITERAL', '/skills ')]` | 122x40 | 9 | no |
+| cmd_hotkeys_100x30 | `[('LITERAL', '/hotkeys'), 'Enter']` | 100x30 | 14 | no |
+| cmd_hotkeys_80x24 | `[('LITERAL', '/hotkeys'), 'Enter']` | 80x24 | 18 | no |
+| cmd_debug_100x30 | `[('LITERAL', '/debug'), 'Enter']` | 100x30 | 1 | no |
+| cmd_goal_80x24 | `[('LITERAL', '/goal'), 'Enter']` | 80x24 | 0 | yes |
+| cmd_hub_100x30 | `[('LITERAL', '/hub'), 'Enter']` | 100x30 | 6 | no |
+| cmd_plan_toggle | `[('LITERAL', '/plan'), 'Enter', ('LITERAL', '/plan'), 'Enter']` | 122x40 | 2 | no |

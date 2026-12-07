@@ -370,31 +370,49 @@ func renderBoxedTable(theme sdk.UITheme, headers [2]string, rows [][2]string, ma
 	}
 	// Total width = 1(┌) + (c0+2) + 1(┬) + (c1+2) + 1(┐) = c0 + c1 + 7
 	if maxWidth > 10 && c0+c1+7 > maxWidth {
-		c1 = max(4, maxWidth-c0-7)
+		avail := maxWidth - 7
+		if c0 > 34 {
+			c0 = 34
+		}
+		c1 = max(4, avail-c0)
 	}
 	bdr := func(s string) string { return ansi.Fg(theme, "border", s) }
 	top := bdr("┌" + strings.Repeat("─", c0+2) + "┬" + strings.Repeat("─", c1+2) + "┐")
 	mid := bdr("├" + strings.Repeat("─", c0+2) + "┼" + strings.Repeat("─", c1+2) + "┤")
 	bot := bdr("└" + strings.Repeat("─", c0+2) + "┴" + strings.Repeat("─", c1+2) + "┘")
 	v := bdr("│")
-	rowStr := func(a, b string, bold bool) string {
-		af := truncateVisiblePlain(a, c0)
-		bf := truncateVisiblePlain(b, c1)
-		ap := strings.Repeat(" ", max(0, c0-tui.VisibleWidth(af)))
-		bp := strings.Repeat(" ", max(0, c1-tui.VisibleWidth(bf)))
-		if bold {
-			af = ansi.Bold(theme, af)
-			bf = ansi.Bold(theme, bf)
+	emitRow := func(a, b string, bold bool) []string {
+		al := wrapPlainLine(a, c0)
+		bl := wrapPlainLine(b, c1)
+		n := max(len(al), len(bl))
+		lines := make([]string, 0, n)
+		for i := range n {
+			at, bt := "", ""
+			if i < len(al) {
+				at = al[i]
+			}
+			if i < len(bl) {
+				bt = bl[i]
+			}
+			af := truncateVisiblePlain(at, c0)
+			bf := truncateVisiblePlain(bt, c1)
+			ap := strings.Repeat(" ", max(0, c0-tui.VisibleWidth(af)))
+			bp := strings.Repeat(" ", max(0, c1-tui.VisibleWidth(bf)))
+			if bold {
+				af = ansi.Bold(theme, af)
+				bf = ansi.Bold(theme, bf)
+			}
+			lines = append(lines, v+" "+af+ap+" "+v+" "+bf+bp+" "+v)
 		}
-		return v + " " + af + ap + " " + v + " " + bf + bp + " " + v
+		return lines
 	}
 
 	out := make([]string, 0, len(rows)*2+3)
 	out = append(out, top)
-	out = append(out, rowStr(headers[0], headers[1], true))
+	out = append(out, emitRow(headers[0], headers[1], true)...)
 	for _, r := range rows {
 		out = append(out, mid)
-		out = append(out, rowStr(r[0], r[1], false))
+		out = append(out, emitRow(r[0], r[1], false)...)
 	}
 	out = append(out, bot)
 	return out

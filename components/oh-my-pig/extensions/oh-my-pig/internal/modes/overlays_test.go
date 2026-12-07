@@ -162,25 +162,37 @@ func TestModelSettingsExtensionsGitOverlays(t *testing.T) {
 	if got := len(mOv.visibleModels()); got != 1 {
 		t.Fatalf("expected search 'opu' to filter to 1 model, got %d", got)
 	}
-
-	sOv := newSettingsOverlay(sdk.UITheme{})
-	sOut := stripANSI(strings.Join(sOv.Render(122), "\n"))
-	if !strings.Contains(sOut, "╭─ Settings ") || !strings.Contains(sOut, "Dark Theme") {
-		t.Fatalf("unexpected settings render:\n%s", sOut)
-	}
-	_, _ = sOv.HandleInput("\x1b[C") // Right -> Model tab
-	if sOv.tabIdx != 1 {
-		t.Fatalf("Right did not switch Settings tab, got %d", sOv.tabIdx)
-	}
-
-	eOv := newExtensionsOverlay(sdk.UITheme{}, []sdk.CommandInfo{{Name: "skill:demo", Source: "skill", Description: "Demo skill"}}, nil)
+	var toggledTool string
+	eOv := newExtensionsOverlay(
+		sdk.UITheme{},
+		[]sdk.CommandInfo{{Name: "skill:demo", Source: "skill", Description: "Demo skill"}},
+		[]sdk.ToolInfo{{Name: "read", Description: "Read file"}},
+		[]string{"read"},
+		func(it extDashItem) (bool, error) {
+			toggledTool = it.name
+			return !it.active, nil
+		},
+	)
 	if !strings.Contains(stripANSI(strings.Join(eOv.Render(122), "\n")), "╭─ Extension Control Center ") {
 		t.Fatalf("unexpected extensions render")
 	}
+	_, _ = eOv.HandleInput("\x1b[B") // move to tool "read"
+	_, _ = eOv.HandleInput(" ")      // Space toggles tool
+	if toggledTool != "read" {
+		t.Fatalf("Space did not toggle tool 'read', got %q", toggledTool)
+	}
 
-	gOv := newGitOverlay(sdk.UITheme{}, "abc12345", "init", []gitFileEntry{{status: "A", path: "README.md", diff: []string{"+# hello"}}})
+	var stagedPath string
+	gOv := newGitOverlay(sdk.UITheme{}, "abc12345", "init", []gitFileEntry{{status: "M", path: "README.md", diff: []string{"+# hello"}}}, func(f gitFileEntry) ([]gitFileEntry, string) {
+		stagedPath = f.path
+		return nil, "Staged " + f.path
+	})
 	if !strings.Contains(stripANSI(strings.Join(gOv.Render(122), "\n")), "README.md") {
 		t.Fatalf("unexpected git overlay render")
+	}
+	_, _ = gOv.HandleInput("s")
+	if stagedPath != "README.md" {
+		t.Fatalf("'s' did not trigger stage toggle for README.md, got %q", stagedPath)
 	}
 	for _, r := range gOv.Render(122) {
 		if tui.VisibleWidth(r) > 122 {
@@ -188,7 +200,6 @@ func TestModelSettingsExtensionsGitOverlays(t *testing.T) {
 		}
 	}
 }
-
 func TestRegisteredCommandsEndToEnd(t *testing.T) {
 	var switchedModel string
 	var persistedKey string
