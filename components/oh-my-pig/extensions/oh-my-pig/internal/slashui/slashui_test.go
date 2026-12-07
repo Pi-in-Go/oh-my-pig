@@ -45,9 +45,6 @@ func TestSlashOrderAndSkillCollapse(t *testing.T) {
 		"model",
 		"goal",
 		"fork",
-		// PiG-only commands keep stable original order after omp commands:
-		"thinking",
-		"sprite",
 	}
 
 	gotNames := make([]string, len(got))
@@ -56,6 +53,12 @@ func TestSlashOrderAndSkillCollapse(t *testing.T) {
 	}
 	if !slices.Equal(gotNames, wantOrder) {
 		t.Fatalf("order mismatch:\n got: %v\nwant: %v", gotNames, wantOrder)
+	}
+
+	// PiG-only commands remain discoverable when typing a prefix.
+	gotSprite := rankSlashCommands(entries, "sprite")
+	if len(gotSprite) != 1 || gotSprite[0].Value != "sprite" {
+		t.Fatalf("/sprite got %v, want [sprite]", gotSprite)
 	}
 
 	// Verify collapsed skill: row

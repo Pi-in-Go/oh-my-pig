@@ -473,10 +473,12 @@ func (p palette) buildContextGaugeFill(gapWidth int, d StatusLineData, embedCont
 	speculationColor := p.fgAnsi("muted")
 	overflowColor := p.fgAnsi("error")
 	thresholdColor := usedColor
-	if p.titanium {
-		if hasSessionAccent {
-			thresholdColor = rgbFgAnsi(adjustHsvRGB(accentRGB, 0.7, 0.75), p.mode)
-		} else if accent, ok := titaniumFgColors["borderAccent"]; ok {
+	if hasSessionAccent {
+		thresholdColor = rgbFgAnsi(adjustHsvRGB(accentRGB, 0.7, 0.75), p.mode)
+	} else if accent, ok := themeTokenRGB(p.theme, "borderAccent"); ok {
+		thresholdColor = rgbFgAnsi(adjustHsvRGB(accent, 0.7, 0.75), p.mode)
+	} else if p.titanium {
+		if accent, ok := titaniumFgColors["borderAccent"]; ok {
 			thresholdColor = rgbFgAnsi(adjustHsvRGB(accent, 0.7, 0.75), p.mode)
 		}
 	}
@@ -907,6 +909,58 @@ func formatOmpBandRows(theme sdk.UITheme, content, popup []string, width int, th
 	return out
 }
 
+// ompMentionPopupMaxWidth is upstream omp 19.4.7's `@` mention popup column cap.
+const ompMentionPopupMaxWidth = 108
+
+// isAtMentionContent reports whether the editor content's first line ends with
+// an active `@...` mention token (preceded by start-of-line, whitespace, or an
+// opening wrapper).
+func isAtMentionContent(content []string) bool {
+	if len(content) == 0 {
+		return false
+	}
+	plain := strings.TrimRight(StripANSI(content[0]), " \t")
+	if plain == "" {
+		return false
+	}
+	idx := strings.LastIndexByte(plain, '@')
+	if idx < 0 {
+		return false
+	}
+	if idx > 0 {
+		prev := plain[idx-1]
+		if prev != ' ' && prev != '\t' && prev != '(' && prev != '[' && prev != '{' && prev != '<' && prev != '`' && prev != '"' && prev != '\'' {
+			return false
+		}
+	}
+	return !strings.ContainsAny(plain[idx:], " \t")
+}
+
+// renderMentionTabHeader renders omp 19.4.7's non-scrolling `@` mention
+// category tab row outside the SelectList scroll region (no scrollbar).
+func renderMentionTabHeader(theme sdk.UITheme, width int) string {
+	p := paletteFromTheme(theme)
+	const tabs = " · Files  ✦ Models  ≡ Chat  ⎇ Git  ⌁ MCP  ⇢ SSH  🔒 Secrets"
+	if noColorActive() {
+		return clampRow(" "+tabs, width)
+	}
+	return clampRow(" "+p.fg("dim", tabs), width)
+}
+
+// mentionPopupWindow cuts the host's popup rows down to rows, keeping the
+// selected row (the one led by the `❯` cursor) inside the window.
+func mentionPopupWindow(popup []string, rows int) []string {
+	if len(popup) <= rows {
+		return popup
+	}
+	for i := rows; i < len(popup); i++ {
+		if strings.HasPrefix(strings.TrimLeft(StripANSI(popup[i]), " "), "❯") {
+			return popup[i+1-rows : i+1]
+		}
+	}
+	return popup[:rows]
+}
+
 // Render transforms PiG's stock editor rows into omp's unboxed `╰─ ` prompt.
 func (e *ompBandEditor) Render(width int) ([]string, error) {
 	const gutterWidth = 3 // "╰─ "
@@ -920,13 +974,25 @@ func (e *ompBandEditor) Render(width int) ([]string, error) {
 	}
 	content, popup := splitEditorFrame(lines)
 	if len(popup) > 0 {
-		// Re-render at full terminal width solely to obtain full-width
-		// autocomplete popup rows so right-edge scrollbars sit flush at
-		// column `width`.
-		if fullLines, fullErr := e.Editor.Render(width); fullErr == nil {
+		mentionMode := isAtMentionContent(content)
+		popupW := width
+		if mentionMode && popupW > ompMentionPopupMaxWidth {
+			popupW = ompMentionPopupMaxWidth
+		}
+		// Re-render at popupW so right-edge scrollbars sit at column `width`
+		// for slash popups and capped at column 108 for `@` mention popups.
+		if fullLines, fullErr := e.Editor.Render(popupW); fullErr == nil {
 			if _, fullPopup := splitEditorFrame(fullLines); len(fullPopup) > 0 {
 				popup = fullPopup
 			}
+		}
+		if mentionMode {
+			// Prepend the category tab bar outside the SelectList scroll region
+			// (no scrollbar): 9 list rows, 10 rows total with the header, as in
+			// omp 19.4.7.
+			popup = mentionPopupWindow(popup, 9)
+			header := renderMentionTabHeader(e.ctx.UITheme(), popupW)
+			popup = append([]string{header}, popup...)
 		}
 	}
 	var statusData StatusLineData

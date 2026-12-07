@@ -260,7 +260,22 @@ func rankSlashCommandsWithUsage(entries []candidateEntry, lowerPrefix string, us
 		if e.name == "" {
 			continue
 		}
-		// If the host (PiG modern slash provider) already collapsed `skill:*` into
+		// When browsing bare `/` (empty prefix), list only upstream omp's
+		// commands (plus skills and user/project prompt templates) so the tail
+		// ends with omp's bundled prompts (green, review, annotate, init)
+		// instead of PiG/piglet-only extras (bug, name, clone, trust, reload,
+		// dropin, import-omp, side, best-of, role, llama, sprite, etc.).
+		// Those extras remain runnable and discoverable by typing a prefix.
+		if lowerPrefix == "" && !e.isShared && e.name != skillNamespace && !strings.HasPrefix(e.name, skillNamespace) {
+			continue
+		}
+		// Hide `quit` when browsing bare `/` (upstream omits `quit` from the
+		// slash_end tail after `forget-approvals`, going straight to
+		// `autoresearch`, `green`, `review`, `annotate`, `init`). It remains
+		// runnable and discoverable by typing `/q` or `/quit`.
+		if lowerPrefix == "" && e.name == "quit" {
+			continue
+		}
 		// a single `skill:` row with description `"N skills"`, keep it as the
 		// collapsed group instead of recounting it as 1 skill.
 		if e.name == skillNamespace {

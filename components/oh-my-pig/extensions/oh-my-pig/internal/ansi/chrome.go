@@ -1763,7 +1763,6 @@ func (s *chromeState) installChrome(ctx sdk.Context) {
 	s.mu.Unlock()
 	s.refreshAll(ctx)
 	s.updateTerminalTitle(ctx)
-	s.schedulePostBindTitleReapply(ctx)
 	if !surface.Native() {
 		s.installTerminalHeaderFooter(ctx)
 	}

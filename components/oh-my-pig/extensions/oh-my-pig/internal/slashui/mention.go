@@ -143,15 +143,7 @@ func buildMentionSuggestions(
 		items = mentionSecretItems(ctx, query)
 	}
 
-	tabIcon, tabLabel := formatMentionTabBar(scopeID)
-	tabRow := sdk.AutocompleteItem{
-		Value: mentionTabRowValue,
-		Icon:  tabIcon,
-		Label: tabLabel,
-	}
-
-	out := make([]sdk.AutocompleteItem, 0, len(items)+2)
-	out = append(out, tabRow)
+	out := make([]sdk.AutocompleteItem, 0, len(items)+1)
 	if len(items) == 0 {
 		out = append(out, sdk.AutocompleteItem{
 			Value: mentionEmptyRowValue,

@@ -776,17 +776,12 @@ func wireSlashUI() {
 			return len(st.Presets), true
 		},
 		SkillCount: func(ctx sdk.Context) int {
-			seen := map[string]bool{}
-			func() {
-				defer func() { _ = recover() }()
-				if opts, err := ctx.GetSystemPromptOptions(); err == nil {
-					for _, sk := range opts.Skills {
-						if sk.Name != "" {
-							seen[sk.Name] = true
-						}
-					}
-				}
-			}()
+			// Merge host-loaded skills and ompdropin-discovered skills using
+			// upstream omp 19.4.7's collision rule: deduplicate by canonical
+			// path and identical content+frontmatter, keeping differing
+			// same-name skills as distinct `provider/name` entries.
+			seenByName := map[string]bool{}
+			seenRealPath := map[string]bool{}
 			cwd := ""
 			func() {
 				defer func() { _ = recover() }()
@@ -795,11 +790,39 @@ func wireSlashUI() {
 			if res := ompdropin.Discover(ompdropin.DiscoverOptions{Cwd: cwd}); !res.Disabled {
 				for _, sk := range res.Skills {
 					if sk.Name != "" {
-						seen[sk.Name] = true
+						seenByName[sk.Name] = true
+					}
+					if sk.FilePath != "" {
+						rp := sk.FilePath
+						if resolved, err := filepath.EvalSymlinks(sk.FilePath); err == nil && resolved != "" {
+							rp = resolved
+						}
+						seenRealPath[rp] = true
 					}
 				}
 			}
-			return len(seen)
+			func() {
+				defer func() { _ = recover() }()
+				if opts, err := ctx.GetSystemPromptOptions(); err == nil {
+					for _, sk := range opts.Skills {
+						if sk.Name == "" {
+							continue
+						}
+						if sk.FilePath != "" {
+							rp := sk.FilePath
+							if resolved, err := filepath.EvalSymlinks(sk.FilePath); err == nil && resolved != "" {
+								rp = resolved
+							}
+							if seenRealPath[rp] {
+								continue
+							}
+							seenRealPath[rp] = true
+						}
+						seenByName[sk.Name] = true
+					}
+				}
+			}()
+			return len(seenByName)
 		},
 	}
 }

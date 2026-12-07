@@ -145,7 +145,7 @@ var ompSpecs = []commandSpec{
 	// BUILTIN_CONTROL_SLASH_COMMANDS (builtin-control.ts):
 	{name: "force", icon: "🔨", aliases: []string{"force:"}, desc: "Force next turn to use a specific tool"},
 	{name: "live", icon: "🎤", desc: "Start Codex-backed realtime voice mode"},
-	{name: "record", icon: "📤", desc: "Start or stop recording this screen to a replayable file"},
+	{name: "record", icon: "📤", desc: "Start or stop recording this screen to a replayable file (omp play)"},
 	{name: "pause", icon: "⏸", desc: "Freeze all agents (main, subagents, advisor) until resumed"},
 	{name: "forget-approvals", icon: "🗑", desc: "Forget every file and folder approval Ask and remember has recorded"},
 	{name: "quit", icon: "⏻", aliases: []string{"q"}, desc: "Quit the application"},

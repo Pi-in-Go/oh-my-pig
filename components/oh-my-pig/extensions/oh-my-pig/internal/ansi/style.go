@@ -599,6 +599,7 @@ const (
 // to the host's sdk.UITheme on light themes or unknown tokens.
 type palette struct {
 	theme    sdk.UITheme
+	extra    map[string]sdk.Color
 	titanium bool
 	mode     string
 }
@@ -618,12 +619,16 @@ func newPalette(ctx sdk.Context) (p palette) {
 func paletteFromTheme(t sdk.UITheme) palette {
 	return palette{
 		theme:    t,
+		extra:    t.ExtraColors(),
 		titanium: useTitaniumPalette(t),
 		mode:     t.GetColorMode(),
 	}
 }
 
 func (p palette) fgAnsi(token string) string {
+	if ansi, ok := extraColorFgAnsi(p.extra, token, p.mode); ok {
+		return ansi
+	}
 	if p.titanium {
 		if c, ok := titaniumFgColors[token]; ok {
 			return rgbFgAnsi(c, p.mode)
@@ -632,19 +637,28 @@ func (p palette) fgAnsi(token string) string {
 			return "\x1b[39m"
 		}
 	}
-	if ansi, err := p.theme.GetFgAnsi(token); err == nil {
+	if ansi, err := p.theme.GetFgAnsi(token); err == nil && ansi != "" {
+		return ansi
+	}
+	if ansi, ok := extraColorFgAnsi(p.theme.Colors(), token, p.mode); ok && ansi != "" {
 		return ansi
 	}
 	return ""
 }
 
 func (p palette) bgAnsi(token string) string {
+	if ansi, ok := extraColorBgAnsi(p.extra, token, p.mode); ok {
+		return ansi
+	}
 	if p.titanium {
 		if c, ok := titaniumBgColors[token]; ok {
 			return rgbBgAnsi(c, p.mode)
 		}
 	}
-	if ansi, err := p.theme.GetBgAnsi(token); err == nil {
+	if ansi, err := p.theme.GetBgAnsi(token); err == nil && ansi != "" {
+		return ansi
+	}
+	if ansi, ok := extraColorBgAnsi(p.theme.Colors(), token, p.mode); ok && ansi != "" {
 		return ansi
 	}
 	return ""
@@ -667,6 +681,12 @@ func (p palette) fg(token, text string) string {
 	if text == "" {
 		return ""
 	}
+	if ansi, ok := extraColorFgAnsi(p.extra, token, p.mode); ok {
+		if ansi == "" {
+			return wrapForeground("\x1b[39m", text)
+		}
+		return wrapForeground(ansi, text)
+	}
 	if p.titanium {
 		if c, ok := titaniumFgColors[token]; ok {
 			return wrapForeground(rgbFgAnsi(c, p.mode), text)
@@ -678,6 +698,9 @@ func (p palette) fg(token, text string) string {
 	if ansi, err := p.theme.GetFgAnsi(token); err == nil && ansi != "" {
 		return wrapForeground(ansi, text)
 	}
+	if ansi, ok := extraColorFgAnsi(p.theme.Colors(), token, p.mode); ok && ansi != "" {
+		return wrapForeground(ansi, text)
+	}
 	if _, err := p.theme.GetFgAnsi(token); err != nil {
 		return text
 	}
@@ -687,10 +710,19 @@ func (p palette) bg(token, text string) string {
 	if text == "" {
 		return ""
 	}
+	if ansi, ok := extraColorBgAnsi(p.extra, token, p.mode); ok && ansi != "" {
+		return ansi + text + "\x1b[49m"
+	}
 	if p.titanium {
 		if c, ok := titaniumBgColors[token]; ok {
 			return rgbBgAnsi(c, p.mode) + text + "\x1b[49m"
 		}
+	}
+	if ansi, err := p.theme.GetBgAnsi(token); err == nil && ansi != "" {
+		return ansi + text + "\x1b[49m"
+	}
+	if ansi, ok := extraColorBgAnsi(p.theme.Colors(), token, p.mode); ok && ansi != "" {
+		return ansi + text + "\x1b[49m"
 	}
 	if _, err := p.theme.GetBgAnsi(token); err != nil {
 		return text

@@ -775,17 +775,30 @@ func (m *manager) handleTraceCommand(ctx sdk.Context, _ string) error {
 
 var skillRegistryBaseURL = "https://skills.omp.sh"
 
-type skillSearchResult struct {
-	Skills []struct {
-		Name        string `json:"name"`
-		Scope       string `json:"scope"`
-		Version     string `json:"version"`
-		Description string `json:"description"`
-	} `json:"skills"`
+type skillSearchHit struct {
+	Scope           string   `json:"scope"`
+	Name            string   `json:"name"`
+	Description     string   `json:"description"`
+	Keywords        []string `json:"keywords"`
+	Version         string   `json:"version"`
+	WeeklyDownloads int      `json:"weeklyDownloads"`
+	Deprecated      string   `json:"deprecated,omitempty"`
 }
 
+type skillSearchResult struct {
+	Total   int              `json:"total"`
+	Page    int              `json:"page"`
+	PerPage int              `json:"perPage"`
+	Hits    []skillSearchHit `json:"hits"`
+}
+
+// searchSkillRegistry queries Skillshare's search endpoint
+// (`GET /api/v1/search?q=<query>[&sort=<sort>][&page=<page>]`) matching
+// upstream packages/wire/src/skillshare.ts:292 and packages/coding-agent/src/skillshare/client.ts:59-66.
 func searchSkillRegistry(ctx context.Context, query string) (string, error) {
-	u := strings.TrimRight(skillRegistryBaseURL, "/") + "/api/v1/skills?q=" + url.QueryEscape(query)
+	params := url.Values{}
+	params.Set("q", query)
+	u := strings.TrimRight(skillRegistryBaseURL, "/") + "/api/v1/search?" + params.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return "", err
@@ -797,23 +810,29 @@ func searchSkillRegistry(ctx context.Context, query string) (string, error) {
 		return "", err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("registry returned HTTP %d", resp.StatusCode)
-	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	if err != nil {
 		return "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var errBody struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(body, &errBody) == nil && errBody.Error != "" {
+			return "", fmt.Errorf("registry returned HTTP %d: %s", resp.StatusCode, errBody.Error)
+		}
+		return "", fmt.Errorf("registry returned HTTP %d", resp.StatusCode)
 	}
 	var parsed skillSearchResult
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return "", err
 	}
-	if len(parsed.Skills) == 0 {
+	if len(parsed.Hits) == 0 {
 		return fmt.Sprintf("No skills found matching %q.", query), nil
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Registry skills matching %q:\n", query)
-	for i, s := range parsed.Skills {
+	fmt.Fprintf(&b, "Registry skills matching %q (%d total):\n", query, parsed.Total)
+	for i, s := range parsed.Hits {
 		if i >= 15 {
 			break
 		}

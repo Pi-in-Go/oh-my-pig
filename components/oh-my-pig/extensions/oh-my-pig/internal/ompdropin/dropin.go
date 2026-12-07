@@ -244,11 +244,15 @@ type DiscoveredMCPServer struct {
 // plugin manifests.
 type DiscoveredSkill struct {
 	Name        string
+	RawName     string
 	Description string
 	FilePath    string
 	BaseDir     string
 	ContainRoot string
 	Source      string
+	Provider    string
+	Frontmatter map[string]string
+	Body        string
 }
 
 // DiscoveredPlugin is one native omp/claude plugin manifest found on disk.
@@ -379,12 +383,16 @@ func discoverUnchecked(home, cwd string) DiscoveryResult {
 		})
 	}
 
-	// Skills precedence (first-wins, matching omp 19.4.7 discovery priorities):
+	// Skills discovery with upstream omp 19.4.7 collision rule
+	// (packages/coding-agent/src/extensibility/skills.ts:30-76):
 	//   1. Project walk-up: .omp/skills, .claude/skills, .agent/skills, .agents/skills (cwd up to git root / home, excluding home)
 	//   2. Project plugin skills (<cwd>/.omp/plugins/*)
 	//   3. User-level: ~/.omp/agent/skills, ~/.claude/skills, ~/.agent/skills, ~/.agents/skills, ~/.codex/skills, ~/.opencode/skills
 	//   4. User plugin skills (~/.omp/plugins/*)
-	seenSkills := map[string]bool{}
+	// A duplicate is dropped only when its canonical realpath was already seen OR
+	// an earlier skill with the same raw name has identical frontmatter and body;
+	// otherwise both are kept and the later one is addressed as `<provider>/<name>`
+	// (with `~2`, `~3`, ... suffixes if that qualified name is also taken).
 	var skills []DiscoveredSkill
 	if NoSkillsFlag {
 		return DiscoveryResult{
@@ -393,23 +401,67 @@ func discoverUnchecked(home, cwd string) DiscoveryResult {
 			Plugins:    plugins,
 		}
 	}
+	seenRealPaths := map[string]bool{}
+	skillsByName := map[string]DiscoveredSkill{}
 	addSkill := func(s DiscoveredSkill) {
-		if s.Name == "" || seenSkills[s.Name] {
+		if s.Name == "" {
 			return
 		}
-		seenSkills[s.Name] = true
+		if s.RawName == "" {
+			s.RawName = s.Name
+		}
+		if s.FilePath != "" {
+			rp := s.FilePath
+			if resolved, err := filepath.EvalSymlinks(s.FilePath); err == nil && resolved != "" {
+				rp = resolved
+			}
+			if seenRealPaths[rp] {
+				return
+			}
+			seenRealPaths[rp] = true
+		}
+		// Check all existing skills sharing the same raw name.
+		hasSameRaw := false
+		for _, existing := range skills {
+			if existing.RawName != s.RawName {
+				continue
+			}
+			hasSameRaw = true
+			if existing.Body == s.Body && mapsEqualString(existing.Frontmatter, s.Frontmatter) {
+				// Identical content and frontmatter: drop duplicate.
+				return
+			}
+		}
+		if hasSameRaw {
+			ns := s.Provider
+			if ns == "" {
+				ns = skillNamespaceFromSource(s.Source)
+			}
+			cand := ns + "/" + s.RawName
+			for n := 2; ; n++ {
+				if _, taken := skillsByName[cand]; !taken {
+					break
+				}
+				cand = fmt.Sprintf("%s/%s~%d", ns, s.RawName, n)
+			}
+			s.Name = cand
+		}
+		skillsByName[s.Name] = s
 		skills = append(skills, s)
 	}
 
 	if cwd != "" {
 		for _, dir := range projectSkillWalkDirs(cwd, home) {
-			for _, rel := range []string{
-				filepath.Join(".omp", "skills"),
-				filepath.Join(".claude", "skills"),
-				filepath.Join(".agent", "skills"),
-				filepath.Join(".agents", "skills"),
+			for _, entry := range []struct {
+				rel      string
+				provider string
+			}{
+				{filepath.Join(".omp", "skills"), "native"},
+				{filepath.Join(".claude", "skills"), "claude"},
+				{filepath.Join(".agent", "skills"), "agents"},
+				{filepath.Join(".agents", "skills"), "agents"},
 			} {
-				for _, s := range scanSkillDir(filepath.Join(dir, rel), "", "project:"+rel) {
+				for _, s := range scanSkillDir(filepath.Join(dir, entry.rel), "", "project:"+entry.rel, entry.provider) {
 					addSkill(s)
 				}
 			}
@@ -422,17 +474,18 @@ func discoverUnchecked(home, cwd string) DiscoveryResult {
 	}
 	if home != "" {
 		for _, entry := range []struct {
-			path   string
-			source string
+			path     string
+			source   string
+			provider string
 		}{
-			{filepath.Join(home, ".omp", "agent", "skills"), "user:~/.omp/agent/skills"},
-			{filepath.Join(home, ".claude", "skills"), "user:~/.claude/skills"},
-			{filepath.Join(home, ".agent", "skills"), "user:~/.agent/skills"},
-			{filepath.Join(home, ".agents", "skills"), "user:~/.agents/skills"},
-			{filepath.Join(home, ".codex", "skills"), "user:~/.codex/skills"},
-			{filepath.Join(home, ".opencode", "skills"), "user:~/.opencode/skills"},
+			{filepath.Join(home, ".omp", "agent", "skills"), "user:~/.omp/agent/skills", "native"},
+			{filepath.Join(home, ".claude", "skills"), "user:~/.claude/skills", "claude"},
+			{filepath.Join(home, ".agent", "skills"), "user:~/.agent/skills", "agents"},
+			{filepath.Join(home, ".agents", "skills"), "user:~/.agents/skills", "agents"},
+			{filepath.Join(home, ".codex", "skills"), "user:~/.codex/skills", "codex"},
+			{filepath.Join(home, ".opencode", "skills"), "user:~/.opencode/skills", "opencode"},
 		} {
-			for _, s := range scanSkillDir(entry.path, "", entry.source) {
+			for _, s := range scanSkillDir(entry.path, "", entry.source, entry.provider) {
 				addSkill(s)
 			}
 		}
@@ -1065,12 +1118,12 @@ func loadPluginSkills(p DiscoveredPlugin) []DiscoveredSkill {
 	}
 	var out []DiscoveredSkill
 	for _, dir := range skillDirs {
-		out = append(out, scanSkillDir(dir, p.Root, "plugin:"+p.Name)...)
+		out = append(out, scanSkillDir(dir, p.Root, "plugin:"+p.Name, sanitizeSkillNamespace(p.Name))...)
 	}
 	return out
 }
 
-func scanSkillDir(root, containRoot, source string) []DiscoveredSkill {
+func scanSkillDir(root, containRoot, source, provider string) []DiscoveredSkill {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil
@@ -1090,26 +1143,34 @@ func scanSkillDir(root, containRoot, source string) []DiscoveredSkill {
 		if isDir {
 			skillFile := filepath.Join(full, "SKILL.md")
 			if st, err := os.Stat(skillFile); err == nil && !st.IsDir() {
-				name, desc := parseSkillFrontmatter(skillFile, e.Name())
+				name, desc, fm, body := parseSkillFile(skillFile, e.Name())
 				out = append(out, DiscoveredSkill{
 					Name:        name,
+					RawName:     name,
 					Description: desc,
 					FilePath:    skillFile,
 					BaseDir:     full,
 					ContainRoot: containRoot,
 					Source:      source,
+					Provider:    provider,
+					Frontmatter: fm,
+					Body:        body,
 				})
 			}
 		} else if strings.HasSuffix(strings.ToLower(e.Name()), ".md") {
 			base := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
-			name, desc := parseSkillFrontmatter(full, base)
+			name, desc, fm, body := parseSkillFile(full, base)
 			out = append(out, DiscoveredSkill{
 				Name:        name,
+				RawName:     name,
 				Description: desc,
 				FilePath:    full,
 				BaseDir:     root,
 				ContainRoot: containRoot,
 				Source:      source,
+				Provider:    provider,
+				Frontmatter: fm,
+				Body:        body,
 			})
 		}
 	}
@@ -1117,20 +1178,23 @@ func scanSkillDir(root, containRoot, source string) []DiscoveredSkill {
 	return out
 }
 
-func parseSkillFrontmatter(filePath, fallbackName string) (name, desc string) {
+func parseSkillFile(filePath, fallbackName string) (name, desc string, fm map[string]string, body string) {
 	name = fallbackName
 	data, err := os.ReadFile(filePath)
 	if err != nil {
-		return name, ""
+		return name, "", nil, ""
 	}
 	text := string(data)
 	if !strings.HasPrefix(text, "---\n") && !strings.HasPrefix(text, "---\r\n") {
-		return name, ""
+		return name, "", nil, text
 	}
+	fm = map[string]string{}
 	lines := strings.Split(text, "\n")
+	endIdx := -1
 	for i := 1; i < len(lines); i++ {
 		line := strings.TrimRight(lines[i], "\r")
 		if strings.TrimSpace(line) == "---" {
+			endIdx = i
 			break
 		}
 		k, v, ok := strings.Cut(line, ":")
@@ -1139,6 +1203,9 @@ func parseSkillFrontmatter(filePath, fallbackName string) (name, desc string) {
 		}
 		key := strings.TrimSpace(k)
 		val := strings.Trim(strings.TrimSpace(v), `"'`)
+		if key != "" {
+			fm[key] = val
+		}
 		switch key {
 		case "name":
 			if val != "" {
@@ -1148,7 +1215,59 @@ func parseSkillFrontmatter(filePath, fallbackName string) (name, desc string) {
 			desc = val
 		}
 	}
-	return name, desc
+	if endIdx >= 0 && endIdx+1 < len(lines) {
+		body = strings.Join(lines[endIdx+1:], "\n")
+	}
+	return name, desc, fm, body
+}
+
+func mapsEqualString(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if bv, ok := b[k]; !ok || bv != v {
+			return false
+		}
+	}
+	return true
+}
+
+func sanitizeSkillNamespace(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		return "custom"
+	}
+	return out
+}
+
+func skillNamespaceFromSource(source string) string {
+	if strings.HasPrefix(source, "plugin:") {
+		return sanitizeSkillNamespace(strings.TrimPrefix(source, "plugin:"))
+	}
+	lower := strings.ToLower(source)
+	switch {
+	case strings.Contains(lower, ".claude"):
+		return "claude"
+	case strings.Contains(lower, ".codex"):
+		return "codex"
+	case strings.Contains(lower, ".opencode"):
+		return "opencode"
+	case strings.Contains(lower, ".agent"):
+		return "agents"
+	case strings.Contains(lower, ".omp"):
+		return "native"
+	default:
+		return "custom"
+	}
 }
 
 func resolvePluginPath(pluginRoot, rel string) string {

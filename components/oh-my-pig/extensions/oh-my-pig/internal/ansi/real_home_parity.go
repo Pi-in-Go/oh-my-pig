@@ -3,7 +3,6 @@ package ansi
 import (
 	"path/filepath"
 	"strings"
-	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 )
@@ -188,27 +187,4 @@ func (s *chromeState) updateTerminalTitle(ctx sdk.Context) {
 	s.lastTerminalTitle = title
 	s.mu.Unlock()
 	ctx.SetTitle(title)
-}
-
-// schedulePostBindTitleReapply re-sends omp's terminal title after
-// session_start returns, because PiG's interactive_rebind.go:192 calls
-// m.updateTerminalTitle() ("pig - <dir>") immediately after session_start.
-func (s *chromeState) schedulePostBindTitleReapply(ctx sdk.Context) {
-	var zero sdk.Context
-	if s == nil || ctx == zero || !ctx.HasUI() {
-		return
-	}
-	go func() {
-		for _, delay := range []time.Duration{50 * time.Millisecond, 250 * time.Millisecond} {
-			time.Sleep(delay)
-			s.mu.Lock()
-			closed := s.closed
-			s.lastTerminalTitle = ""
-			s.mu.Unlock()
-			if closed {
-				return
-			}
-			s.updateTerminalTitle(ctx)
-		}
-	}()
 }

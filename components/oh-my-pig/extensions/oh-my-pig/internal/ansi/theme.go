@@ -160,10 +160,67 @@ func useTitaniumPalette(t sdk.UITheme) bool {
 	if t.Appearance() == "light" {
 		return false
 	}
-	if strings.EqualFold(t.Name, "light") {
-		return false
+	name := strings.ToLower(strings.TrimSpace(t.Name))
+	if name == "" || name == "titanium" || name == "dark" {
+		return true
 	}
-	return true
+	return false
+}
+
+// extraColorFgAnsi resolves a token from theme.ExtraColors() to an ANSI
+// foreground SGR sequence in the theme's color mode.
+func extraColorFgAnsi(extra map[string]sdk.Color, token, mode string) (string, bool) {
+	if len(extra) == 0 {
+		return "", false
+	}
+	c, ok := extra[token]
+	if !ok || c == nil {
+		return "", false
+	}
+	return tui.ForegroundAnsi(sdkToTUIColor(c), tui.TerminalColorMode(mode)), true
+}
+
+// extraColorBgAnsi resolves a token from theme.ExtraColors() to an ANSI
+// background SGR sequence in the theme's color mode.
+func extraColorBgAnsi(extra map[string]sdk.Color, token, mode string) (string, bool) {
+	if len(extra) == 0 {
+		return "", false
+	}
+	c, ok := extra[token]
+	if !ok || c == nil {
+		return "", false
+	}
+	return tui.BackgroundAnsi(sdkToTUIColor(c), tui.TerminalColorMode(mode)), true
+}
+
+func sdkToTUIColor(c sdk.Color) tui.Color {
+	switch v := c.(type) {
+	case sdk.IndexedColor:
+		return tui.IndexedColor{Index: v.Index}
+	case sdk.RgbColorValue:
+		return tui.RgbColorValue{R: v.R, G: v.G, B: v.B}
+	case sdk.OklchColorValue:
+		return tui.OklchColorValue{L: v.L, C: v.C, H: v.H}
+	default:
+		return nil
+	}
+}
+
+// themeTokenRGB extracts an RGB triplet for token from theme.Colors() or
+// theme.ExtraColors() when available.
+func themeTokenRGB(t sdk.UITheme, token string) (rgbTriplet, bool) {
+	lookup := func(m map[string]sdk.Color) (rgbTriplet, bool) {
+		if c, ok := m[token]; ok && c != nil {
+			if rgb, ok := c.(sdk.RgbColorValue); ok {
+				return rgbTriplet{r: uint8(math.Round(rgb.R)), g: uint8(math.Round(rgb.G)), b: uint8(math.Round(rgb.B))}, true
+			}
+		}
+		return rgbTriplet{}, false
+	}
+	if rgb, ok := lookup(t.Colors()); ok {
+		return rgb, true
+	}
+	return lookup(t.ExtraColors())
 }
 
 func rgbFgAnsi(c rgbTriplet, mode string) string {

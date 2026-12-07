@@ -406,6 +406,24 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 		Description: "Open this session's trace in the stats dashboard",
 		Handler:     m.handleTraceCommand,
 	})
+	// Bundled prompt templates matching upstream omp 19.4.7 slash list tail:
+	// green, review, annotate, init.
+	e.RegisterCommand("green", sdk.CommandOptions{
+		Description: "Generate a prompt to iterate on CI failures until the branch is green (bundled)",
+		Handler:     m.handleGreenCommand,
+	})
+	e.RegisterCommand("review", sdk.CommandOptions{
+		Description: "Launch interactive code review (bundled)",
+		Handler:     m.handleReviewCommand,
+	})
+	e.RegisterCommand("annotate", sdk.CommandOptions{
+		Description: "Annotate a diff or text from a file, prompt, latest reply, or session (bundled)",
+		Handler:     m.handleAnnotateCommand,
+	})
+	e.RegisterCommand("init", sdk.CommandOptions{
+		Description: "Generate AGENTS.md for current codebase",
+		Handler:     m.handleInitCommand,
+	})
 
 	// Keybindings matching omp 19.4.7 app-keybindings.ts:
 	// - `ctrl+r` opens history search (Global: true suppresses the non-reserved
@@ -469,7 +487,14 @@ func staticSubcommandCompletions(items []sdk.AutocompleteItem) sdk.ArgumentCompl
 		lower := strings.ToLower(prefix)
 		var out []sdk.AutocompleteItem
 		for _, item := range items {
-			if strings.HasPrefix(strings.ToLower(item.Label), lower) {
+			labelLower := strings.ToLower(item.Label)
+			if labelLower == lower && lower != "" {
+				// Already typed the complete subcommand token: suppress popup so
+				// pressing Enter dispatches the command immediately instead of
+				// merely accepting the completion.
+				continue
+			}
+			if strings.HasPrefix(labelLower, lower) {
 				out = append(out, item)
 			}
 		}

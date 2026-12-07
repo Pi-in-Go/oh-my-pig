@@ -108,12 +108,15 @@ func TestCommandsParity_SamplingAndScheduleAndMarketplace(t *testing.T) {
 
 func TestSearchSkillRegistryClient(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/skills" || r.URL.Query().Get("q") != "git" {
+		if r.URL.Path != "/api/v1/search" || r.URL.Query().Get("q") != "git" {
 			http.NotFound(w, r)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"skills": []map[string]any{
+			"total":   1,
+			"page":    1,
+			"perPage": 20,
+			"hits": []map[string]any{
 				{"scope": "omp", "name": "git-review", "version": "1.2.0", "description": "Code review helper"},
 			},
 		})

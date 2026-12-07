@@ -23,38 +23,33 @@ func TestMentionPickerTabsAndScopes(t *testing.T) {
 	}
 	wrapped := WrapProvider(base, nil)
 
-	// Bare `@` returns the category tab bar followed by file matches.
+	// Bare `@` returns file matches (the tab bar is painted as a non-scrolling
+	// header above the list by ompBandEditor).
 	sugg, err := wrapped.GetSuggestions(sdk.Context{}, []string{"@"}, 0, 1, false)
 	if err != nil || sugg == nil {
 		t.Fatalf("expected mention suggestions for @, got sugg=%v err=%v", sugg, err)
 	}
-	if len(sugg.Items) < 2 {
-		t.Fatalf("expected tab row + file item, got %+v", sugg.Items)
+	if len(sugg.Items) < 1 {
+		t.Fatalf("expected file item, got %+v", sugg.Items)
 	}
-	wantTabs := "Files  ✦ Models  ≡ Chat  ⎇ Git  ⌁ MCP  ⇢ SSH  🔒 Secrets"
-	if sugg.Items[0].Icon != "·" || sugg.Items[0].Label != wantTabs {
-		t.Fatalf("tab bar = (icon=%q, label=%q), want (icon=%q, label=%q)", sugg.Items[0].Icon, sugg.Items[0].Label, "·", wantTabs)
-	}
-	if sugg.Items[1].Label != "notes.txt" || sugg.Items[1].Icon != "·" {
-		t.Fatalf("file item = %+v, want notes.txt with · icon", sugg.Items[1])
+	if sugg.Items[0].Label != "notes.txt" || sugg.Items[0].Icon != "·" {
+		t.Fatalf("file item = %+v, want notes.txt with · icon", sugg.Items[0])
 	}
 
 	// Empty scope (e.g. `@s:` with no secrets) shows "No matching mentions".
 	emptySugg, err := wrapped.GetSuggestions(sdk.Context{}, []string{"@s:"}, 0, 3, false)
-	if err != nil || emptySugg == nil || len(emptySugg.Items) != 2 {
-		t.Fatalf("expected tab row + empty row for @s:, got %+v err=%v", emptySugg, err)
+	if err != nil || emptySugg == nil || len(emptySugg.Items) != 1 {
+		t.Fatalf("expected empty row for @s:, got %+v err=%v", emptySugg, err)
 	}
-	if emptySugg.Items[1].Label != "No matching mentions" {
-		t.Fatalf("empty row = %q, want %q", emptySugg.Items[1].Label, "No matching mentions")
+	if emptySugg.Items[0].Label != "No matching mentions" {
+		t.Fatalf("empty row = %q, want %q", emptySugg.Items[0].Label, "No matching mentions")
 	}
 
-	// Accepting the tab header row cycles scope `@` -> `@m:`.
-	comp, err := wrapped.ApplyCompletion(sdk.Context{}, []string{"@"}, 0, 1, sugg.Items[0], "@")
-	if err != nil {
-		t.Fatalf("ApplyCompletion tab row err: %v", err)
-	}
-	if len(comp.Lines) != 1 || comp.Lines[0] != "@m:" {
-		t.Fatalf("cycled scope = %q, want %q", comp.Lines, "@m:")
+	// formatMentionTabBar formats the category scope bar.
+	tabIcon, tabLabel := formatMentionTabBar("files")
+	wantTabs := "Files  ✦ Models  ≡ Chat  ⎇ Git  ⌁ MCP  ⇢ SSH  🔒 Secrets"
+	if tabIcon != "·" || tabLabel != wantTabs {
+		t.Fatalf("tab bar = (icon=%q, label=%q), want (icon=%q, label=%q)", tabIcon, tabLabel, "·", wantTabs)
 	}
 }
 
