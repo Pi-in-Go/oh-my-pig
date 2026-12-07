@@ -903,7 +903,7 @@ func (o *agentHubOverlay) Render(width int) []string {
 		out = append(out, overlayBoxRow(o.theme, width, r))
 	}
 	out = append(out, overlayBoxRule(o.theme, width))
-	out = append(out, overlayBoxRow(o.theme, width, ansi.Fg(o.theme, "dim", "1:agents  j/k:select  ⏎:transcript  ␣:follow  f:filter  s:scope  /:search  ⎋:close")))
+	out = append(out, overlayBoxRow(o.theme, width, ansi.Fg(o.theme, "dim", truncateVisibleEllipsis("1:agents  j/k:select  ⏎:transcript  ␣:follow  f:filter  s:scope  /:search  ⎋:close", width-4))))
 	out = append(out, tui.CursorMarker+overlayBoxBottom(o.theme, width))
 	return out
 }

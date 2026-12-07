@@ -568,7 +568,7 @@ func (m *manager) handleSkillsCommand(ctx sdk.Context, args string) error {
 			}
 		}
 		if len(lines) == 0 {
-			notifyInfo(ctx, "No skills installed.")
+			notifyInfo(ctx, "No registry skills installed.")
 		} else {
 			notifyInfo(ctx, "Installed skills:\n"+strings.Join(lines, "\n"))
 		}

@@ -70,6 +70,10 @@ func Add(sessionID string, j Job) {
 	go func() {
 		<-j.Done()
 		mu.Lock()
+		if bySession[sessionID][j.ID()] != j {
+			mu.Unlock()
+			return
+		}
 		fns := make([]Listener, 0, len(listeners))
 		for _, fn := range listeners {
 			fns = append(fns, fn)

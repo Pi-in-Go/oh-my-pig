@@ -544,7 +544,7 @@ func newChangelogOverlay(theme sdk.UITheme, title, bodyText string) *reportOverl
 }
 
 func wrapPlainLine(line string, width int) []string {
-	if width <= 4 || len(line) <= width {
+	if width <= 4 || tui.VisibleWidth(line) <= width {
 		return []string{line}
 	}
 	// Preserve leading "- " list continuation indent.
@@ -559,7 +559,7 @@ func wrapPlainLine(line string, width int) []string {
 	var out []string
 	cur := words[0]
 	for _, w := range words[1:] {
-		if len(cur)+1+len(w) <= width {
+		if tui.VisibleWidth(cur)+1+tui.VisibleWidth(w) <= width {
 			cur += " " + w
 		} else {
 			out = append(out, cur)
