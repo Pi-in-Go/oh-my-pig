@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -144,19 +145,99 @@ func (m *manager) handleContextCommand(ctx sdk.Context, _ string) error {
 			return nil
 		}
 	}
-
 	usedPct := int(math.Round(float64(used) / float64(window) * 100))
-	lines := []string{
-		fmt.Sprintf("Context window: %d tokens (%d%% used)", window, usedPct),
+	type ctxItem struct {
+		label   string
+		tokens  int
+		content string
 	}
 	type cat struct {
 		label  string
 		tokens int
+		items  []ctxItem
+	}
+	var sysItems, toolItems, msgItems []ctxItem
+	if sp, err := ctx.GetSystemPrompt(); err == nil && sp != "" {
+		sysItems = append(sysItems, ctxItem{label: "System prompt", tokens: sysTokens, content: sp})
+	}
+	if allTools, err := ctx.GetAllTools(); err == nil {
+		active, _ := ctx.GetActiveTools()
+		advertised := toolcmd.AdvertisedTools(ctx, active)
+		activeSet := make(map[string]bool, len(advertised))
+		for _, a := range advertised {
+			activeSet[a] = true
+		}
+		for _, t := range allTools {
+			if len(active) > 0 && !activeSet[t.Name] {
+				continue
+			}
+			toks := estimateStringTokens(t.Name) + estimateStringTokens(t.Description) + estimateStringTokens(string(t.Parameters))
+			toolItems = append(toolItems, ctxItem{label: t.Name, tokens: toks, content: t.Description + "\n" + string(t.Parameters)})
+		}
+	}
+	if branch, err := ctx.GetBranch(); err == nil {
+		for i, e := range branch {
+			toks := estimateStringTokens(e.Content) + estimateStringTokens(e.Thinking)
+			for _, tc := range e.ToolCalls {
+				toks += estimateStringTokens(tc.Name) + estimateStringTokens(tc.Args)
+			}
+			if toks <= 0 {
+				continue
+			}
+			lbl := fmt.Sprintf("#%d %s: %s", i+1, e.Role, firstNonEmptyLine(e.Content, 48))
+			msgItems = append(msgItems, ctxItem{label: lbl, tokens: toks, content: e.Content})
+		}
 	}
 	cats := []cat{
-		{"System prompt", sysTokens},
-		{"System tools", toolsTokens},
-		{"Messages", msgTokens},
+		{"System prompt", sysTokens, sysItems},
+		{"System tools", toolsTokens, toolItems},
+		{"Messages", msgTokens, msgItems},
+	}
+	if ctx.HasUI() && ctx.Mode() == "tui" {
+		// Interactive category drill-down -> entry viewer loop for terminal TUI
+		// (matching omp context-viewer overview -> category -> entry navigation).
+		title := fmt.Sprintf("Context (%d%% · %d / %d tokens)", usedPct, used, window)
+		var opts []string
+		var catByOpt []cat
+		for _, c := range cats {
+			if c.tokens <= 0 {
+				continue
+			}
+			frac := float64(c.tokens) / float64(window)
+			opts = append(opts, fmt.Sprintf("%-16s %s  %d tokens (%d items)", c.label, renderASCIIBar(frac, 18), c.tokens, len(c.items)))
+			catByOpt = append(catByOpt, c)
+		}
+		if len(opts) > 0 {
+			pickedVal, ok, err := ctx.Select(title, opts)
+			if err == nil && ok {
+				pickedStr, _ := pickedVal.(string)
+				if catIdx := slices.Index(opts, pickedStr); catIdx >= 0 && catIdx < len(catByOpt) {
+					chosenCat := catByOpt[catIdx]
+					if len(chosenCat.items) > 0 {
+						itemOpts := make([]string, len(chosenCat.items))
+						for i, it := range chosenCat.items {
+							itemOpts[i] = fmt.Sprintf("%-40s  %d tokens", firstNonEmptyLine(it.label, 40), it.tokens)
+						}
+						entryVal, ok2, err2 := ctx.Select(fmt.Sprintf("%s (%d tokens)", chosenCat.label, chosenCat.tokens), itemOpts)
+						if err2 == nil && ok2 {
+							entryStr, _ := entryVal.(string)
+							if entryIdx := slices.Index(itemOpts, entryStr); entryIdx >= 0 && entryIdx < len(chosenCat.items) {
+								it := chosenCat.items[entryIdx]
+								preview := it.content
+								if len(preview) > 1200 {
+									preview = preview[:1200] + "\n…"
+								}
+								notifyInfo(ctx, fmt.Sprintf("Context window: %d tokens (%d%% used)\n%s (%d tokens)\n%s", window, usedPct, it.label, it.tokens, preview))
+								return nil
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	lines := []string{
+		fmt.Sprintf("Context window: %d tokens (%d%% used)", window, usedPct),
 	}
 	for _, c := range cats {
 		if c.tokens <= 0 {

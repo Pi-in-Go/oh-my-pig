@@ -406,6 +406,14 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 		Description: "Open this session's trace in the stats dashboard",
 		Handler:     m.handleTraceCommand,
 	})
+	e.RegisterCommand("live", sdk.CommandOptions{
+		Description: "Start Codex-backed realtime voice mode",
+		Handler:     m.handleLiveCommand,
+	})
+	e.RegisterCommand("record", sdk.CommandOptions{
+		Description: "Start or stop recording this screen to a replayable file (omp play)",
+		Handler:     m.handleRecordCommand,
+	})
 	// Bundled prompt templates matching upstream omp 19.4.7 slash list tail:
 	// green, review, annotate, init.
 	e.RegisterCommand("green", sdk.CommandOptions{

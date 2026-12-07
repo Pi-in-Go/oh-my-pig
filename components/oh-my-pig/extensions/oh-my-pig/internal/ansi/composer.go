@@ -734,11 +734,34 @@ func RenderStatusTop(theme sdk.UITheme, d StatusLineData, attachment string, wid
 //     everything except border chrome to the embedded `*sdk.Editor`.
 type ompBandEditor struct {
 	*sdk.Editor
-	ctx sdk.Context
+	ctx        sdk.Context
+	maxVisRows int
 }
 
 func newOmpBandEditor(base *sdk.Editor, ctx sdk.Context) *ompBandEditor {
-	return &ompBandEditor{Editor: base, ctx: ctx}
+	return &ompBandEditor{Editor: base, ctx: ctx, maxVisRows: 10}
+}
+
+// HandleInput switches the host editor's autocomplete row limit to 9 before `@`
+// mention suggestions are built (so the 1-row category tab header + 9 list rows
+// = 10 rows total with an exact 9-row scrollbar thumb) and restores 10 for `/`
+// and other triggers.
+func (e *ompBandEditor) HandleInput(data string) error {
+	switch data {
+	case "@":
+		if e.maxVisRows != 9 {
+			if err := e.Editor.SetAutocompleteMaxVisible(9); err == nil {
+				e.maxVisRows = 9
+			}
+		}
+	case "/":
+		if e.maxVisRows != 10 {
+			if err := e.Editor.SetAutocompleteMaxVisible(10); err == nil {
+				e.maxVisRows = 10
+			}
+		}
+	}
+	return e.Editor.HandleInput(data)
 }
 
 // EmbedWorkingStatus lets ompBandEditor receive live working and auto-retry
@@ -947,20 +970,6 @@ func renderMentionTabHeader(theme sdk.UITheme, width int) string {
 	return clampRow(" "+p.fg("dim", tabs), width)
 }
 
-// mentionPopupWindow cuts the host's popup rows down to rows, keeping the
-// selected row (the one led by the `❯` cursor) inside the window.
-func mentionPopupWindow(popup []string, rows int) []string {
-	if len(popup) <= rows {
-		return popup
-	}
-	for i := rows; i < len(popup); i++ {
-		if strings.HasPrefix(strings.TrimLeft(StripANSI(popup[i]), " "), "❯") {
-			return popup[i+1-rows : i+1]
-		}
-	}
-	return popup[:rows]
-}
-
 // Render transforms PiG's stock editor rows into omp's unboxed `╰─ ` prompt.
 func (e *ompBandEditor) Render(width int) ([]string, error) {
 	const gutterWidth = 3 // "╰─ "
@@ -988,9 +997,8 @@ func (e *ompBandEditor) Render(width int) ([]string, error) {
 		}
 		if mentionMode {
 			// Prepend the category tab bar outside the SelectList scroll region
-			// (no scrollbar): 9 list rows, 10 rows total with the header, as in
-			// omp 19.4.7.
-			popup = mentionPopupWindow(popup, 9)
+			// (no scrollbar): 9 list rows (via SetAutocompleteMaxVisible(9)),
+			// 10 rows total with the header, as in omp 19.4.7.
 			header := renderMentionTabHeader(e.ctx.UITheme(), popupW)
 			popup = append([]string{header}, popup...)
 		}

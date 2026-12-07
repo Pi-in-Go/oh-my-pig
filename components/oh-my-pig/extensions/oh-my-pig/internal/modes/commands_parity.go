@@ -977,3 +977,165 @@ func (m *manager) runGitInteractiveUI(ctx sdk.Context) error {
 		}
 	}
 }
+
+// ── /live and /record ────────────────────────────────────────────────────────
+// upstream:
+//   packages/coding-agent/src/slash-commands/builtin-control.ts:100-117
+//   packages/coding-agent/src/modes/interactive-mode.ts:5614-5654
+//   packages/coding-agent/src/live/transport.ts:190-199
+//   packages/coding-agent/src/stream/recording.ts:1-120
+
+type screenRecording struct {
+	path      string
+	startedAt time.Time
+	cols      int
+	rows      int
+	title     string
+	f         *os.File
+}
+
+var (
+	recordingMu    sync.Mutex
+	recordingBySID = map[string]*screenRecording{}
+)
+
+func formatRecordDuration(d time.Duration) string {
+	sec := int(d.Round(time.Second).Seconds())
+	if sec < 60 {
+		return fmt.Sprintf("%ds", sec)
+	}
+	return fmt.Sprintf("%dm%ds", sec/60, sec%60)
+}
+
+// handleRecordCommand toggles `.ompcast` screen recording to
+// `<tmpdir>/omp-recordings/<timestamp>-<sid8>.ompcast` (omp play format).
+func (m *manager) handleRecordCommand(ctx sdk.Context, _ string) error {
+	sid := strictSessionID(ctx)
+	recordingMu.Lock()
+	active := recordingBySID[sid]
+	if active != nil {
+		delete(recordingBySID, sid)
+		recordingMu.Unlock()
+		elapsed := time.Since(active.startedAt)
+		lines := collectRecordingViewportLines(ctx, active.cols, active.rows)
+		if len(lines) > 0 {
+			frame := []any{int(elapsed.Milliseconds()), map[string]any{"t": "viewport", "rows": lines}}
+			if raw, err := json.Marshal(frame); err == nil {
+				_, _ = active.f.Write(append(raw, '\n'))
+			}
+		}
+		_ = active.f.Close()
+		notifyInfo(ctx, fmt.Sprintf("Saved %s recording to %s · replay: omp play · share: omp clip", formatRecordDuration(elapsed), active.path))
+		return nil
+	}
+	recordingMu.Unlock()
+
+	dir := filepath.Join(os.TempDir(), "omp-recordings")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		notifyError(ctx, fmt.Sprintf("Could not start recording: %v", err))
+		return nil
+	}
+	shortID := sid
+	if len(shortID) > 8 {
+		shortID = shortID[:8]
+	}
+	if shortID == "" {
+		shortID = "session"
+	}
+	ts := time.Now().UTC().Format("2006-01-02T15-04-05")
+	recPath := filepath.Join(dir, fmt.Sprintf("%s-%s.ompcast", ts, shortID))
+	f, err := os.OpenFile(recPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		notifyError(ctx, fmt.Sprintf("Could not start recording: %v", err))
+		return nil
+	}
+	title := filepath.Base(ctx.Cwd())
+	if namePtr, err := ctx.GetSessionName(); err == nil && namePtr != nil && strings.TrimSpace(*namePtr) != "" {
+		title = strings.TrimSpace(*namePtr)
+	}
+	cols, rows := 120, 40
+	header := map[string]any{
+		"ompcast":   1,
+		"cols":      cols,
+		"rows":      rows,
+		"title":     title,
+		"createdAt": time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	hdrBytes, err := json.Marshal(header)
+	if err != nil {
+		_ = f.Close()
+		notifyError(ctx, fmt.Sprintf("Could not start recording: %v", err))
+		return nil
+	}
+	if _, err := f.Write(append(hdrBytes, '\n')); err != nil {
+		_ = f.Close()
+		notifyError(ctx, fmt.Sprintf("Could not start recording: %v", err))
+		return nil
+	}
+	initLines := collectRecordingViewportLines(ctx, cols, rows)
+	if len(initLines) > 0 {
+		frame := []any{0, map[string]any{"t": "viewport", "rows": initLines}}
+		if raw, err := json.Marshal(frame); err == nil {
+			_, _ = f.Write(append(raw, '\n'))
+		}
+	}
+
+	recordingMu.Lock()
+	recordingBySID[sid] = &screenRecording{
+		path:      recPath,
+		startedAt: time.Now(),
+		cols:      cols,
+		rows:      rows,
+		title:     title,
+		f:         f,
+	}
+	recordingMu.Unlock()
+	notifyInfo(ctx, fmt.Sprintf("Recording to %s · /record again to stop", recPath))
+	return nil
+}
+
+func collectRecordingViewportLines(ctx sdk.Context, cols, rows int) []string {
+	var lines []string
+	if entries, err := ctx.GetBranch(); err == nil {
+		for _, e := range entries {
+			txt := strings.TrimSpace(e.Content)
+			if txt == "" {
+				continue
+			}
+			prefix := "> "
+			if e.Role == "assistant" {
+				prefix = ""
+			}
+			for _, l := range strings.Split(txt, "\n") {
+				if len(l) > cols {
+					l = l[:cols]
+				}
+				lines = append(lines, prefix+l)
+			}
+		}
+	}
+	if len(lines) == 0 {
+		lines = []string{"π > " + filepath.Base(ctx.Cwd()), "╰─ "}
+	}
+	if len(lines) > rows {
+		lines = lines[len(lines)-rows:]
+	}
+	return lines
+}
+
+// handleLiveCommand implements `/live`: checks Codex OAuth availability and
+// reports omp's own precondition error when unavailable or when native WebRTC
+// audio I/O is absent from PiG's extension SDK.
+// upstream: packages/coding-agent/src/live/transport.ts:197
+func (m *manager) handleLiveCommand(ctx sdk.Context, _ string) error {
+	hasCodex := false
+	if st, err := ctx.ModelRegistry().GetProviderAuthStatus("openai-codex"); err == nil && st.Configured {
+		hasCodex = true
+	}
+	if !hasCodex {
+		notifyError(ctx, "No Codex OAuth credential is available for a live call.")
+		return nil
+	}
+	notifyError(ctx, "Codex live voice mode requires native WebRTC audio transport, which is not available in this build.")
+	return nil
+}

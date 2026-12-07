@@ -2,10 +2,8 @@ package ohmypig
 
 import (
 	"context"
-	"encoding/json"
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"math"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -756,24 +754,16 @@ func wireSlashUI() {
 			return running, recent, true
 		},
 		ModelPresetCount: func(ctx sdk.Context) (int, bool) {
-			dir := strings.TrimSpace(settings.AgentDirForContext(ctx))
-			if dir == "" {
-				return 0, true
-			}
-			data, err := os.ReadFile(filepath.Join(dir, "model-presets.json"))
-			if err != nil {
-				if os.IsNotExist(err) {
-					return 0, true
+			// Upstream omp stores model presets in `config.yml` under the
+			// `modelPresets` setting (packages/coding-agent/src/config/model-presets.ts:94),
+			// not in PiG's `model-presets.json`. Read `modelPresets` from settings
+			// so equal-state runs with the same HOME report the exact same count.
+			if raw := settings.Any(ctx, "modelPresets"); raw != nil {
+				if m, ok := raw.(map[string]any); ok {
+					return len(m), true
 				}
-				return 0, false
 			}
-			var st struct {
-				Presets map[string]any `json:"presets"`
-			}
-			if err := json.Unmarshal(data, &st); err != nil {
-				return 0, false
-			}
-			return len(st.Presets), true
+			return 0, true
 		},
 		SkillCount: func(ctx sdk.Context) int {
 			// Merge host-loaded skills and ompdropin-discovered skills using

@@ -1695,38 +1695,3 @@ func TestOmpParity_SessionAccentAndAutoTitle(t *testing.T) {
 		t.Errorf("expected concrete task prompt not to be low-signal")
 	}
 }
-
-// The `@` popup shows 9 of the host's 10 rows; the row under the cursor must
-// stay among them when the cursor reaches the last host row.
-func TestMentionPopupWindowKeepsSelectedRow(t *testing.T) {
-	rows := func(selected int) []string {
-		out := make([]string, 10)
-		for i := range out {
-			lead := "  "
-			if i == selected {
-				lead = "\x1b[38;2;1;2;3m❯\x1b[39m "
-			}
-			out[i] = lead + "▸ dir" + string(rune('a'+i)) + "/"
-		}
-		return out
-	}
-	for _, tc := range []struct{ selected, first int }{{0, 0}, {5, 0}, {8, 0}, {9, 1}} {
-		got := mentionPopupWindow(rows(tc.selected), 9)
-		if len(got) != 9 {
-			t.Fatalf("selected %d: %d rows, want 9", tc.selected, len(got))
-		}
-		if want := "dir" + string(rune('a'+tc.first)) + "/"; !strings.Contains(got[0], want) {
-			t.Errorf("selected %d: first row %q, want it to hold %q", tc.selected, got[0], want)
-		}
-		found := false
-		for _, row := range got {
-			found = found || strings.Contains(row, "❯")
-		}
-		if !found {
-			t.Errorf("selected %d: the selected row was cut", tc.selected)
-		}
-	}
-	if short := rows(2)[:4]; len(mentionPopupWindow(short, 9)) != 4 {
-		t.Errorf("a popup shorter than the window must be left alone")
-	}
-}

@@ -347,7 +347,12 @@ func rankSlashCommandsWithUsage(entries []candidateEntry, lowerPrefix string, us
 		if ranked[i].score != ranked[j].score {
 			return ranked[i].score > ranked[j].score
 		}
-		if ranked[i].usage != ranked[j].usage {
+		// Upstream omp breaks ties by command_usage frecency only when
+		// browsing bare `/` (empty prefix); for typed prefixes like `/mo`,
+		// equal-score commands keep registry order so `wt` (desc prefix "Move..."
+		// -> score 40) stays ahead of `goal` (desc substring "mode" -> score 30)
+		// and `goal` doesn't jump ahead of equal-score earlier commands.
+		if lowerPrefix == "" && ranked[i].usage != ranked[j].usage {
 			return ranked[i].usage > ranked[j].usage
 		}
 		return false
