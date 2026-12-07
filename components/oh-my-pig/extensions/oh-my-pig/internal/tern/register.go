@@ -174,12 +174,22 @@ func registerWithOptions(e *sdk.Extension, opts registerOptions) {
 		return nil, nil
 	})
 
-	e.OnEvent(sdk.EventUIPromptStart, func(ctx sdk.Context, _ map[string]any) (any, error) {
+	e.OnEvent(sdk.EventUIPromptStart, func(ctx sdk.Context, data map[string]any) (any, error) {
+		// Match omp's `extension-ui-controller.ts:1876` + `run-status.ts`:
+		// only blocking prompts (`select`, `confirm`, `input`, `editor`) flip
+		// the title to `!` attention; `custom` overlays (like `/tools`,
+		// `/context`, `/models`) stay `>` unless they explicitly opt in.
+		if kind, _ := data["kind"].(string); kind == "custom" {
+			return nil, nil
+		}
 		titles.HoldBlocked(ctx)
 		return nil, nil
 	})
 
-	e.OnEvent(sdk.EventUIPromptEnd, func(ctx sdk.Context, _ map[string]any) (any, error) {
+	e.OnEvent(sdk.EventUIPromptEnd, func(ctx sdk.Context, data map[string]any) (any, error) {
+		if kind, _ := data["kind"].(string); kind == "custom" {
+			return nil, nil
+		}
 		titles.ReleaseBlocked(ctx)
 		return nil, nil
 	})

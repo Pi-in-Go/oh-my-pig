@@ -765,6 +765,18 @@ func wireSlashUI() {
 			}
 			return 0, true
 		},
+		ToolCounts: func(ctx sdk.Context) (active, all int, ok bool) {
+			aList, errA := ctx.GetActiveTools()
+			tList, errT := ctx.GetAllTools()
+			if errA != nil && errT != nil {
+				return 0, 0, false
+			}
+			// Upstream omp's getActiveToolNames() excludes tools mounted as bash
+			// commands (`ast_edit`, `debug`, `lsp`), so /force and /tools report
+			// the advertised top-level tool count (12 in omp's default session).
+			adv := toolcmd.AdvertisedTools(ctx, aList)
+			return len(adv), len(tList), true
+		},
 		SkillCount: func(ctx sdk.Context) int {
 			// Merge host-loaded skills and ompdropin-discovered skills using
 			// upstream omp 19.4.7's collision rule: deduplicate by canonical

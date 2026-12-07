@@ -1398,8 +1398,8 @@ func TestRemainingSlashCommands(t *testing.T) {
 	if _, errMsg := h.callCommand("rewind", ""); errMsg != "" || len(h.callsTo("navigateTree")) != 1 {
 		t.Fatalf("/rewind failed: err=%q", errMsg)
 	}
-	if _, errMsg := h.callCommand("tools", ""); errMsg != "" || !strings.Contains(h.lastNotify(), "| `read` |") {
-		t.Fatalf("/tools failed: err=%q notify=%q", errMsg, h.lastNotify())
+	if _, errMsg := h.callCommand("tools", ""); errMsg != "" || len(h.callsTo("ui.custom")) == 0 {
+		t.Fatalf("/tools failed to open overlay: err=%q calls=%d", errMsg, len(h.callsTo("ui.custom")))
 	}
 	if _, errMsg := h.callCommand("effort", "low"); errMsg != "" || !strings.Contains(h.lastNotify(), "Thinking set to low.") {
 		t.Fatalf("/effort failed: err=%q notify=%q", errMsg, h.lastNotify())
@@ -1574,17 +1574,20 @@ func TestForceToolsContextWithMountedCommands(t *testing.T) {
 
 	// 2. `/tools` marks only top-level advertised tools with `*`, mounted/inactive with `-`,
 	//    and appends `~ <name>` lines for each mounted command.
-	if _, errMsg := h.callCommand("tools", ""); errMsg != "" {
-		t.Fatalf("/tools failed: %s", errMsg)
+	if _, errMsg := h.callCommand("tools", ""); errMsg != "" || len(h.callsTo("ui.custom")) == 0 {
+		t.Fatalf("/tools failed to open overlay: err=%s calls=%d", errMsg, len(h.callsTo("ui.custom")))
 	}
-	toolsOut := h.lastNotify()
+	toolsOut := BuildToolsMarkdown(
+		[]sdk.ToolInfo{{Name: "read", Description: "read files"}, {Name: "bash", Description: "run shell"}, {Name: "grep", Description: "search text"}},
+		[]toolcmd.CommandEntry{{Name: "lsp", Summary: "LSP"}, {Name: "debug", Summary: "DAP"}},
+	)
 	for _, want := range []string{"| Tool | Description |", "| `read` |", "| `bash` |", "| `grep` |", "| `lsp` |", "| `debug` |"} {
 		if !strings.Contains(toolsOut, want) {
-			t.Fatalf("/tools missing %q in:\n%s", want, toolsOut)
+			t.Fatalf("BuildToolsMarkdown missing %q in:\n%s", want, toolsOut)
 		}
 	}
 	if strings.Contains(toolsOut, "| `write` |") {
-		t.Fatalf("/tools must not list inactive tool write in interactive table:\n%s", toolsOut)
+		t.Fatalf("BuildToolsMarkdown must not list inactive tool write:\n%s", toolsOut)
 	}
 
 	// 3. `/context` sums only top-level advertised tool schemas, NOT mounted hugeDesc schemas.

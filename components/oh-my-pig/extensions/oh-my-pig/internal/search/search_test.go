@@ -1505,22 +1505,26 @@ type testWireFrame struct {
 }
 
 type testHost struct {
-	t             *testing.T
-	nc            net.Conn
-	runDone       chan error
-	writeMu       sync.Mutex
-	mu            sync.Mutex
-	tools         map[string]testHostTool
-	handlerIDs    map[string]int
-	allHandlerIDs map[string][]int
-	pending       map[string]chan testWireFrame
-	reqSeq        int
-	sessionID     string
-	activeTools   []string
-	hasChatModel  bool
-	hasClassifier bool
-	classifyCalls int
-	completeCalls int
+	t                  *testing.T
+	nc                 net.Conn
+	runDone            chan error
+	writeMu            sync.Mutex
+	mu                 sync.Mutex
+	tools              map[string]testHostTool
+	handlerIDs         map[string]int
+	allHandlerIDs      map[string][]int
+	pending            map[string]chan testWireFrame
+	reqSeq             int
+	sessionID          string
+	activeTools        []string
+	hasChatModel       bool
+	hasClassifier      bool
+	classifyCalls      int
+	completeCalls      int
+	useCustomModels    bool
+	customClassifiers  []map[string]any
+	customChats        []map[string]any
+	customSessionModel map[string]any
 }
 
 func startTestHost(t *testing.T, ext *sdk.Extension, cwd, sessionID string) *testHost {
@@ -1624,6 +1628,10 @@ func (h *testHost) serve() {
 			curActive := append([]string(nil), h.activeTools...)
 			chatOn := h.hasChatModel
 			clsOn := h.hasClassifier
+			useCustom := h.useCustomModels
+			customCls := h.customClassifiers
+			customChats := h.customChats
+			customSess := h.customSessionModel
 			h.mu.Unlock()
 			switch f.Call.Method {
 			case "getSessionID":
@@ -1640,27 +1648,62 @@ func (h *testHost) serve() {
 				h.mu.Unlock()
 				result = map[string]any{"ok": true}
 			case "getAvailableOfType":
-				if clsOn {
-					result = []map[string]any{{"id": "jev-latest", "provider": "typesafe", "type": "classifier"}}
+				if useCustom {
+					if customCls == nil {
+						result = []any{}
+					} else {
+						result = customCls
+					}
+				} else if clsOn {
+					result = []map[string]any{{"id": "jev-1.14.0", "provider": "typesafe", "api": "typesafe-system-one", "type": "classifier"}}
 				} else {
 					result = []any{}
 				}
 			case "getModelInfo":
-				if chatOn {
+				if useCustom {
+					if customSess != nil {
+						result = customSess
+					} else {
+						result = map[string]any{}
+					}
+				} else if chatOn {
 					result = map[string]any{"id": "chat-model", "provider": "fake", "name": "Chat Model"}
 				} else {
 					result = map[string]any{}
 				}
 			case "getModel":
-				if chatOn {
+				if useCustom {
+					if customSess != nil {
+						result = customSess
+					}
+				} else if chatOn {
 					result = map[string]any{"id": "chat-model", "provider": "fake"}
 				}
 			case "getModelRegistryState":
-				models := []map[string]any{}
-				if chatOn {
-					models = []map[string]any{{"id": "chat-model", "provider": "fake"}}
+				if useCustom {
+					providers := map[string]any{}
+					for _, m := range customChats {
+						if p, _ := m["provider"].(string); p != "" {
+							providers[p] = map[string]any{"configured": true}
+						}
+					}
+					for _, m := range customCls {
+						if p, _ := m["provider"].(string); p != "" {
+							providers[p] = map[string]any{"configured": true}
+						}
+					}
+					models := customChats
+					if models == nil {
+						models = []map[string]any{}
+					}
+					result = map[string]any{"models": models, "providers": providers}
+				} else {
+					models := []map[string]any{}
+					if chatOn {
+						models = []map[string]any{{"id": "chat-model", "provider": "fake"}}
+					}
+					result = map[string]any{"models": models, "providers": map[string]any{"fake": map[string]any{"configured": chatOn}}}
 				}
-				result = map[string]any{"models": models, "providers": map[string]any{"fake": map[string]any{"configured": chatOn}}}
 			case "getModelAuth":
 				result = map[string]any{"ok": true, "apiKey": "test-key"}
 			case "classify":
@@ -1862,6 +1905,132 @@ func TestFindNativeJudgeGatingOptInAndMultiSessionLifecycle(t *testing.T) {
 	if s2After {
 		t.Fatal("expected sess-2 state to be released on session_shutdown")
 	}
+}
+
+// TestResolveJudgeRoleChainAndNativeJudge verifies omp's `judge` role chain
+// resolution (`resolveRoleChain` + `textJudgeRoleChain` + `kindOf(primary) === "native"`),
+// keyed strictly by model API and role selectors rather than provider name.
+func TestResolveJudgeRoleChainAndNativeJudge(t *testing.T) {
+	cases := []struct {
+		name         string
+		classifiers  []map[string]any
+		chats        []map[string]any
+		sessionModel map[string]any
+		settings     map[string]any
+		wantNative   bool
+		wantFirstID  string
+	}{
+		{
+			name:         "no judge role and only chat session model",
+			chats:        []map[string]any{{"id": "gemini-4-neon-1m", "provider": "p1", "api": "openai-responses"}},
+			sessionModel: map[string]any{"id": "gemini-4-neon-1m", "provider": "p1", "api": "openai-responses"},
+			wantNative:   false,
+			wantFirstID:  "gemini-4-neon-1m",
+		},
+		{
+			name: "no judge role, unreferenced classifier in registry + chat session model -> session chat wins",
+			classifiers: []map[string]any{
+				{"id": "other-decision-1", "provider": "p1", "api": "typesafe-system-one", "type": "classifier"},
+			},
+			chats:        []map[string]any{{"id": "gemini-4-neon-1m", "provider": "p1", "api": "openai-responses"}},
+			sessionModel: map[string]any{"id": "gemini-4-neon-1m", "provider": "p1", "api": "openai-responses"},
+			wantNative:   false,
+			wantFirstID:  "gemini-4-neon-1m",
+		},
+		{
+			name: "judge role set to native judgment API model -> true",
+			classifiers: []map[string]any{
+				{"id": "custom-decider", "provider": "p1", "api": "openai-decisions", "type": "classifier"},
+			},
+			chats:        []map[string]any{{"id": "chat-1", "provider": "p1", "api": "openai-responses"}},
+			sessionModel: map[string]any{"id": "chat-1", "provider": "p1", "api": "openai-responses"},
+			settings:     map[string]any{"modelRoles": map[string]any{"judge": "p1/custom-decider"}},
+			wantNative:   true,
+			wantFirstID:  "custom-decider",
+		},
+		{
+			name: "first candidate chat, second native -> false (chat is primary)",
+			classifiers: []map[string]any{
+				{"id": "jev-1.14.0", "provider": "typesafe", "api": "typesafe-system-one", "type": "classifier"},
+			},
+			chats:        []map[string]any{{"id": "chat-1", "provider": "p1", "api": "openai-responses"}},
+			sessionModel: map[string]any{"id": "chat-1", "provider": "p1", "api": "openai-responses"},
+			settings:     map[string]any{"modelRoles": map[string]any{"judge": "p1/chat-1"}},
+			wantNative:   false,
+			wantFirstID:  "chat-1",
+		},
+		{
+			name:        "first candidate native without credentials -> next credentialed candidate decides (chat -> false)",
+			classifiers: []map[string]any{
+				// Configured judge p2/missing-judge is NOT in available pool; only chat-1 is available.
+			},
+			chats:        []map[string]any{{"id": "chat-1", "provider": "p1", "api": "openai-responses"}},
+			sessionModel: map[string]any{"id": "chat-1", "provider": "p1", "api": "openai-responses"},
+			settings: map[string]any{
+				"modelRoles": map[string]any{"judge": "p2/missing-judge", "default": "p1/chat-1"},
+			},
+			wantNative:  false,
+			wantFirstID: "chat-1",
+		},
+		{
+			name: "first candidate native without credentials -> next credentialed native candidate decides (true)",
+			classifiers: []map[string]any{
+				{"id": "jev-1.14.0", "provider": "typesafe", "api": "typesafe-system-one", "type": "classifier"},
+			},
+			chats:        []map[string]any{{"id": "chat-1", "provider": "p1", "api": "openai-responses"}},
+			sessionModel: map[string]any{"id": "chat-1", "provider": "p1", "api": "openai-responses"},
+			settings: map[string]any{
+				"modelRoles": map[string]any{"judge": "p2/missing-judge"},
+			},
+			wantNative:  true,
+			wantFirstID: "jev-1.14.0",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setSettingForTest(t, func(_ sdk.Context, key string) any {
+				if tc.settings == nil {
+					return nil
+				}
+				return tc.settings[key]
+			})
+			ext := sdk.New("judge-chain-" + tc.name)
+			var gotNative bool
+			var gotFirstID string
+			ext.OnEvent(sdk.EventSessionStart, func(ctx sdk.Context, _ map[string]any) (any, error) {
+				chain := resolveJudgeRoleChain(ctx)
+				gotNative = hasNativeJudge(ctx)
+				if len(chain) > 0 {
+					gotFirstID = modelIDOf(chain[0])
+				}
+				return nil, nil
+			})
+
+			// Minimal custom host serving tc.classifiers, tc.chats, and tc.sessionModel.
+			h := startJudgeChainHost(t, ext, tc.classifiers, tc.chats, tc.sessionModel)
+			defer h.close()
+			h.emit("session_start")
+			if gotNative != tc.wantNative {
+				t.Fatalf("hasNativeJudge() = %v, want %v (firstID=%q)", gotNative, tc.wantNative, gotFirstID)
+			}
+			if gotFirstID != tc.wantFirstID {
+				t.Fatalf("primary candidate id = %q, want %q", gotFirstID, tc.wantFirstID)
+			}
+		})
+	}
+}
+
+func startJudgeChainHost(t *testing.T, ext *sdk.Extension, classifiers, chats []map[string]any, sessionModel map[string]any) *testHost {
+	t.Helper()
+	h := startTestHost(t, ext, t.TempDir(), "judge-sess")
+	h.mu.Lock()
+	h.customClassifiers = classifiers
+	h.customChats = chats
+	h.customSessionModel = sessionModel
+	h.useCustomModels = true
+	h.mu.Unlock()
+	return h
 }
 
 // upstream: packages/coding-agent/src/tools/glob.ts:703

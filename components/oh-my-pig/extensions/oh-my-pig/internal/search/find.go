@@ -1517,17 +1517,290 @@ func floatFromAny(v any) (float64, bool) {
 	}
 }
 
-// hasNativeJudge reports whether the session's model registry has an available
-// native classifier model (ModelTypeClassifier).
-// upstream: packages/coding-agent/src/judgment/index.ts:405-410
-func hasNativeJudge(ctx sdk.Context) bool {
+// nativeJudgmentAPIs lists the model APIs omp's `isJudgmentApi` recognizes
+// (`packages/ai/src/judgment/native.ts:69-83`) plus PiG's `ai.ClassifierAPI`
+// spellings for the same wires.
+var nativeJudgmentAPIs = map[string]bool{
+	"typesafe":                         true,
+	"typesafe-system-one":              true,
+	"openrouter-decisions":             true,
+	"openai-decisions":                 true,
+	"google-decisions":                 true,
+	"workers-ai-systemone":             true,
+	"cloudflare-workers-ai-system-one": true,
+	"liquid-systemone":                 true,
+	"nace-systemone":                   true,
+}
+
+// judgeRoleDefaultSelectors mirrors omp's `role-defaults "judge"` priority
+// chain (`packages/catalog/src/compat/rules/runtime/behavior.kdl:595-605`).
+var judgeRoleDefaultSelectors = []string{
+	"typesafe/jev-1.14.0",
+	"opencode-go/jev-1.13-free",
+	"opencode-zen/jev-1.13-free",
+	"openrouter/typesafe/jev-1.14",
+	"opencode-zen/jev-1.14",
+	"@tiny",
+	"@smol",
+	"@default",
+}
+
+func isJudgmentAPI(api string) bool {
+	return nativeJudgmentAPIs[strings.ToLower(strings.TrimSpace(api))]
+}
+
+func judgeKindOf(model map[string]any) string {
+	if model == nil {
+		return "online"
+	}
+	api, _ := model["api"].(string)
+	if isJudgmentAPI(api) {
+		return "native"
+	}
+	if strings.EqualFold(strings.TrimSpace(api), "local-inference") {
+		return "local"
+	}
+	return "online"
+}
+
+func modelProviderID(m map[string]any) string {
+	p, _ := m["provider"].(string)
+	return strings.TrimSpace(p)
+}
+
+func modelIDOf(m map[string]any) string {
+	id, _ := m["id"].(string)
+	if id == "" {
+		id, _ = m["modelId"].(string)
+	}
+	return strings.TrimSpace(id)
+}
+
+func modelRouteKey(m map[string]any) string {
+	p := modelProviderID(m)
+	id := modelIDOf(m)
+	if p == "" {
+		return id
+	}
+	return p + "/" + id
+}
+
+// matchSelectorInPool matches one selector (provider/id, bare id, or thinking
+// suffix `:level`) against the credentialed judge pool.
+func matchSelectorInPool(selector string, pool []map[string]any) map[string]any {
+	sel := strings.TrimSpace(selector)
+	if sel == "" {
+		return nil
+	}
+	// Strip optional `:thinking` suffix (e.g. `github-copilot/gemini-4-neon-1m:high`).
+	base := sel
+	if idx := strings.LastIndexByte(sel, ':'); idx > 0 {
+		suffix := strings.ToLower(sel[idx+1:])
+		switch suffix {
+		case "off", "minimal", "low", "medium", "high", "xhigh", "auto":
+			base = sel[:idx]
+		}
+	}
+	if slash := strings.IndexByte(base, '/'); slash > 0 {
+		wantProv := base[:slash]
+		wantID := base[slash+1:]
+		for _, m := range pool {
+			if strings.EqualFold(modelProviderID(m), wantProv) && strings.EqualFold(modelIDOf(m), wantID) {
+				return m
+			}
+		}
+		return nil
+	}
+	for _, m := range pool {
+		if strings.EqualFold(modelIDOf(m), base) {
+			return m
+		}
+	}
+	return nil
+}
+
+// expandJudgeSelector expands `@role` aliases recursively against `modelRoles`
+// (matching `resolveConfiguredRolePattern` in `config/model-resolver.ts:1438-1485`).
+func expandJudgeSelector(selector string, roles map[string]string, visited map[string]bool) []string {
+	sel := strings.TrimSpace(selector)
+	if sel == "" {
+		return nil
+	}
+	if !strings.HasPrefix(sel, "@") {
+		return []string{sel}
+	}
+	role := strings.ToLower(strings.TrimPrefix(sel, "@"))
+	if role == "" || visited[role] {
+		return nil
+	}
+	visited[role] = true
+	if cfg := strings.TrimSpace(roles[role]); cfg != "" {
+		return expandJudgeSelector(cfg, roles, visited)
+	}
+	if role == "judge" {
+		var out []string
+		for _, d := range judgeRoleDefaultSelectors {
+			out = append(out, expandJudgeSelector(d, roles, visited)...)
+		}
+		return out
+	}
+	return nil
+}
+
+func readModelRolesMap(ctx sdk.Context) map[string]string {
+	out := map[string]string{}
+	raw := readSetting(ctx, "modelRoles")
+	if raw == nil {
+		return out
+	}
+	if roles, ok := raw.(map[string]any); ok {
+		for k, v := range roles {
+			if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+				out[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(s)
+			}
+		}
+	}
+	return out
+}
+
+// resolveJudgeRoleChain resolves omp's `judge` role candidate chain from PiG's
+// credentialed model pool (`GetAvailableOfType(Classifier)` + `GetAvailable()`),
+// configured `modelRoles`, `retry.fallbackChains.judge`, `role-defaults "judge"`,
+// and the session-model fallback, then applies `textJudgeRoleChain` (from the
+// first native candidate on, only native candidates remain).
+//
+// upstream:
+//   - packages/coding-agent/src/config/model-resolver.ts:1830-1871 (`resolveRoleChain`)
+//   - packages/coding-agent/src/judgment/index.ts:210-297 (`judgeRoleChain`, `textJudgeRoleChain`, `kindOf`)
+func resolveJudgeRoleChain(ctx sdk.Context) []map[string]any {
 	var zero sdk.Context
 	if ctx == zero {
-		return false
+		return nil
 	}
 	reg := ctx.ModelRegistry()
-	classifiers, err := reg.GetAvailableOfType(sdk.ModelTypeClassifier)
-	return err == nil && len(classifiers) > 0
+	var pool []map[string]any
+	seenPool := map[string]bool{}
+	if classifiers, err := reg.GetAvailableOfType(sdk.ModelTypeClassifier); err == nil {
+		for _, m := range classifiers {
+			k := modelRouteKey(m)
+			if k != "" && !seenPool[k] {
+				seenPool[k] = true
+				pool = append(pool, m)
+			}
+		}
+	}
+	if chats, err := reg.GetAvailable(); err == nil {
+		for _, m := range chats {
+			k := modelRouteKey(m)
+			if k != "" && !seenPool[k] {
+				seenPool[k] = true
+				pool = append(pool, m)
+			}
+		}
+	}
+
+	roles := readModelRolesMap(ctx)
+	var selectors []string
+	if configured := strings.TrimSpace(roles["judge"]); configured != "" {
+		selectors = append(selectors, expandJudgeSelector(configured, roles, map[string]bool{"judge": true})...)
+	}
+	// Check `retry.fallbackChains.judge` before falling back to `rolePriorityDefaults("judge")`.
+	var fallbacks []string
+	if raw := readSetting(ctx, "retry.fallbackChains"); raw != nil {
+		if fbMap, ok := raw.(map[string]any); ok {
+			if rawList, ok := fbMap["judge"].([]any); ok {
+				for _, item := range rawList {
+					if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+						fallbacks = append(fallbacks, strings.TrimSpace(s))
+					}
+				}
+			}
+		}
+	}
+	if len(fallbacks) == 0 {
+		fallbacks = judgeRoleDefaultSelectors
+	}
+	for _, fb := range fallbacks {
+		selectors = append(selectors, expandJudgeSelector(fb, roles, map[string]bool{})...)
+	}
+
+	var chain []map[string]any
+	seenChain := map[string]bool{}
+	for _, sel := range selectors {
+		m := matchSelectorInPool(sel, pool)
+		if m == nil {
+			continue
+		}
+		k := modelRouteKey(m)
+		if seenChain[k] {
+			continue
+		}
+		seenChain[k] = true
+		chain = append(chain, m)
+	}
+
+	// Session-model fallback (`withSessionFallback` in judgment/index.ts:234-251).
+	var sessionModel map[string]any
+	if prov, id := ctx.ModelProvider(), ctx.Model(); prov != "" && id != "" {
+		sessionModel = matchSelectorInPool(prov+"/"+id, pool)
+		if sessionModel == nil {
+			if found, err := reg.Find(prov, id); err == nil && len(found) > 0 {
+				sessionModel = found
+			}
+		}
+	}
+	if sessionModel == nil {
+		if info, err := ctx.GetModelInfo(); err == nil && info != nil && info.ID != "" {
+			if info.Provider != "" {
+				sessionModel = matchSelectorInPool(info.Provider+"/"+info.ID, pool)
+			}
+			if sessionModel == nil {
+				sessionModel = map[string]any{
+					"id":       info.ID,
+					"provider": info.Provider,
+					"api":      "",
+				}
+			}
+		}
+	}
+	if sessionModel != nil {
+		k := modelRouteKey(sessionModel)
+		if k != "" && !seenChain[k] {
+			seenChain[k] = true
+			chain = append(chain, sessionModel)
+		}
+	}
+
+	// `textJudgeRoleChain` (judgment/index.ts:293-297): from the first native
+	// candidate on, drop non-native candidates.
+	firstNative := -1
+	for i, m := range chain {
+		if judgeKindOf(m) == "native" {
+			firstNative = i
+			break
+		}
+	}
+	if firstNative >= 0 {
+		filtered := make([]map[string]any, 0, len(chain))
+		for i, m := range chain {
+			if i < firstNative || judgeKindOf(m) == "native" {
+				filtered = append(filtered, m)
+			}
+		}
+		chain = filtered
+	}
+	return chain
+}
+
+// hasNativeJudge reports whether the `judge` role's primary candidate is a
+// native judgment API (`kindOf(primary) === "native"`).
+// upstream: packages/coding-agent/src/judgment/index.ts:405-408
+func hasNativeJudge(ctx sdk.Context) bool {
+	chain := resolveJudgeRoleChain(ctx)
+	if len(chain) == 0 {
+		return false
+	}
+	return judgeKindOf(chain[0]) == "native"
 }
 
 // resolveSessionJudge resolves a judge backend from the PiG session context:

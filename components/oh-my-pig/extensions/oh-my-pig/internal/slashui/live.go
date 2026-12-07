@@ -33,6 +33,9 @@ type LiveStateProvider struct {
 
 	// SkillCount returns the number of available skills (when known).
 	SkillCount func(ctx sdk.Context) int
+	// ToolCounts returns (activeAdvertised, allAvailable) tool counts, excluding
+	// tools mounted as bash commands (e.g. ast_edit, debug, lsp) from active.
+	ToolCounts func(ctx sdk.Context) (active, all int, ok bool)
 }
 
 // snapshot holds per-query live facts fetched at most once per GetSuggestions call.
@@ -122,6 +125,13 @@ func effectiveContextUsage(u *sdk.ContextUsage) *sdk.ContextUsage {
 func (s *snapshot) getToolCounts() (active, all int) {
 	if !s.toolsLoaded {
 		s.toolsLoaded = true
+		if s.state != nil && s.state.ToolCounts != nil {
+			if a, t, ok := s.state.ToolCounts(s.ctx); ok {
+				s.activeTools = a
+				s.allTools = t
+				return s.activeTools, s.allTools
+			}
+		}
 		if a, err := s.ctx.GetActiveTools(); err == nil {
 			s.activeTools = len(a)
 		}

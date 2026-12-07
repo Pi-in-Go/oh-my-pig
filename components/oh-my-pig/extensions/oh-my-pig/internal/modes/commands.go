@@ -544,6 +544,11 @@ func (m *manager) handleToolsCommand(ctx sdk.Context, _ string) error {
 				Summary: summary,
 			})
 		}
+		if ctx.Mode() == "tui" {
+			if err := showToolsOverlay(ctx, activeInfos, mountedEntries); err == nil {
+				return nil
+			}
+		}
 		notifyInfo(ctx, BuildToolsMarkdown(activeInfos, mountedEntries))
 		return nil
 	}

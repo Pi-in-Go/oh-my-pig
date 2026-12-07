@@ -202,7 +202,7 @@ func TestToolsCommandMarkdownAndCompact(t *testing.T) {
 	}
 	activeTools := []string{"read", "bash"}
 
-	// Interactive UI -> Markdown table.
+	// Interactive TUI -> framed Available Tools overlay via ctx.Custom.
 	hasUI := true
 	_, hUI := newTestExtension(t, hostOptions{
 		SessionID:   "s-tools-ui",
@@ -211,14 +211,23 @@ func TestToolsCommandMarkdownAndCompact(t *testing.T) {
 		ActiveTools: activeTools,
 	})
 	hUI.callCommand("tools", "")
-	md := hUI.lastNotify()
+	if len(hUI.callsTo("ui.custom")) == 0 {
+		t.Fatalf("expected /tools in TUI to open Available Tools overlay via ui.custom, got notify=%q", hUI.lastNotify())
+	}
+	// BuildToolsMarkdown formats the active tools as a markdown table with escaped pipes.
+	md := BuildToolsMarkdown(
+		[]sdk.ToolInfo{
+			{Name: "read", Description: "Read files | directories\nwith line ranges."},
+			{Name: "bash", Description: "Run shell commands."},
+		},
+		nil,
+	)
 	if !strings.Contains(md, "| Tool | Description |") || !strings.Contains(md, "| `read` | Read files \\| directories with line ranges. |") {
 		t.Fatalf("expected markdown table with escaped pipe, got:\n%s", md)
 	}
 	if strings.Contains(md, "`find`") {
 		t.Fatalf("inactive tool find should not appear in interactive table:\n%s", md)
 	}
-
 	// Non-UI -> compact */- format.
 	noUI := false
 	_, hPrint := newTestExtension(t, hostOptions{

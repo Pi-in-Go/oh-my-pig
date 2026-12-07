@@ -1385,3 +1385,60 @@ func TestExtensionVibeToolsetNoLeakAndModeLockouts(t *testing.T) {
 	}
 	h.emitEvent(sdk.EventSessionShutdown, map[string]any{"reason": "exit"})
 }
+
+// TestDefaultActiveToolsMatchOmp1947 asserts that in a default session with
+// tool commands enabled (`tools.commands: true`, `find.enabled: "auto"` without
+// a native judge), the advertised top-level active tool set equals omp 19.4.7's
+// exact 12-tool list and the mounted bash tool commands equal omp's 3-command
+// list (`ast_edit`, `debug`, `lsp`).
+func TestDefaultActiveToolsMatchOmp1947(t *testing.T) {
+	t.Setenv("PI_NO_INTENT", "")
+	t.Setenv("PI_INTENT_TRACING", "")
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("USERPROFILE", fakeHome)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(fakeHome, ".config"))
+	t.Setenv("PIG_CODING_AGENT_DIR", filepath.Join(fakeHome, ".pig", "agent"))
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(fakeHome, ".pig", "agent"))
+
+	ext := Extension()
+	h := startFakeHost(t, ext, fakeHostOptions{
+		SessionID: "sess-default-tools-1947",
+		Cwd:       t.TempDir(),
+		Mode:      "tui",
+		HasUI:     true,
+		FakeHome:  fakeHome,
+	})
+
+	h.emitEvent(sdk.EventSessionStart, nil)
+	h.emitBeforeAgentStart()
+
+	wantActive := []string{
+		"read", "bash", "edit", "ask", "eval", "glob", "grep",
+		"task", "wait", "todo", "web_search", "write",
+	}
+	wantMounted := []string{"ast_edit", "debug", "lsp"}
+
+	rawActive := h.activeToolNames()
+	// Filter out mounted bash commands (which stay in PiG's active list for
+	// fallback dispatch while hidden from provider declarations via PrepareLoadout).
+	mountedSet := map[string]bool{}
+	for _, m := range wantMounted {
+		mountedSet[m] = true
+	}
+	var advertised []string
+	var mounted []string
+	for _, name := range rawActive {
+		if mountedSet[name] {
+			mounted = append(mounted, name)
+		} else {
+			advertised = append(advertised, name)
+		}
+	}
+	if !slices.Equal(advertised, wantActive) {
+		t.Fatalf("default advertised active tools:\n got (%d): %v\nwant (%d): %v", len(advertised), advertised, len(wantActive), wantActive)
+	}
+	if !slices.Equal(mounted, wantMounted) {
+		t.Fatalf("default mounted tool commands:\n got (%d): %v\nwant (%d): %v", len(mounted), mounted, len(wantMounted), wantMounted)
+	}
+}
