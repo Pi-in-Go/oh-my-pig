@@ -216,10 +216,6 @@ func ompApprDiffStart(t *testing.T, s ompApprDiffSettings, ui bool, sid string) 
 			t.Fatal(err)
 		}
 	}
-	if s.Trusted {
-		tr := true
-		setTrustDecision(t, agentDir, cwd, &tr)
-	}
 	z := &ompApprDiffHost{cwd: cwd}
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		z.cwdReal = real

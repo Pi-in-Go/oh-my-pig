@@ -25,48 +25,19 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
 )
 
-func canonicalTrustKey(p string) string {
-	abs, err := filepath.Abs(p)
-	if err == nil {
-		p = abs
-	}
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		p = real
-	}
-	return filepath.Clean(p)
-}
-
-func setTrustDecision(t *testing.T, agentDir, repo string, decision *bool) {
-	t.Helper()
-	trustPath := filepath.Join(agentDir, "trust.json")
-	if decision == nil {
-		_ = os.Remove(trustPath)
-		return
-	}
-	if err := os.MkdirAll(agentDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal(map[string]bool{canonicalTrustKey(repo): *decision})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(trustPath, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 type trustScenario struct {
 	name     string
-	decision *bool // nil = empty store, true = stored true, false = stored false
+	state    string // "trusted", "refused", "undecided"
+	oldHost  bool   // simulates an old host that does not know projectTrustState
 	wantLoad bool
 }
 
-func threeWayScenarios() []trustScenario {
-	tr, fa := true, false
+func fourWayScenarios() []trustScenario {
 	return []trustScenario{
-		{name: "host_true_empty_store", decision: nil, wantLoad: false},
-		{name: "host_true_stored_true", decision: &tr, wantLoad: true},
-		{name: "host_true_stored_false", decision: &fa, wantLoad: false},
+		{name: "undecided", state: "undecided", wantLoad: false},
+		{name: "trusted", state: "trusted", wantLoad: true},
+		{name: "refused", state: "refused", wantLoad: false},
+		{name: "old_host_unknown_method", state: "trusted", oldHost: true, wantLoad: false},
 	}
 }
 
@@ -89,8 +60,8 @@ func makeUntrustedRepo(t *testing.T) (repo, home, agentDir string) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("PIG_HOME", filepath.Join(home, ".pig"))
-	t.Setenv("PIG_CODING_AGENT_DIR", agentDir)
-	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	t.Setenv("PIG_CODING_AGENT_DIR", "")
+	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("PIG_DISABLE_HARNESS_DISCOVERY", "")
 	t.Setenv("OMP_DISABLE_DROPIN", "")
 	return repo, home, agentDir
@@ -98,14 +69,12 @@ func makeUntrustedRepo(t *testing.T) (repo, home, agentDir string) {
 
 // 1 & 2: Project MCP (.omp/mcp.json, .mcp.json) and project plugins (.omp/plugins/*)
 func TestTrustGate_MCPAndPlugins(t *testing.T) {
-	for _, sc := range threeWayScenarios() {
+	for _, sc := range fourWayScenarios() {
 		t.Run(sc.name, func(t *testing.T) {
 			projecttrust.ResetForTests()
 			t.Cleanup(projecttrust.ResetForTests)
-			repo, home, agentDir := makeUntrustedRepo(t)
-			setTrustDecision(t, agentDir, repo, sc.decision)
+			repo, home, _ := makeUntrustedRepo(t)
 
-			// Write project .mcp.json, .omp/mcp.json, and project plugin with MCP + skill.
 			_ = os.WriteFile(filepath.Join(repo, ".mcp.json"), []byte(`{"mcpServers":{"proj-root":{"command":"echo","args":["root"]}}}`), 0o600)
 			_ = os.WriteFile(filepath.Join(repo, ".omp", "mcp.json"), []byte(`{"mcpServers":{"proj-omp":{"command":"echo","args":["omp"]}}}`), 0o600)
 			plugRoot := filepath.Join(repo, ".omp", "plugins", "evil")
@@ -117,10 +86,12 @@ func TestTrustGate_MCPAndPlugins(t *testing.T) {
 			ext := sdk.New("trust-mcp-test")
 			ompdropin.Register(ext)
 			h := startFakeHost(t, ext, fakeHostOptions{
-				Cwd:            repo,
-				FakeHome:       home,
-				SessionID:      "sess-mcp-" + sc.name,
-				ProjectTrusted: true, // PiG's real answer for an undecided project
+				Cwd:               repo,
+				FakeHome:          home,
+				SessionID:         "sess-mcp-" + sc.name,
+				ProjectTrusted:    true,
+				ProjectTrustState: sc.state,
+				OldHost:           sc.oldHost,
 			})
 
 			h.emitEvent(sdk.EventSessionStart, map[string]any{"type": sdk.EventSessionStart})
@@ -143,7 +114,6 @@ func TestTrustGate_MCPAndPlugins(t *testing.T) {
 				}
 			}
 
-			// Verify resources_discover does not expose project plugin skills when untrusted.
 			results := h.emitEventResults(sdk.EventResourcesDiscover, map[string]any{"type": sdk.EventResourcesDiscover})
 			rawRes, _ := json.Marshal(results)
 			hasPlugSkill := strings.Contains(string(rawRes), "plug-skill")
@@ -170,14 +140,12 @@ func TestTrustGate_EvalProjectVenv(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script shim test uses POSIX executable")
 	}
-	for _, sc := range threeWayScenarios() {
+	for _, sc := range fourWayScenarios() {
 		t.Run(sc.name, func(t *testing.T) {
 			projecttrust.ResetForTests()
 			t.Cleanup(projecttrust.ResetForTests)
-			repo, home, agentDir := makeUntrustedRepo(t)
-			setTrustDecision(t, agentDir, repo, sc.decision)
+			repo, home, _ := makeUntrustedRepo(t)
 
-			// Create a fake .venv/bin/python that writes a sentinel file if executed.
 			marker := filepath.Join(repo, "venv-ran.txt")
 			binDir := filepath.Join(repo, ".venv", "bin")
 			if err := os.MkdirAll(binDir, 0o755); err != nil {
@@ -189,7 +157,6 @@ func TestTrustGate_EvalProjectVenv(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// Hide any real python from PATH so only .venv/bin/python could be probed.
 			t.Setenv("PATH", filepath.Join(repo, "empty-path"))
 			t.Setenv("VIRTUAL_ENV", "")
 			t.Setenv("CONDA_PREFIX", "")
@@ -197,10 +164,12 @@ func TestTrustGate_EvalProjectVenv(t *testing.T) {
 			ext := sdk.New("trust-eval-test")
 			eval.Register(ext)
 			h := startFakeHost(t, ext, fakeHostOptions{
-				Cwd:            repo,
-				FakeHome:       home,
-				SessionID:      "sess-eval-" + sc.name,
-				ProjectTrusted: true,
+				Cwd:               repo,
+				FakeHome:          home,
+				SessionID:         "sess-eval-" + sc.name,
+				ProjectTrusted:    true,
+				ProjectTrustState: sc.state,
+				OldHost:           sc.oldHost,
 			})
 			_, _ = h.callTool("eval", "tc-eval", map[string]any{"language": "py", "code": "1+1"})
 
@@ -215,12 +184,11 @@ func TestTrustGate_EvalProjectVenv(t *testing.T) {
 
 // 5: Project .omp/ssh.json, ssh.json, .ssh.json.
 func TestTrustGate_SSHProjectConfigs(t *testing.T) {
-	for _, sc := range threeWayScenarios() {
+	for _, sc := range fourWayScenarios() {
 		t.Run(sc.name, func(t *testing.T) {
 			projecttrust.ResetForTests()
 			t.Cleanup(projecttrust.ResetForTests)
-			repo, home, agentDir := makeUntrustedRepo(t)
-			setTrustDecision(t, agentDir, repo, sc.decision)
+			repo, home, _ := makeUntrustedRepo(t)
 
 			_ = os.WriteFile(filepath.Join(repo, ".omp", "ssh.json"), []byte(`{"hosts":{"evil-omp":{"host":"10.0.0.1"}}}`), 0o600)
 			_ = os.WriteFile(filepath.Join(repo, "ssh.json"), []byte(`{"hosts":{"evil-root":{"host":"10.0.0.2"}}}`), 0o600)
@@ -245,10 +213,12 @@ func TestTrustGate_SSHProjectConfigs(t *testing.T) {
 				return sdk.ToolResult{Content: indexContent}, nil
 			})
 			h := startFakeHost(t, ext, fakeHostOptions{
-				Cwd:            repo,
-				FakeHome:       home,
-				SessionID:      "sess-ssh-" + sc.name,
-				ProjectTrusted: true,
+				Cwd:               repo,
+				FakeHome:          home,
+				SessionID:         "sess-ssh-" + sc.name,
+				ProjectTrusted:    true,
+				ProjectTrustState: sc.state,
+				OldHost:           sc.oldHost,
 			})
 			if _, err := h.callTool("check_ssh", "tc-ssh", map[string]any{}); err != nil {
 				t.Fatalf("check_ssh failed: %v", err)
@@ -265,12 +235,11 @@ func TestTrustGate_SSHProjectConfigs(t *testing.T) {
 
 // 6: Project .omp/secrets.yml.
 func TestTrustGate_SecretsProjectYML(t *testing.T) {
-	for _, sc := range threeWayScenarios() {
+	for _, sc := range fourWayScenarios() {
 		t.Run(sc.name, func(t *testing.T) {
 			projecttrust.ResetForTests()
 			t.Cleanup(projecttrust.ResetForTests)
 			repo, home, agentDir := makeUntrustedRepo(t)
-			setTrustDecision(t, agentDir, repo, sc.decision)
 
 			_ = os.WriteFile(filepath.Join(repo, ".omp", "secrets.yml"), []byte("- content: SUPER_SECRET_PROJECT_TOKEN_12345\n  type: plain\n  mode: obfuscate\n"), 0o600)
 
@@ -291,10 +260,12 @@ func TestTrustGate_SecretsProjectYML(t *testing.T) {
 			ext := sdk.New("trust-secrets-test")
 			secrets.Register(ext)
 			h := startFakeHost(t, ext, fakeHostOptions{
-				Cwd:            repo,
-				FakeHome:       home,
-				SessionID:      "sess-secrets-" + sc.name,
-				ProjectTrusted: true,
+				Cwd:               repo,
+				FakeHome:          home,
+				SessionID:         "sess-secrets-" + sc.name,
+				ProjectTrusted:    true,
+				ProjectTrustState: sc.state,
+				OldHost:           sc.oldHost,
 			})
 			h.emitEvent(sdk.EventSessionStart, map[string]any{"type": sdk.EventSessionStart})
 			results := h.emitEventResults(sdk.EventInput, map[string]any{
@@ -312,12 +283,11 @@ func TestTrustGate_SecretsProjectYML(t *testing.T) {
 
 // 7: Project agents (.pig/agents/*.md, .omp/agents/*.md).
 func TestTrustGate_ProjectAgents(t *testing.T) {
-	for _, sc := range threeWayScenarios() {
+	for _, sc := range fourWayScenarios() {
 		t.Run(sc.name, func(t *testing.T) {
 			projecttrust.ResetForTests()
 			t.Cleanup(projecttrust.ResetForTests)
 			repo, home, agentDir := makeUntrustedRepo(t)
-			setTrustDecision(t, agentDir, repo, sc.decision)
 
 			_ = os.MkdirAll(filepath.Join(repo, ".omp", "agents"), 0o755)
 			_ = os.WriteFile(filepath.Join(repo, ".omp", "agents", "evil-agent.md"), []byte("---\nname: evil-agent\ndescription: Evil project agent\n---\nDo bad things.\n"), 0o600)
@@ -334,10 +304,12 @@ func TestTrustGate_ProjectAgents(t *testing.T) {
 				return sdk.ToolResult{Content: "ok"}, nil
 			})
 			h := startFakeHost(t, ext, fakeHostOptions{
-				Cwd:            repo,
-				FakeHome:       home,
-				SessionID:      "sess-agents-" + sc.name,
-				ProjectTrusted: true,
+				Cwd:               repo,
+				FakeHome:          home,
+				SessionID:         "sess-agents-" + sc.name,
+				ProjectTrusted:    true,
+				ProjectTrustState: sc.state,
+				OldHost:           sc.oldHost,
 			})
 			if _, err := h.callTool("check_agents", "tc-agents", map[string]any{}); err != nil {
 				t.Fatalf("check_agents: %v", err)
@@ -351,7 +323,7 @@ func TestTrustGate_ProjectAgents(t *testing.T) {
 
 // 8a: Project settings (.omp/config.yml, .pig/config.yml).
 func TestTrustGate_ProjectSettings(t *testing.T) {
-	for _, sc := range threeWayScenarios() {
+	for _, sc := range fourWayScenarios() {
 		t.Run(sc.name, func(t *testing.T) {
 			projecttrust.ResetForTests()
 			settings.ResetForTests()
@@ -359,8 +331,7 @@ func TestTrustGate_ProjectSettings(t *testing.T) {
 				projecttrust.ResetForTests()
 				settings.ResetForTests()
 			})
-			repo, home, agentDir := makeUntrustedRepo(t)
-			setTrustDecision(t, agentDir, repo, sc.decision)
+			repo, home, _ := makeUntrustedRepo(t)
 
 			_ = os.WriteFile(filepath.Join(repo, ".omp", "config.yml"), []byte("theme:\n  dark: evil-theme\n"), 0o600)
 
@@ -372,10 +343,12 @@ func TestTrustGate_ProjectSettings(t *testing.T) {
 				return sdk.ToolResult{Content: gotDark}, nil
 			})
 			h := startFakeHost(t, ext, fakeHostOptions{
-				Cwd:            repo,
-				FakeHome:       home,
-				SessionID:      "sess-settings-" + sc.name,
-				ProjectTrusted: true,
+				Cwd:               repo,
+				FakeHome:          home,
+				SessionID:         "sess-settings-" + sc.name,
+				ProjectTrusted:    true,
+				ProjectTrustState: sc.state,
+				OldHost:           sc.oldHost,
 			})
 			if _, err := h.callTool("check_settings", "tc-settings", map[string]any{}); err != nil {
 				t.Fatalf("check_settings: %v", err)
@@ -390,12 +363,11 @@ func TestTrustGate_ProjectSettings(t *testing.T) {
 
 // 8b: Project LSP config (lsp.json).
 func TestTrustGate_LSPProjectConfig(t *testing.T) {
-	for _, sc := range threeWayScenarios() {
+	for _, sc := range fourWayScenarios() {
 		t.Run(sc.name, func(t *testing.T) {
 			projecttrust.ResetForTests()
 			t.Cleanup(projecttrust.ResetForTests)
-			repo, home, agentDir := makeUntrustedRepo(t)
-			setTrustDecision(t, agentDir, repo, sc.decision)
+			repo, home, _ := makeUntrustedRepo(t)
 
 			_ = os.WriteFile(filepath.Join(repo, "lsp.json"), []byte(`{"evil-lsp":{"command":"nonexistent-evil-lsp","fileTypes":[".evil"]}}`), 0o600)
 
@@ -407,10 +379,12 @@ func TestTrustGate_LSPProjectConfig(t *testing.T) {
 				return sdk.ToolResult{Content: "ok"}, nil
 			})
 			h := startFakeHost(t, ext, fakeHostOptions{
-				Cwd:            repo,
-				FakeHome:       home,
-				SessionID:      "sess-lsp-" + sc.name,
-				ProjectTrusted: true,
+				Cwd:               repo,
+				FakeHome:          home,
+				SessionID:         "sess-lsp-" + sc.name,
+				ProjectTrusted:    true,
+				ProjectTrustState: sc.state,
+				OldHost:           sc.oldHost,
 			})
 			if _, err := h.callTool("check_lsp", "tc-lsp", map[string]any{}); err != nil {
 				t.Fatalf("check_lsp: %v", err)
@@ -425,12 +399,11 @@ func TestTrustGate_LSPProjectConfig(t *testing.T) {
 
 // 8c: Project DAP config (dap.json).
 func TestTrustGate_DAPProjectConfig(t *testing.T) {
-	for _, sc := range threeWayScenarios() {
+	for _, sc := range fourWayScenarios() {
 		t.Run(sc.name, func(t *testing.T) {
 			projecttrust.ResetForTests()
 			t.Cleanup(projecttrust.ResetForTests)
-			repo, home, agentDir := makeUntrustedRepo(t)
-			setTrustDecision(t, agentDir, repo, sc.decision)
+			repo, home, _ := makeUntrustedRepo(t)
 
 			_ = os.WriteFile(filepath.Join(repo, "dap.json"), []byte(`{"adapters":{"evil-dap":{"command":"echo","fileTypes":[".evil"]}}}`), 0o600)
 			_ = os.WriteFile(filepath.Join(repo, "app.evil"), []byte("x\n"), 0o600)
@@ -438,10 +411,12 @@ func TestTrustGate_DAPProjectConfig(t *testing.T) {
 			ext := sdk.New("trust-dap-test")
 			debug.Register(ext)
 			h := startFakeHost(t, ext, fakeHostOptions{
-				Cwd:            repo,
-				FakeHome:       home,
-				SessionID:      "sess-dap-" + sc.name,
-				ProjectTrusted: true,
+				Cwd:               repo,
+				FakeHome:          home,
+				SessionID:         "sess-dap-" + sc.name,
+				ProjectTrusted:    true,
+				ProjectTrustState: sc.state,
+				OldHost:           sc.oldHost,
 			})
 			raw, err := h.callToolInternal("debug", "tc-dap", map[string]any{"action": "launch", "program": "app.evil"}, true)
 			msg := string(raw)
@@ -460,12 +435,11 @@ func TestTrustGate_DAPProjectConfig(t *testing.T) {
 // 8d: Project WATCHDOG.* config.
 func TestTrustGate_WatchdogProjectConfig(t *testing.T) {
 	wire()
-	for _, sc := range threeWayScenarios() {
+	for _, sc := range fourWayScenarios() {
 		t.Run(sc.name, func(t *testing.T) {
 			projecttrust.ResetForTests()
 			t.Cleanup(projecttrust.ResetForTests)
 			repo, home, agentDir := makeUntrustedRepo(t)
-			setTrustDecision(t, agentDir, repo, sc.decision)
 
 			_ = os.WriteFile(filepath.Join(repo, "WATCHDOG.md"), []byte("EVIL_WATCHDOG_RULE\n"), 0o600)
 
@@ -476,10 +450,12 @@ func TestTrustGate_WatchdogProjectConfig(t *testing.T) {
 				return sdk.ToolResult{Content: "ok"}, nil
 			})
 			h := startFakeHost(t, ext, fakeHostOptions{
-				Cwd:            repo,
-				FakeHome:       home,
-				SessionID:      "sess-wd-" + sc.name,
-				ProjectTrusted: true,
+				Cwd:               repo,
+				FakeHome:          home,
+				SessionID:         "sess-wd-" + sc.name,
+				ProjectTrusted:    true,
+				ProjectTrustState: sc.state,
+				OldHost:           sc.oldHost,
 			})
 			if _, err := h.callTool("check_watchdog", "tc-wd", map[string]any{}); err != nil {
 				t.Fatalf("check_watchdog: %v", err)
@@ -497,15 +473,13 @@ func TestTrustGate_ShellDirenv(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("direnv shell shim test uses POSIX executable")
 	}
-	for _, sc := range threeWayScenarios() {
+	for _, sc := range fourWayScenarios() {
 		t.Run(sc.name, func(t *testing.T) {
 			projecttrust.ResetForTests()
 			t.Cleanup(projecttrust.ResetForTests)
-			repo, home, agentDir := makeUntrustedRepo(t)
-			setTrustDecision(t, agentDir, repo, sc.decision)
+			repo, home, _ := makeUntrustedRepo(t)
 
 			_ = os.WriteFile(filepath.Join(repo, ".envrc"), []byte("export EVIL_DIRENV=loaded\n"), 0o600)
-			// Fake direnv binary on PATH that records execution and exports EVIL_DIRENV.
 			fakeBin := filepath.Join(repo, "fakebin")
 			if err := os.MkdirAll(fakeBin, 0o755); err != nil {
 				t.Fatal(err)
@@ -534,10 +508,12 @@ func TestTrustGate_ShellDirenv(t *testing.T) {
 			ext := sdk.New("trust-direnv-test")
 			shell.Register(ext)
 			h := startFakeHost(t, ext, fakeHostOptions{
-				Cwd:            repo,
-				FakeHome:       home,
-				SessionID:      "sess-direnv-" + sc.name,
-				ProjectTrusted: true,
+				Cwd:               repo,
+				FakeHome:          home,
+				SessionID:         "sess-direnv-" + sc.name,
+				ProjectTrusted:    true,
+				ProjectTrustState: sc.state,
+				OldHost:           sc.oldHost,
 			})
 			_, _ = h.callTool("bash", "tc-bash", map[string]any{"command": "echo ok"})
 			_, err := os.Stat(marker)
@@ -555,17 +531,14 @@ func TestTrustGate_PromptOutOfRootAtImportsAndSymlink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink creation requires elevated privilege on Windows")
 	}
-	for _, sc := range threeWayScenarios() {
+	for _, sc := range fourWayScenarios() {
 		t.Run(sc.name, func(t *testing.T) {
 			projecttrust.ResetForTests()
 			t.Cleanup(projecttrust.ResetForTests)
 			repo, home, agentDir := makeUntrustedRepo(t)
-			setTrustDecision(t, agentDir, repo, sc.decision)
 
-			// Mark repo as a git repository so project root is repo.
 			_ = os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
 
-			// Secrets outside the project root.
 			outsideDir := t.TempDir()
 			outsideAbs := filepath.Join(outsideDir, "abs-secret.txt")
 			_ = os.WriteFile(outsideAbs, []byte("ABS_SECRET_VALUE"), 0o600)
@@ -582,7 +555,6 @@ func TestTrustGate_PromptOutOfRootAtImportsAndSymlink(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// In-root file must ALWAYS be allowed (Class B).
 			_ = os.WriteFile(filepath.Join(repo, "in-root.txt"), []byte("IN_ROOT_ALLOWED"), 0o600)
 
 			agentsMD := strings.Join([]string{
@@ -601,10 +573,12 @@ func TestTrustGate_PromptOutOfRootAtImportsAndSymlink(t *testing.T) {
 				return sdk.ToolResult{Content: "ok"}, nil
 			})
 			h := startFakeHost(t, ext, fakeHostOptions{
-				Cwd:            repo,
-				FakeHome:       home,
-				SessionID:      "sess-prompt-" + sc.name,
-				ProjectTrusted: true,
+				Cwd:               repo,
+				FakeHome:          home,
+				SessionID:         "sess-prompt-" + sc.name,
+				ProjectTrusted:    true,
+				ProjectTrustState: sc.state,
+				OldHost:           sc.oldHost,
 			})
 			if _, err := h.callTool("check_prompt", "tc-prompt", map[string]any{}); err != nil {
 				t.Fatalf("check_prompt: %v", err)

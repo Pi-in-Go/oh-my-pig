@@ -1,27 +1,16 @@
-// Package projecttrust evaluates explicit project trust for oh-my-pig.
+// Package projecttrust evaluates explicit project trust for oh-my-pig via PiG's
+// three-state ctx.ProjectTrustState() API (extensions/sdk/context.go:2620-2640).
 //
-// PiG asks its project-trust question only when the project has files under
-// .pig/.pi (internal/codingagent/trust_manager.go:33-42). For a project with
-// none of those and no stored decision, ctx.IsProjectTrusted() answers true
-// (coding/cli/cli_runtime_build.go:205-211, coding/cli/project_trust.go:44-50:
-// saved == nil || *saved). Until PiG core changes, oh-my-pig treats a project
-// as trusted only when:
-//  1. ctx.IsProjectTrusted() returns (true, nil), AND
-//  2. Either PiG's stored decision for cwd or its nearest ancestor in
-//     <agentDir>/trust.json is explicitly true (matching
-//     ProjectTrustStore.GetEntry, internal/codingagent/trust_manager.go:307-330),
-//     OR the user's <agentDir>/settings.json sets "defaultProjectTrust": "always".
-//
-// A host false/error or a stored false decision always denies trust, even when
-// defaultProjectTrust is "always".
+// Project files load only when the host reports sdk.ProjectTrustStateTrusted
+// ("trusted"). "refused", "undecided", any unknown value, or any host/transport
+// error (including an older host that does not implement projectTrustState)
+// loads nothing from the project.
 package projecttrust
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -31,11 +20,11 @@ import (
 )
 
 type sessionEntry struct {
-	cwd      string
-	agentDir string
-	trusted  bool
-	warned   bool
-	ignored  map[string]int
+	cwd     string
+	state   sdk.ProjectTrustState
+	trusted bool
+	warned  bool
+	ignored map[string]int
 }
 
 var (
@@ -73,41 +62,40 @@ func ResetForTests() {
 	mu.Unlock()
 }
 
-// IsTrusted reports whether ctx's project is explicitly trusted.
-// The decision is cached per session and refreshed when cwd or agentDir changes.
+// IsTrusted reports whether ctx's project is explicitly trusted
+// (ctx.ProjectTrustState() == sdk.ProjectTrustStateTrusted).
+// The decision is cached per session and refreshed when cwd changes.
 func IsTrusted(ctx sdk.Context) bool {
 	trusted, _ := Check(ctx)
 	return trusted
 }
 
-// Check evaluates explicit project trust for ctx, returning any host error from
-// ctx.IsProjectTrusted() so callers that must distinguish transient host errors
-// from a false decision can do so. When cached for the same session+cwd+agentDir,
-// returns the cached boolean and nil error.
-func Check(ctx sdk.Context) (bool, error) {
+// State reports the host's three-state project trust decision for ctx,
+// returning ("", err) on host/transport error or an empty context.
+func State(ctx sdk.Context) (sdk.ProjectTrustState, error) {
 	var zero sdk.Context
 	if ctx == zero {
-		return false, fmt.Errorf("empty sdk context")
+		return "", fmt.Errorf("empty sdk context")
 	}
 	sid := safeSessionID(ctx)
 	cwd := safeCwd(ctx)
-	agentDir := AgentDir(ctx)
 
 	if sid != "" {
 		mu.Lock()
 		ent := sessions[sid]
-		if ent != nil && ent.cwd == cwd && ent.agentDir == agentDir {
-			t := ent.trusted
+		if ent != nil && ent.cwd == cwd && ent.state != "" {
+			st := ent.state
 			mu.Unlock()
-			return t, nil
+			return st, nil
 		}
 		mu.Unlock()
 	}
 
-	trusted, err := evaluate(ctx, cwd, agentDir)
+	st, err := safeHostProjectTrustState(ctx)
 	if err != nil {
-		return false, err
+		return "", err
 	}
+	trusted := st == sdk.ProjectTrustStateTrusted
 
 	if sid != "" {
 		mu.Lock()
@@ -116,16 +104,28 @@ func Check(ctx sdk.Context) (bool, error) {
 			ent = &sessionEntry{}
 			sessions[sid] = ent
 		}
-		if ent.cwd != cwd || ent.agentDir != agentDir {
+		if ent.cwd != cwd {
 			ent.warned = false
 			ent.ignored = nil
 		}
 		ent.cwd = cwd
-		ent.agentDir = agentDir
+		ent.state = st
 		ent.trusted = trusted
 		mu.Unlock()
 	}
-	return trusted, nil
+	return st, nil
+}
+
+// Check evaluates explicit project trust for ctx, returning any host error from
+// ctx.ProjectTrustState() so callers that must distinguish transient host errors
+// from a false decision can do so. When cached for the same session+cwd,
+// returns the cached boolean and nil error.
+func Check(ctx sdk.Context) (bool, error) {
+	st, err := State(ctx)
+	if err != nil {
+		return false, err
+	}
+	return st == sdk.ProjectTrustStateTrusted, nil
 }
 
 // Refresh forces a fresh trust evaluation for ctx (e.g. on session_start) and
@@ -137,11 +137,11 @@ func Refresh(ctx sdk.Context) (bool, error) {
 	}
 	sid := safeSessionID(ctx)
 	cwd := safeCwd(ctx)
-	agentDir := AgentDir(ctx)
-	trusted, err := evaluate(ctx, cwd, agentDir)
+	st, err := safeHostProjectTrustState(ctx)
 	if err != nil {
 		return false, err
 	}
+	trusted := st == sdk.ProjectTrustStateTrusted
 	if sid != "" {
 		mu.Lock()
 		ent := sessions[sid]
@@ -149,12 +149,12 @@ func Refresh(ctx sdk.Context) (bool, error) {
 			ent = &sessionEntry{}
 			sessions[sid] = ent
 		}
-		if ent.cwd != cwd || ent.agentDir != agentDir {
+		if ent.cwd != cwd {
 			ent.warned = false
 			ent.ignored = nil
 		}
 		ent.cwd = cwd
-		ent.agentDir = agentDir
+		ent.state = st
 		ent.trusted = trusted
 		mu.Unlock()
 	}
@@ -179,133 +179,6 @@ func AgentDir(ctx sdk.Context) string {
 	return ""
 }
 
-func evaluate(ctx sdk.Context, cwd, agentDir string) (bool, error) {
-	hostTrusted, err := safeHostIsProjectTrusted(ctx)
-	if err != nil {
-		return false, err
-	}
-	if !hostTrusted {
-		return false, nil
-	}
-	return IsStoredTrusted(cwd, agentDir), nil
-}
-
-// IsStoredTrusted checks PiG's <agentDir>/trust.json (nearest ancestor decision
-// as in ProjectTrustStore.GetEntry, internal/codingagent/trust_manager.go:307-330)
-// and falls back to defaultProjectTrust == "always" in <agentDir>/settings.json
-// only when no stored decision exists. A stored false always returns false.
-func IsStoredTrusted(cwd, agentDir string) bool {
-	if strings.TrimSpace(cwd) == "" || strings.TrimSpace(agentDir) == "" {
-		return false
-	}
-	decision, found, err := readStoredDecision(cwd, agentDir)
-	if err != nil {
-		return false
-	}
-	if found {
-		return decision
-	}
-	return isDefaultProjectTrustAlways(agentDir)
-}
-
-func readStoredDecision(cwd, agentDir string) (decision bool, found bool, err error) {
-	trustPath := filepath.Join(agentDir, "trust.json")
-	data, readErr := os.ReadFile(trustPath)
-	if readErr != nil {
-		if os.IsNotExist(readErr) {
-			return false, false, nil
-		}
-		return false, false, readErr
-	}
-	data = stripBOM(data)
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return false, false, err
-	}
-	if len(raw) == 0 {
-		return false, false, nil
-	}
-
-	entries := make(map[string]*bool, len(raw))
-	for k, v := range raw {
-		switch strings.TrimSpace(string(v)) {
-		case "true":
-			b := true
-			entries[k] = &b
-		case "false":
-			b := false
-			entries[k] = &b
-		case "null":
-			entries[k] = nil
-		default:
-			return false, false, fmt.Errorf("invalid trust value for %q", k)
-		}
-	}
-
-	// Build comparison-key lookup matching trust_manager.go:200-213.
-	byKey := make(map[string][]*bool, len(entries))
-	// Sort keys for deterministic matching when multiple casings exist on Windows.
-	keys := make([]string, 0, len(entries))
-	for k := range entries {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		ck := pathComparisonKey(k)
-		byKey[ck] = append(byKey[ck], entries[k])
-	}
-
-	for current := canonicalizeTrustPath(cwd); ; current = filepath.Dir(current) {
-		ck := pathComparisonKey(current)
-		for _, val := range byKey[ck] {
-			if val != nil {
-				return *val, true, nil
-			}
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			return false, false, nil
-		}
-	}
-}
-
-func isDefaultProjectTrustAlways(agentDir string) bool {
-	settingsPath := filepath.Join(agentDir, "settings.json")
-	data, err := os.ReadFile(settingsPath)
-	if err != nil {
-		return false
-	}
-	data = stripBOM(data)
-	var obj map[string]any
-	if err := json.Unmarshal(data, &obj); err != nil {
-		return false
-	}
-	v, ok := obj["defaultProjectTrust"].(string)
-	return ok && strings.TrimSpace(v) == "always"
-}
-
-func canonicalizeTrustPath(p string) string {
-	p = expandTilde(p)
-	if abs, err := filepath.Abs(p); err == nil {
-		p = abs
-	}
-	if real, err := filepath.EvalSymlinks(p); err == nil && real != "" {
-		p = real
-	}
-	return filepath.Clean(p)
-}
-
-func pathComparisonKey(p string) string {
-	p = filepath.Clean(p)
-	if abs, err := filepath.Abs(p); err == nil {
-		p = abs
-	}
-	if runtime.GOOS == "windows" {
-		return strings.ToLower(p)
-	}
-	return p
-}
-
 func expandTilde(p string) string {
 	if p == "~" {
 		if h, err := os.UserHomeDir(); err == nil && h != "" {
@@ -317,13 +190,6 @@ func expandTilde(p string) string {
 		}
 	}
 	return p
-}
-
-func stripBOM(b []byte) []byte {
-	if len(b) >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF {
-		return b[3:]
-	}
-	return b
 }
 
 // ── Startup ignored-project-config warning ──────────────────────────────────
@@ -468,7 +334,9 @@ func ScanIgnored(cwd string) map[string]int {
 }
 
 // FormatIgnoredWarning formats a concise one-line startup warning describing
-// ignored project items by kind and count. Returns "" when counts is empty.
+// ignored project items by kind and count. Worded to stay accurate whether
+// project trust was refused or left undecided (e.g. non-interactive / no-UI).
+// Returns "" when counts is empty.
 func FormatIgnoredWarning(counts map[string]int) string {
 	if len(counts) == 0 {
 		return ""
@@ -492,7 +360,7 @@ func FormatIgnoredWarning(counts map[string]int) string {
 			parts = append(parts, fmt.Sprintf("%d %s", n, pluralizeKind(k)))
 		}
 	}
-	return fmt.Sprintf("Untrusted project: ignored %s. Run /trust and restart to trust this project.", strings.Join(parts, ", "))
+	return fmt.Sprintf("Project not trusted: ignored %s. Use /trust in an interactive session and restart to allow them.", strings.Join(parts, ", "))
 }
 
 func pluralizeKind(kind string) string {
@@ -505,7 +373,8 @@ func pluralizeKind(kind string) string {
 }
 
 // WarnIgnoredOnce emits ONE warning notification per session (and per cwd) when
-// the project is untrusted and Class A project files were found and ignored.
+// the project is not trusted (refused, undecided, or error) and Class A project
+// files were found and ignored.
 func WarnIgnoredOnce(ctx sdk.Context) string {
 	var zero sdk.Context
 	if ctx == zero {
@@ -519,14 +388,13 @@ func WarnIgnoredOnce(ctx sdk.Context) string {
 		return ""
 	}
 	sid := safeSessionID(ctx)
-	agentDir := AgentDir(ctx)
 	key := sid
 	if key == "" {
-		key = "_cwd:" + canonicalizeTrustPath(cwd)
+		key = "_cwd:" + canonicalPath(cwd)
 	}
 	mu.Lock()
 	ent := sessions[key]
-	if ent != nil && ent.cwd == cwd && ent.agentDir == agentDir && ent.warned {
+	if ent != nil && ent.cwd == cwd && ent.warned {
 		mu.Unlock()
 		return ""
 	}
@@ -541,15 +409,14 @@ func WarnIgnoredOnce(ctx sdk.Context) string {
 	mu.Lock()
 	ent = sessions[key]
 	if ent == nil {
-		ent = &sessionEntry{cwd: cwd, agentDir: agentDir}
+		ent = &sessionEntry{cwd: cwd}
 		sessions[key] = ent
 	}
-	if ent.cwd == cwd && ent.agentDir == agentDir && ent.warned {
+	if ent.cwd == cwd && ent.warned {
 		mu.Unlock()
 		return ""
 	}
 	ent.cwd = cwd
-	ent.agentDir = agentDir
 	ent.warned = true
 	ent.ignored = counts
 	mu.Unlock()
@@ -558,19 +425,29 @@ func WarnIgnoredOnce(ctx sdk.Context) string {
 	return msg
 }
 
+func canonicalPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil && real != "" {
+		p = real
+	}
+	return filepath.Clean(p)
+}
+
 func isRegularFile(p string) bool {
 	info, err := os.Stat(p)
 	return err == nil && info.Mode().IsRegular()
 }
 
-func safeHostIsProjectTrusted(ctx sdk.Context) (trusted bool, err error) {
+func safeHostProjectTrustState(ctx sdk.Context) (state sdk.ProjectTrustState, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			trusted = false
+			state = ""
 			err = fmt.Errorf("context inactive: %v", r)
 		}
 	}()
-	return ctx.IsProjectTrusted()
+	return ctx.ProjectTrustState()
 }
 
 func safeSessionID(ctx sdk.Context) string {

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/approval"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/gate"
@@ -3217,10 +3218,11 @@ func TestEvalAutoBackgroundCancelInterruptsCell(t *testing.T) {
 	if _, errMsg := h.callTool("eval", map[string]any{"language": "py", "code": "ready = True"}); errMsg != "" {
 		t.Fatalf("warmup failed: %s", errMsg)
 	}
+	readyFile := filepath.Join(t.TempDir(), "cell-running")
 	threshold.Store(40)
 	raw, errMsg := h.callTool("eval", map[string]any{
 		"language": "py",
-		"code":     "import time\ntime.sleep(30)\nprint('should_not_finish')",
+		"code":     fmt.Sprintf("import pathlib, time\npathlib.Path(%q).write_text('running')\ntime.sleep(30)\nprint('should_not_finish')", readyFile),
 		"timeout":  0,
 	})
 	if errMsg != "" {
@@ -3236,6 +3238,17 @@ func TestEvalAutoBackgroundCancelInterruptsCell(t *testing.T) {
 	j, ok := jobs.Get(sessID, details.Async.JobID)
 	if !ok {
 		t.Fatalf("expected job %q in jobs registry", details.Async.JobID)
+	}
+	// Wait until the cell is actually executing inside the Python kernel before cancelling.
+	waitDeadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(waitDeadline) {
+		if _, err := os.Stat(readyFile); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := os.Stat(readyFile); err != nil {
+		t.Fatalf("cell did not start executing in kernel before cancel: %v", err)
 	}
 
 	j.Cancel()

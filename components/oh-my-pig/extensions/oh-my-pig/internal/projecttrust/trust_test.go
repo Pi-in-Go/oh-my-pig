@@ -39,13 +39,13 @@ type trustWireFrame struct {
 }
 
 type trustFakeHost struct {
-	t           *testing.T
-	nc          net.Conn
-	cwd         string
-	sessionID   string
-	hostTrusted bool
-	hostErr     string
-	trustCalls  atomic.Int32
+	t          *testing.T
+	nc         net.Conn
+	cwd        string
+	sessionID  string
+	trustState string // "trusted", "refused", "undecided"
+	oldHost    bool   // simulate old host that does not know projectTrustState
+	trustCalls atomic.Int32
 
 	writeMu  sync.Mutex
 	mu       sync.Mutex
@@ -56,18 +56,21 @@ type trustFakeHost struct {
 	runDone  chan error
 }
 
-func startTrustHost(t *testing.T, ext *sdk.Extension, cwd, sessionID string, hostTrusted bool) *trustFakeHost {
+func startTrustHost(t *testing.T, ext *sdk.Extension, cwd, sessionID, trustState string, oldHost bool) *trustFakeHost {
 	t.Helper()
+	t.Setenv("PIG_CODING_AGENT_DIR", "")
+	t.Setenv("PI_CODING_AGENT_DIR", "")
 	hostConn, extConn := net.Pipe()
 	h := &trustFakeHost{
-		t:           t,
-		nc:          hostConn,
-		cwd:         cwd,
-		sessionID:   sessionID,
-		hostTrusted: hostTrusted,
-		handlers:    map[string][]int{},
-		pending:     map[string]chan trustWireFrame{},
-		runDone:     make(chan error, 1),
+		t:          t,
+		nc:         hostConn,
+		cwd:        cwd,
+		sessionID:  sessionID,
+		trustState: trustState,
+		oldHost:    oldHost,
+		handlers:   map[string][]int{},
+		pending:    map[string]chan trustWireFrame{},
+		runDone:    make(chan error, 1),
 	}
 	go func() { h.runDone <- ext.RunWithConn(extConn) }()
 
@@ -162,13 +165,15 @@ func (h *trustFakeHost) answer(f trustWireFrame) {
 	var errMsg string
 
 	switch f.Call.Method {
-	case "isProjectTrusted":
+	case "projectTrustState":
 		h.trustCalls.Add(1)
-		if h.hostErr != "" {
-			errMsg = h.hostErr
+		if h.oldHost {
+			errMsg = "unknown host method: projectTrustState"
 		} else {
-			res = map[string]any{"trusted": h.hostTrusted}
+			res = map[string]any{"state": h.trustState}
 		}
+	case "isProjectTrusted":
+		res = map[string]any{"trusted": h.trustState == "trusted"}
 	case "sessionRead":
 		m, _ := args["method"].(string)
 		switch m {
@@ -260,162 +265,55 @@ func (h *trustFakeHost) fire(event string, payload map[string]any) {
 	}
 }
 
-func canonicalPath(p string) string {
-	abs, err := filepath.Abs(p)
-	if err == nil {
-		p = abs
-	}
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		p = real
-	}
-	return filepath.Clean(p)
-}
-
-func writeTrustFile(t *testing.T, agentDir string, entries map[string]*bool) {
-	t.Helper()
-	if err := os.MkdirAll(agentDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal(entries)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(agentDir, "trust.json"), raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestExplicitTrustHelperRuleAndCaching(t *testing.T) {
+func TestProjectTrustStateRuleAndCaching(t *testing.T) {
 	projecttrust.ResetForTests()
 	t.Cleanup(projecttrust.ResetForTests)
 
-	agentDir := t.TempDir()
-	t.Setenv("PIG_CODING_AGENT_DIR", agentDir)
-	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	repo := t.TempDir()
 
-	parent := t.TempDir()
-	repo := filepath.Join(parent, "repo")
-	sub := filepath.Join(repo, "sub")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name        string
+		state       string
+		oldHost     bool
+		wantTrusted bool
+		wantCalls   int32
+	}{
+		{name: "trusted", state: "trusted", wantTrusted: true, wantCalls: 1},
+		{name: "refused", state: "refused", wantTrusted: false, wantCalls: 1},
+		{name: "undecided", state: "undecided", wantTrusted: false, wantCalls: 1},
+		{name: "old_host_unknown_method", state: "trusted", oldHost: true, wantTrusted: false, wantCalls: 2},
 	}
 
-	// 1. Host answers TRUE, empty trust store -> UNTRUSTED.
-	t.Run("host true with empty store is untrusted", func(t *testing.T) {
-		projecttrust.ResetForTests()
-		ext := sdk.New("pt-1")
-		var got bool
-		ext.Tool("check", "check", map[string]any{"type": "object"}, func(ctx sdk.Context, _ map[string]any) (any, error) {
-			got = projecttrust.IsTrusted(ctx)
-			// Second call in same session hits cache (only 1 host call).
-			_ = projecttrust.IsTrusted(ctx)
-			return sdk.ToolResult{Content: "ok"}, nil
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			projecttrust.ResetForTests()
+			ext := sdk.New("pt-" + tc.name)
+			var got bool
+			ext.Tool("check", "check", map[string]any{"type": "object"}, func(ctx sdk.Context, _ map[string]any) (any, error) {
+				got = projecttrust.IsTrusted(ctx)
+				// Second call hits per-session cache unless the host returned an error.
+				_ = projecttrust.IsTrusted(ctx)
+				return sdk.ToolResult{Content: "ok"}, nil
+			})
+			h := startTrustHost(t, ext, repo, "s-"+tc.name, tc.state, tc.oldHost)
+			if _, err := h.callTool("check", map[string]any{}); err != "" {
+				t.Fatalf("callTool: %s", err)
+			}
+			if got != tc.wantTrusted {
+				t.Fatalf("IsTrusted = %v, want %v", got, tc.wantTrusted)
+			}
+			if h.trustCalls.Load() != tc.wantCalls {
+				t.Fatalf("projectTrustState calls = %d, want %d", h.trustCalls.Load(), tc.wantCalls)
+			}
 		})
-		h := startTrustHost(t, ext, repo, "s1", true)
-		if _, err := h.callTool("check", map[string]any{}); err != "" {
-			t.Fatalf("callTool: %s", err)
-		}
-		if got {
-			t.Fatal("expected untrusted when trust.json is empty even if host answers true")
-		}
-		if h.trustCalls.Load() != 1 {
-			t.Fatalf("expected 1 cached host isProjectTrusted call, got %d", h.trustCalls.Load())
-		}
-	})
-
-	// 2. Stored true on ancestor -> TRUSTED for subdir.
-	t.Run("stored true on ancestor trusts subdir", func(t *testing.T) {
-		projecttrust.ResetForTests()
-		tr := true
-		writeTrustFile(t, agentDir, map[string]*bool{canonicalPath(parent): &tr})
-		ext := sdk.New("pt-2")
-		var got bool
-		ext.Tool("check", "check", map[string]any{"type": "object"}, func(ctx sdk.Context, _ map[string]any) (any, error) {
-			got = projecttrust.IsTrusted(ctx)
-			return sdk.ToolResult{Content: "ok"}, nil
-		})
-		h := startTrustHost(t, ext, sub, "s2", true)
-		if _, err := h.callTool("check", map[string]any{}); err != "" {
-			t.Fatalf("callTool: %s", err)
-		}
-		if !got {
-			t.Fatal("expected trusted via ancestor entry in trust.json")
-		}
-	})
-
-	// 3. Stored false on child overrides ancestor true -> UNTRUSTED.
-	t.Run("stored false on child overrides ancestor true", func(t *testing.T) {
-		projecttrust.ResetForTests()
-		tr, fa := true, false
-		writeTrustFile(t, agentDir, map[string]*bool{
-			canonicalPath(parent): &tr,
-			canonicalPath(repo):   &fa,
-		})
-		ext := sdk.New("pt-3")
-		var got bool
-		ext.Tool("check", "check", map[string]any{"type": "object"}, func(ctx sdk.Context, _ map[string]any) (any, error) {
-			got = projecttrust.IsTrusted(ctx)
-			return sdk.ToolResult{Content: "ok"}, nil
-		})
-		h := startTrustHost(t, ext, sub, "s3", true)
-		if _, err := h.callTool("check", map[string]any{}); err != "" {
-			t.Fatalf("callTool: %s", err)
-		}
-		if got {
-			t.Fatal("expected stored false on nearer ancestor to deny trust")
-		}
-	})
-
-	// 4. Host answers FALSE even with stored true -> UNTRUSTED.
-	t.Run("host false overrides stored true", func(t *testing.T) {
-		projecttrust.ResetForTests()
-		tr := true
-		writeTrustFile(t, agentDir, map[string]*bool{canonicalPath(repo): &tr})
-		ext := sdk.New("pt-4")
-		var got bool
-		ext.Tool("check", "check", map[string]any{"type": "object"}, func(ctx sdk.Context, _ map[string]any) (any, error) {
-			got = projecttrust.IsTrusted(ctx)
-			return sdk.ToolResult{Content: "ok"}, nil
-		})
-		h := startTrustHost(t, ext, repo, "s4", false)
-		if _, err := h.callTool("check", map[string]any{}); err != "" {
-			t.Fatalf("callTool: %s", err)
-		}
-		if got {
-			t.Fatal("expected host false to deny trust")
-		}
-	})
-
-	// 5. defaultProjectTrust: "always" trusts when undecided, but stored false still denies.
-	t.Run("defaultProjectTrust always", func(t *testing.T) {
-		projecttrust.ResetForTests()
-		alwaysAgentDir := t.TempDir()
-		t.Setenv("PIG_CODING_AGENT_DIR", alwaysAgentDir)
-		t.Setenv("PI_CODING_AGENT_DIR", alwaysAgentDir)
-		if err := os.WriteFile(filepath.Join(alwaysAgentDir, "settings.json"), []byte(`{"defaultProjectTrust":"always"}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if !projecttrust.IsStoredTrusted(repo, alwaysAgentDir) {
-			t.Fatal("expected defaultProjectTrust=always to trust undecided repo")
-		}
-		fa := false
-		writeTrustFile(t, alwaysAgentDir, map[string]*bool{canonicalPath(repo): &fa})
-		if projecttrust.IsStoredTrusted(repo, alwaysAgentDir) {
-			t.Fatal("expected explicit stored false to override defaultProjectTrust=always")
-		}
-	})
+	}
 }
 
 func TestStartupWarningShownOnceByKindAndCount(t *testing.T) {
 	projecttrust.ResetForTests()
 	t.Cleanup(projecttrust.ResetForTests)
 
-	agentDir := t.TempDir()
-	t.Setenv("PIG_CODING_AGENT_DIR", agentDir)
-	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
-
 	repo := t.TempDir()
-	// Populate multiple Class A project files.
 	_ = os.MkdirAll(filepath.Join(repo, ".omp", "agents"), 0o755)
 	_ = os.MkdirAll(filepath.Join(repo, ".omp", "plugins", "p1", ".omp-plugin"), 0o755)
 	_ = os.MkdirAll(filepath.Join(repo, ".venv", "bin"), 0o755)
@@ -433,7 +331,7 @@ func TestStartupWarningShownOnceByKindAndCount(t *testing.T) {
 
 	ext := sdk.New("pt-warn")
 	projecttrust.Register(ext)
-	h := startTrustHost(t, ext, repo, "warn-sess", true)
+	h := startTrustHost(t, ext, repo, "warn-sess", "refused", false)
 
 	// Fire session_start twice: warning must appear ONCE.
 	h.fire(sdk.EventSessionStart, map[string]any{"type": sdk.EventSessionStart})
@@ -448,7 +346,7 @@ func TestStartupWarningShownOnceByKindAndCount(t *testing.T) {
 	}
 	msg := notifies[0]
 	for _, want := range []string{
-		"Untrusted project: ignored",
+		"Project not trusted: ignored",
 		"2 MCP configs",
 		"1 plugin",
 		"1 Python venv",

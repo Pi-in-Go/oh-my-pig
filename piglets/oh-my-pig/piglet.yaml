@@ -235,6 +235,28 @@ slots:
 discovery:
   extensions: [user, workspace]
   skills: [user, workspace]
+contextFiles: trusted-only
+projectTrust:
+  paths:
+    - .omp
+    - .mcp.json
+    - ssh.json
+    - .ssh.json
+    - lsp.json
+    - .lsp.json
+    - lsp.yaml
+    - .lsp.yaml
+    - lsp.yml
+    - .lsp.yml
+    - dap.json
+    - .dap.json
+    - dap.yaml
+    - .dap.yaml
+    - dap.yml
+    - .dap.yml
+    - WATCHDOG.yml
+    - WATCHDOG.yaml
+    - WATCHDOG.md
 # Match omp's inline flow (composer sits directly below the welcome banner, not pinned
 # to the bottom of an alt-screen void) and suppress verbose [Context]/[Skills]/[Extensions]
 # resource dumps while keeping the welcome header visible.

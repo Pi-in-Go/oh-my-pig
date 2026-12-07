@@ -1247,8 +1247,13 @@ func (k *pythonKernel) execRaw(
 		cancelled = p.cancelled
 	case <-ctx.Done():
 		cancelled = true
-		sendInterrupt(k.cmd.Process)
+		// Write the targeted interrupt frame before sending SIGINT so
+		// py_runner.py's reader thread records runID in interrupt_ids before
+		// the signal arrives (or raises on entry if the cell has not started
+		// executing yet), preventing a missed-interrupt escalation that kills
+		// the kernel.
 		_ = k.tryWriteLine(map[string]any{"type": "interrupt", "id": runID})
+		sendInterrupt(k.cmd.Process)
 		timer := time.NewTimer(k.interruptWait)
 		select {
 		case <-p.done:

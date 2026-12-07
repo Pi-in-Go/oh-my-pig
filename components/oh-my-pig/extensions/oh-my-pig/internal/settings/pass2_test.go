@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -400,11 +399,15 @@ func TestTrustCheckedOnceAndRefreshedAtTurnStart(t *testing.T) {
 		Cwd:       cwd,
 		SessionID: "sess-n4",
 		OnCall: func(method string, _ map[string]any) (map[string]any, string) {
-			if method == "isProjectTrusted" {
+			if method == "projectTrustState" {
 				trustedMu.Lock()
 				v := isTrusted
 				trustedMu.Unlock()
-				return map[string]any{"trusted": v}, ""
+				st := "refused"
+				if v {
+					st = "trusted"
+				}
+				return map[string]any{"state": st}, ""
 			}
 			return nil, ""
 		},
@@ -415,10 +418,10 @@ func TestTrustCheckedOnceAndRefreshedAtTurnStart(t *testing.T) {
 		t.Fatalf("settings must not hook project_trust event; got handlers %v", host.handlers[sdk.EventProjectTrust])
 	}
 
-	// 50 reads must result in exactly 1 isProjectTrusted host call.
+	// 50 reads must result in exactly 1 projectTrustState host call.
 	_, _ = host.callTool("reads", map[string]any{"override": true})
-	if trustCalls := len(host.callsTo("isProjectTrusted")); trustCalls != 1 {
-		t.Fatalf("expected exactly 1 isProjectTrusted call across 50 reads, got %d", trustCalls)
+	if trustCalls := len(host.callsTo("projectTrustState")); trustCalls != 1 {
+		t.Fatalf("expected exactly 1 projectTrustState call across 50 reads, got %d", trustCalls)
 	}
 	if gotDark != "titanium" || !gotAdvisor {
 		t.Fatalf("before trust: dark=%q advisor=%v, want titanium/true", gotDark, gotAdvisor)
@@ -426,13 +429,6 @@ func TestTrustCheckedOnceAndRefreshedAtTurnStart(t *testing.T) {
 
 	// User trusts the project, then before_agent_start runs on the next turn:
 	// project layer appears AND session override survives!
-	realCwd := cwd
-	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
-		realCwd = resolved
-	}
-	_ = os.MkdirAll(filepath.Join(tmp, "agent"), 0o755)
-	trustRaw, _ := json.Marshal(map[string]bool{realCwd: true})
-	_ = os.WriteFile(filepath.Join(tmp, "agent", "trust.json"), trustRaw, 0o600)
 	trustedMu.Lock()
 	isTrusted = true
 	trustedMu.Unlock()

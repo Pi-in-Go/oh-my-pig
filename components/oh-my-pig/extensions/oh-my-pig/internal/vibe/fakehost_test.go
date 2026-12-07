@@ -489,6 +489,8 @@ func (h *fakeHost) answerCall(f fakeWireFrame) {
 		result = map[string]any{"path": filepath.Join(h.cwd, ".pig")}
 	case "isProjectTrusted":
 		result = map[string]any{"trusted": false}
+	case "projectTrustState":
+		result = map[string]any{"state": "refused"}
 	case "getSettings":
 		result = map[string]any{"settings": map[string]any{}}
 	}

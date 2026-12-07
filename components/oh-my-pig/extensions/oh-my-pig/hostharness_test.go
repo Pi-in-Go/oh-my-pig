@@ -69,6 +69,12 @@ type fakeHostOptions struct {
 	HasUI          bool
 	FakeHome       string
 	ProjectTrusted bool
+	// ProjectTrustState overrides the three-state trust answer ("trusted",
+	// "refused", "undecided"). When empty, defaults to "trusted" if
+	// ProjectTrusted is true, else "refused".
+	ProjectTrustState string
+	// OldHost simulates an older host that does not implement projectTrustState.
+	OldHost bool
 	// SelectAnswer optionally answers host ui.select dialogs (e.g. bash approval prompt).
 	// If nil, ui.select returns ok=false (dismissed/denied).
 	SelectAnswer func(title string, options []string) (string, bool)
@@ -89,6 +95,8 @@ type fakeHost struct {
 	mode               string
 	hasUI              bool
 	projectTrusted     bool
+	projectTrustState  string
+	oldHost            bool
 	selectAnswer       func(title string, options []string) (string, bool)
 	runDone            chan error
 	writeMu            sync.Mutex
@@ -136,22 +144,24 @@ func startFakeHost(t *testing.T, ext *sdk.Extension, opts fakeHostOptions) *fake
 
 	hostSide, extSide := net.Pipe()
 	h := &fakeHost{
-		t:              t,
-		nc:             hostSide,
-		cwd:            cwd,
-		sessionID:      sid,
-		sessionFile:    sessionFile,
-		configHome:     filepath.Join(fakeHome, ".pig"),
-		mode:           mode,
-		hasUI:          opts.HasUI,
-		projectTrusted: opts.ProjectTrusted,
-		selectAnswer:   opts.SelectAnswer,
-		runDone:        make(chan error, 1),
-		tools:          map[string]fakeRegisteredTool{},
-		hiddenSet:      map[string]bool{},
-		loadoutDescs:   map[string]string{},
-		handlers:       map[string][]int{},
-		pending:        map[string]chan fakeWireFrame{},
+		t:                 t,
+		nc:                hostSide,
+		cwd:               cwd,
+		sessionID:         sid,
+		sessionFile:       sessionFile,
+		configHome:        filepath.Join(fakeHome, ".pig"),
+		mode:              mode,
+		hasUI:             opts.HasUI,
+		projectTrusted:    opts.ProjectTrusted,
+		projectTrustState: opts.ProjectTrustState,
+		oldHost:           opts.OldHost,
+		selectAnswer:      opts.SelectAnswer,
+		runDone:           make(chan error, 1),
+		tools:             map[string]fakeRegisteredTool{},
+		hiddenSet:         map[string]bool{},
+		loadoutDescs:      map[string]string{},
+		handlers:          map[string][]int{},
+		pending:           map[string]chan fakeWireFrame{},
 	}
 	go func() { h.runDone <- ext.RunWithConn(extSide) }()
 
@@ -536,6 +546,20 @@ func (h *fakeHost) answerCall(f fakeWireFrame) {
 		result = map[string]any{"path": h.configHome}
 	case "isProjectTrusted":
 		result = map[string]any{"trusted": h.projectTrusted}
+	case "projectTrustState":
+		if h.oldHost {
+			errMsg = "unknown host method: projectTrustState"
+		} else {
+			st := h.projectTrustState
+			if st == "" {
+				if h.projectTrusted {
+					st = "trusted"
+				} else {
+					st = "refused"
+				}
+			}
+			result = map[string]any{"state": st}
+		}
 	case "getSettings":
 		result = map[string]any{"settings": map[string]any{}}
 	case "getSystemPromptOptions":

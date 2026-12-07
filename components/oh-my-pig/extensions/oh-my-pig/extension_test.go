@@ -618,8 +618,6 @@ func TestExtensionReloadSameSessionIDCleanSlate(t *testing.T) {
 		}
 		return nil, nil
 	})
-	tr := true
-	setTrustDecision(t, filepath.Join(fakeHome, ".pig", "agent"), cwd, &tr)
 	h2 := startFakeHost(t, ext2, fakeHostOptions{
 		Cwd:            cwd,
 		SessionID:      sid,
@@ -974,8 +972,6 @@ func TestExtensionRealSettingsOverridesAndBashPatternAuthority(t *testing.T) {
 		},
 	})
 
-	tr := true
-	setTrustDecision(t, filepath.Join(fakeHome, ".pig", "agent"), cwd, &tr)
 	h := startFakeHost(t, ext, fakeHostOptions{
 		Cwd:            cwd,
 		SessionID:      "sess-real-overrides",

@@ -236,6 +236,12 @@ func (h *fakeHost) answer(f wireFrame) {
 			switch f.Call.Method {
 			case "isProjectTrusted":
 				result = map[string]any{"trusted": h.opts.ProjectTrusted}
+			case "projectTrustState":
+				st := "refused"
+				if h.opts.ProjectTrusted {
+					st = "trusted"
+				}
+				result = map[string]any{"state": st}
 			case "getSessionID":
 				result = map[string]any{"sessionId": h.opts.SessionID}
 			}

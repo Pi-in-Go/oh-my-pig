@@ -321,7 +321,6 @@ func TestEndToEndDropInDiscoveryDefaultON(t *testing.T) {
 	}
 
 	// 5. BridgeSessionMCP via live sdk.Extension session_start registers all discovered MCP servers.
-	writeStoredTrust(t, f.pigDir, f.cwd, true)
 	registered := runMCPBridgeOverFakeHost(t, f.cwd, nil)
 	for _, want := range []string{"demo-plugin-mcp", "global-http", "global-stdio", "root-mcp"} {
 		if !slices.Contains(registered, want) {
@@ -429,7 +428,6 @@ func TestBridgeSessionMCPSkipsExistingServers(t *testing.T) {
 	t.Setenv("PIG_CODING_AGENT_DIR", f.pigDir)
 	t.Setenv("PI_CODING_AGENT_DIR", f.ompDir)
 
-	writeStoredTrust(t, f.pigDir, f.cwd, true)
 	registered := runMCPBridgeOverFakeHost(t, f.cwd, []string{"global-stdio"})
 	if slices.Contains(registered, "global-stdio") {
 		t.Errorf("expected already-registered global-stdio to be skipped, got %v", registered)
@@ -576,6 +574,8 @@ func runMCPBridgeOverFakeHost(t *testing.T, cwd string, preExisting []string) []
 					switch f.Call.Method {
 					case "isProjectTrusted":
 						res = map[string]any{"trusted": true}
+					case "projectTrustState":
+						res = map[string]any{"state": "trusted"}
 					case "sessionRead":
 						m, _ := args["method"].(string)
 						switch m {
@@ -1065,28 +1065,5 @@ func TestDropInSlashCommand(t *testing.T) {
 	status4 := notes[4][0].Message
 	if !strings.Contains(status4, "disabled") || !strings.Contains(status4, "global settings.json") {
 		t.Errorf("status after /dropin on --project = %s", status4)
-	}
-}
-
-func writeStoredTrust(t *testing.T, agentDir, cwd string, trusted bool) {
-	t.Helper()
-	t.Setenv("PIG_CODING_AGENT_DIR", agentDir)
-	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
-	realCwd := cwd
-	if abs, err := filepath.Abs(cwd); err == nil {
-		realCwd = abs
-	}
-	if resolved, err := filepath.EvalSymlinks(realCwd); err == nil {
-		realCwd = resolved
-	}
-	if err := os.MkdirAll(agentDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal(map[string]bool{realCwd: trusted})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(agentDir, "trust.json"), raw, 0o600); err != nil {
-		t.Fatal(err)
 	}
 }

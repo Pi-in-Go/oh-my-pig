@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -81,14 +79,6 @@ func startHostWithTrust(t *testing.T, ext *sdk.Extension, cwd string, sessionID 
 	agentDir := t.TempDir()
 	t.Setenv("PIG_CODING_AGENT_DIR", agentDir)
 	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
-	if trusted {
-		realCwd := cwd
-		if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
-			realCwd = resolved
-		}
-		trustRaw, _ := json.Marshal(map[string]bool{realCwd: true})
-		_ = os.WriteFile(filepath.Join(agentDir, "trust.json"), trustRaw, 0o600)
-	}
 	hostSide, extSide := net.Pipe()
 	h := &fakeHost{
 		t:         t,
@@ -266,6 +256,15 @@ func (h *fakeHost) answer(f wireFrame) {
 			trusted := h.trusted
 			h.mu.Unlock()
 			res = map[string]any{"trusted": trusted}
+		case "projectTrustState":
+			h.mu.Lock()
+			trusted := h.trusted
+			h.mu.Unlock()
+			st := "refused"
+			if trusted {
+				st = "trusted"
+			}
+			res = map[string]any{"state": st}
 		case "getAllTools":
 			h.mu.Lock()
 			infos := make([]sdk.ToolInfo, 0, len(h.toolOrder))
