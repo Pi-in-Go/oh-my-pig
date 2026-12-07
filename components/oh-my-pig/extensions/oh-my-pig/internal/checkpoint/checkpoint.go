@@ -907,7 +907,7 @@ func Register(e *sdk.Extension) {
 	m := defaultManager
 	defaultOff := false
 
-	e.RegisterTool(intent.Tool(schemaorder.Apply(sdk.ToolDefinition{
+	checkpointDef := schemaorder.Apply(sdk.ToolDefinition{
 		Name:          "checkpoint",
 		Label:         "Checkpoint",
 		Description:   strings.TrimSpace(checkpointPrompt),
@@ -915,9 +915,8 @@ func Register(e *sdk.Extension) {
 		Exposure:      sdk.ToolExposureCodemode,
 		DefaultActive: &defaultOff,
 		Execute:       m.handleCheckpoint,
-	})))
-
-	e.RegisterTool(intent.Tool(schemaorder.Apply(sdk.ToolDefinition{
+	})
+	rewindDef := schemaorder.Apply(sdk.ToolDefinition{
 		Name:          "rewind",
 		Label:         "Rewind",
 		Description:   strings.TrimSpace(rewindPrompt),
@@ -925,11 +924,17 @@ func Register(e *sdk.Extension) {
 		Exposure:      sdk.ToolExposureCodemode,
 		DefaultActive: &defaultOff,
 		Execute:       m.handleRewind,
-	})))
+	})
 
 	enabledPred := func(ctx sdk.Context) bool {
 		return Enabled(ctx, SettingKey, false)
 	}
+	toolcmd.RegisterGatedTool("checkpoint", enabledPred, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, checkpointDef)
+	})
+	toolcmd.RegisterGatedTool("rewind", enabledPred, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, rewindDef)
+	})
 	toolcmd.Mountable("checkpoint", enabledPred)
 	toolcmd.Mountable("rewind", enabledPred)
 	lifecycle.OnEnd("checkpoint", m.endSession)

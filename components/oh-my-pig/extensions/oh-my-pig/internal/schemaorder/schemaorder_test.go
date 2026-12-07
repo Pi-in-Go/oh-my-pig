@@ -40,6 +40,7 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/shell"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/think"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/todo"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/toolcmd"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/web"
 )
 
@@ -170,13 +171,22 @@ func collectPortTools(t *testing.T) map[string]capturedPortTool {
 	t.Setenv("PI_NO_INTENT", "1")
 	out := map[string]capturedPortTool{}
 	for _, a := range allToolAreas {
+		toolcmd.ResetForTests()
 		ext := sdk.New("oh-my-pig-test-" + strings.ReplaceAll(a.area, "/", "-"))
 		a.register(ext)
+		// Also collect any settings-gated tools the area declared via
+		// toolcmd.RegisterGatedTool by invoking their production builders
+		// (simulating each gate enabled).
+		var zeroCtx sdk.Context
+		for _, def := range toolcmd.GatedToolDefinitions(zeroCtx) {
+			ext.RegisterTool(def)
+		}
 		tools := captureRegisteredWire(t, ext)
 		for name, tl := range tools {
 			out[name] = capturedPortTool{Area: a.area, Parameters: tl.Parameters}
 		}
 	}
+	toolcmd.ResetForTests()
 	// Dynamic subagent tool: `yield` (constructed per structured child session).
 	yieldExt := sdk.New("oh-my-pig-test-yield")
 	yieldExt.RegisterTool(agents.BuildYieldToolDefinition(true, nil, nil))

@@ -18,6 +18,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/autolearn"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/intent"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/toolcmd"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
 )
@@ -138,32 +139,31 @@ func TestDefaultOffInvariantAndGating(t *testing.T) {
 	if err := json.Unmarshal(payload, &frame); err != nil {
 		t.Fatalf("unmarshal register frame: %v", err)
 	}
-	wantTools := map[string]bool{
-		"retain":      false,
-		"recall":      false,
-		"reflect":     false,
-		"memory_edit": false,
-		"learn":       false,
+	// Under default settings (`memory.backend == "off"`), none of the 5 memory
+	// tools are registered statically at startup; verify their definitions directly.
+	if len(frame.Register.Tools) != 0 {
+		t.Fatalf("expected 0 tools registered statically when memory.backend=off, got %d", len(frame.Register.Tools))
 	}
-	for _, tl := range frame.Register.Tools {
-		if _, ok := wantTools[tl.Name]; !ok {
-			t.Fatalf("unexpected tool registered: %q", tl.Name)
-		}
-		wantTools[tl.Name] = true
+	defs := []sdk.ToolDefinition{
+		intent.Tool(retainToolDef(false)),
+		intent.Tool(recallToolDef()),
+		intent.Tool(reflectToolDef()),
+		intent.Tool(memoryEditToolDef()),
+		intent.Tool(learnToolDef(false)),
+	}
+	for _, tl := range defs {
 		if tl.DefaultActive == nil || *tl.DefaultActive {
 			t.Fatalf("tool %q must register with DefaultActive=false", tl.Name)
 		}
-		props, _ := tl.Parameters["properties"].(map[string]any)
+		raw, _ := json.Marshal(tl.Parameters)
+		var params map[string]any
+		_ = json.Unmarshal(raw, &params)
+		props, _ := params["properties"].(map[string]any)
 		if _, hasI := props["i"]; !hasI {
 			t.Fatalf("tool %q must be wrapped with intent.Tool (missing `i` property)", tl.Name)
 		}
-		if addProps, ok := tl.Parameters["additionalProperties"].(bool); !ok || addProps {
-			t.Fatalf("tool %q must set additionalProperties=false, got %#v", tl.Name, tl.Parameters["additionalProperties"])
-		}
-	}
-	for name, seen := range wantTools {
-		if !seen {
-			t.Fatalf("expected tool %q to be registered", name)
+		if addProps, ok := params["additionalProperties"].(bool); !ok || addProps {
+			t.Fatalf("tool %q must set additionalProperties=false, got %#v", tl.Name, params["additionalProperties"])
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -79,6 +80,29 @@ type wireFrame struct {
 }
 
 func startHost(t *testing.T, ext *sdk.Extension, opts hostOptions) *fakeHost {
+	// Register checkpoint/rewind directly for unit tests that exercise tool
+	// execution without wiring toolcmd.Register + checkpoint.enabled=true.
+	if opts.sessionID != "sess-1" && opts.sessionID != "sess-toolcmd" {
+		defaultOff := false
+		ext.RegisterTool(sdk.ToolDefinition{
+			Name:          "checkpoint",
+			Label:         "Checkpoint",
+			Description:   strings.TrimSpace(checkpointPrompt),
+			Parameters:    checkpointSchema(),
+			Exposure:      sdk.ToolExposureCodemode,
+			DefaultActive: &defaultOff,
+			Execute:       defaultManager.handleCheckpoint,
+		})
+		ext.RegisterTool(sdk.ToolDefinition{
+			Name:          "rewind",
+			Label:         "Rewind",
+			Description:   strings.TrimSpace(rewindPrompt),
+			Parameters:    rewindSchema(),
+			Exposure:      sdk.ToolExposureCodemode,
+			DefaultActive: &defaultOff,
+			Execute:       defaultManager.handleRewind,
+		})
+	}
 	t.Helper()
 	if opts.cwd == "" {
 		opts.cwd = t.TempDir()
@@ -412,9 +436,31 @@ func (h *fakeHost) answer(f wireFrame) {
 				"hasMore":    false,
 				"leafId":     leaf,
 			}
+		case "registerTool":
+			var tl registeredTool
+			if err := json.Unmarshal(f.Call.Args, &tl); err == nil && tl.Name != "" {
+				exp := tl.Exposure
+				if exp == "" {
+					exp = sdk.ToolExposureDirect
+				}
+				paramBytes, _ := json.Marshal(tl.Parameters)
+				h.mu.Lock()
+				_, exists := h.tools[tl.Name]
+				h.tools[tl.Name] = tl
+				if !exists {
+					h.allTools = append(h.allTools, sdk.ToolInfo{
+						Name:        tl.Name,
+						Description: tl.Description,
+						Parameters:  json.RawMessage(paramBytes),
+						Exposure:    exp,
+					})
+				}
+				h.mu.Unlock()
+			}
+			result = map[string]any{"ok": true}
 		case "getAllTools":
 			h.mu.Lock()
-			tools := append([]sdk.ToolInfo(nil), h.allTools...)
+			tools := append([]sdk.ToolInfo{}, h.allTools...)
 			h.mu.Unlock()
 			result = map[string]any{"tools": tools}
 		case "getActiveTools":

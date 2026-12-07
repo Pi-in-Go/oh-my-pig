@@ -285,12 +285,13 @@ func Register(e *sdk.Extension) {
 		DefaultActive: &defaultOff,
 		Execute:       handleGithubTool,
 	})
-	e.RegisterTool(intent.Tool(ghDef))
-	intent.RegisterSync(e, ghDef)
-
-	toolcmd.Mountable("github", func(ctx sdk.Context) bool {
+	ghEnabled := func(ctx sdk.Context) bool {
 		return Enabled(ctx, SettingEnabled, false) && ghAvailable()
+	}
+	toolcmd.RegisterGatedTool("github", ghEnabled, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, ghDef)
 	})
+	toolcmd.Mountable("github", ghEnabled)
 	lifecycle.OnEnd("github", endGithubSession)
 
 	_ = urls.Register(issueHandler{})

@@ -120,9 +120,10 @@ func Register(e *sdk.Extension) {
 		DefaultActive: &defaultOff,
 		Execute:       executeManageSkill,
 	})
-	e.RegisterTool(intent.Tool(manageSkillDef))
+	toolcmd.RegisterGatedTool("manage_skill", IsEnabled, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, manageSkillDef)
+	})
 	toolcmd.RegisterAutoActivate("manage_skill", IsEnabled)
-	intent.RegisterSync(e, manageSkillDef)
 
 	// Discover managed skills under <agentDir>/managed-skills unconditionally when the
 	// directory exists (empty/absent dir is a no-op; matching discovery/builtin.ts:341-367).

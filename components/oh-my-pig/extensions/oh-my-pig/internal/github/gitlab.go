@@ -510,9 +510,11 @@ func registerGitLab(e *sdk.Extension) {
 			return executeGitLab(ctx, params)
 		},
 	})
-	e.RegisterTool(intent.Tool(glDef))
-	intent.RegisterSync(e, glDef)
-	toolcmd.Mountable("gitlab", func(ctx sdk.Context) bool {
+	glEnabled := func(ctx sdk.Context) bool {
 		return Enabled(ctx, "gitlab.enabled", false)
+	}
+	toolcmd.RegisterGatedTool("gitlab", glEnabled, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, glDef)
 	})
+	toolcmd.Mountable("gitlab", glEnabled)
 }

@@ -249,6 +249,28 @@ func (h *ghFakeHost) answer(f ghWireFrame) {
 		switch f.Call.Method {
 		case "getSessionId", "getSessionID":
 			result = map[string]any{"sessionId": h.sessionID}
+		case "registerTool":
+			var tl ghRegisteredTool
+			if err := json.Unmarshal(f.Call.Args, &tl); err == nil && tl.Name != "" {
+				exp := tl.Exposure
+				if exp == "" {
+					exp = sdk.ToolExposureDirect
+				}
+				paramBytes, _ := json.Marshal(tl.Parameters)
+				h.mu.Lock()
+				_, exists := h.tools[tl.Name]
+				h.tools[tl.Name] = tl
+				if !exists {
+					h.allTools = append(h.allTools, sdk.ToolInfo{
+						Name:        tl.Name,
+						Description: tl.Description,
+						Parameters:  json.RawMessage(paramBytes),
+						Exposure:    exp,
+					})
+				}
+				h.mu.Unlock()
+			}
+			result = map[string]any{"ok": true}
 		case "getAllTools":
 			h.mu.Lock()
 			tools := append([]sdk.ToolInfo(nil), h.allTools...)

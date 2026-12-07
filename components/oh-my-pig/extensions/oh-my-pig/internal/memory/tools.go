@@ -376,45 +376,27 @@ func learnToolDef(globalScope bool) sdk.ToolDefinition {
 func Register(e *sdk.Extension) {
 	_ = urls.Register(MemoryHandler{})
 
-	retainDef := retainToolDef(false)
-	recallDef := recallToolDef()
-	reflectDef := reflectToolDef()
-	editDef := memoryEditToolDef()
-	learnDef := learnToolDef(false)
-
-	e.RegisterTool(intent.Tool(retainDef))
-	e.RegisterTool(intent.Tool(recallDef))
-	e.RegisterTool(intent.Tool(reflectDef))
-	e.RegisterTool(intent.Tool(editDef))
-	e.RegisterTool(intent.Tool(learnDef))
-
-	intent.RegisterSync(e, retainDef)
-	intent.RegisterSync(e, recallDef)
-	intent.RegisterSync(e, reflectDef)
-	intent.RegisterSync(e, editDef)
-	intent.RegisterSync(e, learnDef)
+	toolcmd.RegisterGatedTool("retain", RetainRecallReflectActive, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, retainToolDef(IsGlobalMemoryScopeAvailable(ctx)))
+	})
+	toolcmd.RegisterGatedTool("recall", RetainRecallReflectActive, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, recallToolDef())
+	})
+	toolcmd.RegisterGatedTool("reflect", RetainRecallReflectActive, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, reflectToolDef())
+	})
+	toolcmd.RegisterGatedTool("memory_edit", MemoryEditActive, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, memoryEditToolDef())
+	})
+	toolcmd.RegisterGatedTool("learn", LearnActive, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, learnToolDef(IsGlobalMemoryScopeAvailable(ctx)))
+	})
 
 	toolcmd.RegisterAutoActivate("retain", RetainRecallReflectActive)
 	toolcmd.RegisterAutoActivate("recall", RetainRecallReflectActive)
 	toolcmd.RegisterAutoActivate("reflect", RetainRecallReflectActive)
 	toolcmd.RegisterAutoActivate("memory_edit", MemoryEditActive)
 	toolcmd.RegisterAutoActivate("learn", LearnActive)
-
-	// When a session enables global memory scope on retain/learn, upgrade the
-	// session's tool schema to include the conditional `scope` property.
-	// Default sessions (`memory.backend == "off"`) perform zero host calls.
-	e.OnSessionStart(func(ctx sdk.Context, _ map[string]any) (any, error) {
-		if !IsGlobalMemoryScopeAvailable(ctx) {
-			return nil, nil
-		}
-		if RetainRecallReflectActive(ctx) {
-			ctx.RegisterTool(intent.ToolForContext(ctx, retainToolDef(true)))
-		}
-		if LearnActive(ctx) {
-			ctx.RegisterTool(intent.ToolForContext(ctx, learnToolDef(true)))
-		}
-		return nil, nil
-	})
 
 	registerMemoryCommand(e)
 

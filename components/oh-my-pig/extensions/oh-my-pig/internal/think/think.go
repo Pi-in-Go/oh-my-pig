@@ -112,8 +112,15 @@ func Register(e *sdk.Extension) {
 		DefaultActive: &defaultOff,
 		Execute:       executeThink,
 	}
-	e.RegisterTool(schemaorder.Apply(def))
+	applied := schemaorder.Apply(def)
+	toolcmd.RegisterGatedTool("think", IsEnabled, func(_ sdk.Context) sdk.ToolDefinition {
+		return applied
+	})
 	toolcmd.RegisterAutoActivate("think", IsEnabled)
+	e.OnEvent(sdk.EventModelSelect, func(ctx sdk.Context, _ map[string]any) (any, error) {
+		toolcmd.Sync(ctx)
+		return nil, nil
+	})
 }
 
 // Execute runs the `think` tool directly (exported for unit tests).

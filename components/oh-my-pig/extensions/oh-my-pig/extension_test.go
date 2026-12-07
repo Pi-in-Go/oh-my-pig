@@ -22,44 +22,32 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/surface"
 )
 
-// Expected top-level registered tool set for Extension() (yield is dynamic per
-// structured child session and is not registered top-level).
+// Expected default top-level registered tool set for Extension() matching omp
+// 19.4.7's 24 default tools (`tools/registry.ts:622-652, 819-881`). The 16
+// settings-gated tools (`ast_grep`, `checkpoint`, `context_notes`, `find`,
+// `github`, `gitlab`, `learn`, `manage_skill`, `memory_edit`, `new_context`,
+// `recall`, `reflect`, `retain`, `rewind`, `security_scan`, `think`) are
+// registered dynamically at session_start / mid-session only when enabled.
 var expectedRegisteredTools = []string{
 	"ask",
 	"ast_edit",
-	"ast_grep",
 	"bash",
-	"checkpoint",
-	"context_notes",
 	"debug",
 	"edit",
 	"eval",
-	"find",
-	"github",
-	"gitlab",
 	"glob",
 	"goal",
 	"grep",
 	"init_experiment",
-	"learn",
 	"log_experiment",
 	"lsp",
-	"manage_skill",
-	"memory_edit",
-	"new_context",
 	"propose",
 	"read",
-	"recall",
-	"reflect",
 	"reject",
 	"report_issue",
 	"resolve",
-	"retain",
-	"rewind",
 	"run_experiment",
-	"security_scan",
 	"task",
-	"think",
 	"todo",
 	"update_notes",
 	"wait",
@@ -1441,4 +1429,145 @@ func TestDefaultActiveToolsMatchOmp1947(t *testing.T) {
 	if !slices.Equal(mounted, wantMounted) {
 		t.Fatalf("default mounted tool commands:\n got (%d): %v\nwant (%d): %v", len(mounted), mounted, len(wantMounted), wantMounted)
 	}
+}
+
+// TestSettingsGatedToolsRegistrationAndOrder verifies through the registered
+// session_start handler that:
+//   - default settings expose omp 19.4.7's exact 24 registered tools,
+//   - enabling each of the settings-gated flags adds exactly its tools,
+//   - with `find.enabled: "on"`, the declared model tool order equals omp's
+//     BUILTIN_TOOLS order (`find` immediately after `grep`).
+func TestSettingsGatedToolsRegistrationAndOrder(t *testing.T) {
+	t.Setenv("PI_NO_INTENT", "")
+	t.Setenv("PI_INTENT_TRACING", "")
+
+	writeUserConfig := func(t *testing.T, fakeHome, yamlBody string) {
+		t.Helper()
+		dir := filepath.Join(fakeHome, ".pig", "agent")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir agent dir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "config.yml"), []byte(yamlBody), 0o644); err != nil {
+			t.Fatalf("write config.yml: %v", err)
+		}
+	}
+
+	startWithConfig := func(t *testing.T, name, yamlBody string) *fakeHost {
+		t.Helper()
+		fakeHome := t.TempDir()
+		t.Setenv("HOME", fakeHome)
+		t.Setenv("USERPROFILE", fakeHome)
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(fakeHome, ".config"))
+		t.Setenv("PIG_CODING_AGENT_DIR", filepath.Join(fakeHome, ".pig", "agent"))
+		t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(fakeHome, ".pig", "agent"))
+		if yamlBody != "" {
+			writeUserConfig(t, fakeHome, yamlBody)
+		}
+		ext := Extension()
+		h := startFakeHost(t, ext, fakeHostOptions{
+			SessionID: "sess-gated-" + name,
+			Cwd:       t.TempDir(),
+			Mode:      "tui",
+			HasUI:     true,
+			FakeHome:  fakeHome,
+		})
+		h.emitEvent(sdk.EventSessionStart, nil)
+		h.emitBeforeAgentStart()
+		return h
+	}
+
+	t.Run("default settings give omp 24 tools", func(t *testing.T) {
+		h := startWithConfig(t, "default", "")
+		got := h.registeredToolNames()
+		if !slices.Equal(got, expectedRegisteredTools) {
+			t.Fatalf("default registered tools (%d):\n got: %v\nwant: %v", len(got), got, expectedRegisteredTools)
+		}
+	})
+
+	cases := []struct {
+		name      string
+		yaml      string
+		wantAdded []string
+	}{
+		{
+			name:      "astGrep.enabled",
+			yaml:      "astGrep:\n  enabled: true\n",
+			wantAdded: []string{"ast_grep"},
+		},
+		{
+			name:      "checkpoint.enabled",
+			yaml:      "checkpoint:\n  enabled: true\n",
+			wantAdded: []string{"checkpoint", "rewind"},
+		},
+		{
+			name:      "compaction.experimentalContextManagement",
+			yaml:      "compaction:\n  experimentalContextManagement: true\n",
+			wantAdded: []string{"context_notes", "new_context"},
+		},
+		{
+			name:      "find.enabled on",
+			yaml:      "find:\n  enabled: \"on\"\n",
+			wantAdded: []string{"find"},
+		},
+		{
+			name:      "gitlab.enabled",
+			yaml:      "gitlab:\n  enabled: true\n",
+			wantAdded: []string{"gitlab"},
+		},
+		{
+			name:      "security.enabled",
+			yaml:      "security:\n  enabled: true\n",
+			wantAdded: []string{"security_scan"},
+		},
+		{
+			name:      "autolearn.enabled with memory.backend off",
+			yaml:      "autolearn:\n  enabled: true\n",
+			wantAdded: []string{"manage_skill"},
+		},
+		{
+			name:      "autolearn.enabled with memory.backend local",
+			yaml:      "autolearn:\n  enabled: true\nmemory:\n  backend: local\n",
+			wantAdded: []string{"learn", "manage_skill"},
+		},
+		{
+			name:      "memory.backend hindsight",
+			yaml:      "memory:\n  backend: hindsight\n",
+			wantAdded: []string{"recall", "reflect", "retain"},
+		},
+		{
+			name:      "memory.backend mnemopi",
+			yaml:      "memory:\n  backend: mnemopi\n",
+			wantAdded: []string{"memory_edit", "recall", "reflect", "retain"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := startWithConfig(t, tc.name, tc.yaml)
+			got := h.registeredToolNames()
+			want := append(slices.Clone(expectedRegisteredTools), tc.wantAdded...)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Fatalf("registered tools for %s:\n got (%d): %v\nwant (%d): %v", tc.name, len(got), got, len(want), want)
+			}
+		})
+	}
+
+	t.Run("declared tool order with find.enabled on matches omp", func(t *testing.T) {
+		h := startWithConfig(t, "find-order", "find:\n  enabled: \"on\"\n")
+		wantDeclared := []string{
+			"read", "bash", "edit", "ask", "eval", "glob", "grep", "find",
+			"task", "wait", "todo", "web_search", "write",
+		}
+		mountedSet := map[string]bool{"ast_edit": true, "debug": true, "lsp": true}
+		var advertised []string
+		for _, name := range h.activeToolNames() {
+			if !mountedSet[name] {
+				advertised = append(advertised, name)
+			}
+		}
+		if !slices.Equal(advertised, wantDeclared) {
+			t.Fatalf("declared order with find.enabled=on:\n got: %v\nwant: %v", advertised, wantDeclared)
+		}
+	})
 }

@@ -94,10 +94,12 @@ func TestRegisterSchemasAndPrepareLoadout(t *testing.T) {
 	if !ok {
 		t.Fatal("missing glob tool")
 	}
-	findTool, ok := h.tools["find"]
-	if !ok {
-		t.Fatal("missing find tool")
+	// `find` is settings-gated (`find.enabled: "auto"` without native judge)
+	// and stays unregistered at startup; verify findToolDef() directly.
+	if _, registered := h.tools["find"]; registered {
+		t.Fatal("find must not be registered statically before session_start")
 	}
+	findDef := findToolDef()
 
 	// Default descriptions must use the hasFind=false branch (no `find` hint).
 	if strings.Contains(grepTool.Description, "`find`") {
@@ -106,13 +108,13 @@ func TestRegisterSchemasAndPrepareLoadout(t *testing.T) {
 	if strings.Contains(globTool.Description, "`find`") {
 		t.Fatalf("glob default description should omit find hint:\n%s", globTool.Description)
 	}
-	if findTool.DefaultActive == nil || *findTool.DefaultActive {
-		t.Fatalf("expected find DefaultActive=false, got %v", findTool.DefaultActive)
+	if findDef.DefaultActive == nil || *findDef.DefaultActive {
+		t.Fatalf("expected find DefaultActive=false, got %v", findDef.DefaultActive)
 	}
 	// upstream: packages/coding-agent/src/tools/jfind/index.ts:83
 	// omp assigns raw findDescription (with trailing newline).
-	if !strings.HasSuffix(findTool.Description, "\n") {
-		t.Fatalf("find description must preserve trailing newline, got tail %q", findTool.Description[max(0, len(findTool.Description)-20):])
+	if !strings.HasSuffix(findDef.Description, "\n") {
+		t.Fatalf("find description must preserve trailing newline, got tail %q", findDef.Description[max(0, len(findDef.Description)-20):])
 	}
 	// grep.skip schema uses type array ["number", "null"] matching omp v19.1.1.
 	grepProps, _ := grepTool.Parameters["properties"].(map[string]any)
@@ -153,7 +155,7 @@ func TestRegisterSchemasAndPrepareLoadout(t *testing.T) {
 		"declared": []map[string]any{
 			{"name": "grep", "label": "Grep", "description": grepTool.Description, "parameters": json.RawMessage(`{"type":"object"}`)},
 			{"name": "glob", "label": "Glob", "description": globTool.Description, "parameters": json.RawMessage(`{"type":"object"}`)},
-			{"name": "find", "label": "Find", "description": findTool.Description, "parameters": json.RawMessage(`{"type":"object"}`)},
+			{"name": "find", "label": "Find", "description": findDef.Description, "parameters": json.RawMessage(`{"type":"object"}`)},
 		},
 	})
 	respWithFind := h.sendReq(map[string]any{"method": "tool_prepare_loadout", "tool": "grep", "args": json.RawMessage(loadoutWithFind)})
@@ -1636,6 +1638,22 @@ func (h *testHost) serve() {
 			switch f.Call.Method {
 			case "getSessionID":
 				result = map[string]any{"sessionId": sid}
+			case "getAllTools":
+				h.mu.Lock()
+				all := make([]map[string]any, 0, len(h.tools))
+				for name := range h.tools {
+					all = append(all, map[string]any{"name": name})
+				}
+				h.mu.Unlock()
+				result = map[string]any{"tools": all}
+			case "registerTool":
+				var tl testHostTool
+				if err := json.Unmarshal(f.Call.Args, &tl); err == nil && tl.Name != "" {
+					h.mu.Lock()
+					h.tools[tl.Name] = tl
+					h.mu.Unlock()
+				}
+				result = map[string]any{"ok": true}
 			case "getActiveTools":
 				result = map[string]any{"tools": curActive}
 			case "setActiveTools":

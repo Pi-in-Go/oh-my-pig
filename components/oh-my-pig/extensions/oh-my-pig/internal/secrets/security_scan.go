@@ -390,9 +390,11 @@ func registerSecurityScanTool(e *sdk.Extension) {
 			return executeSecurityScan(ctx, params)
 		},
 	})
-	e.RegisterTool(intent.Tool(def))
-	intent.RegisterSync(e, def)
-	toolcmd.Mountable("security_scan", func(ctx sdk.Context) bool {
+	secEnabled := func(ctx sdk.Context) bool {
 		return isSecurityEnabled(ctx)
+	}
+	toolcmd.RegisterGatedTool("security_scan", secEnabled, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, def)
 	})
+	toolcmd.Mountable("security_scan", secEnabled)
 }

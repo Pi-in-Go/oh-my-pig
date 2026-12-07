@@ -375,7 +375,10 @@ func Register(e *sdk.Extension) {
 
 	defaultOff := false
 
-	// upstream: packages/coding-agent/src/tools/ast-grep.ts:144-195
+	// upstream: packages/coding-agent/src/tools/ast-grep.ts:144-195, registry.ts:843
+	// Gated behind `astGrep.enabled` (default false): register dynamically via
+	// toolcmd.RegisterGatedTool only when enabled so disabled sessions stay at
+	// omp's 24-tool registry.
 	astGrepDef := schemaorder.Apply(sdk.ToolDefinition{
 		Name:          "ast_grep",
 		Label:         "AST Grep",
@@ -386,8 +389,6 @@ func Register(e *sdk.Extension) {
 		DefaultActive: &defaultOff,
 		Execute:       m.handleAstGrep,
 	})
-	e.RegisterTool(intent.Tool(astGrepDef))
-
 	// upstream: packages/coding-agent/src/tools/ast-edit.ts:173-256
 	astEditDef := schemaorder.Apply(sdk.ToolDefinition{
 		Name:          "ast_edit",
@@ -426,7 +427,7 @@ func Register(e *sdk.Extension) {
 		DefaultActive: &defaultOff,
 		Execute:       m.handleReject,
 	})))
-	intent.RegisterSync(e, astGrepDef, astEditDef)
+	intent.RegisterSync(e, astEditDef)
 
 	// Declare mountable discoverable tools and special commands to internal/toolcmd.
 	// toolcmd owns active-tool activation (top-level when transport is off, mounted
@@ -454,9 +455,13 @@ func Register(e *sdk.Extension) {
 		}
 		return false
 	}
-	toolcmd.Mountable("ast_grep", func(ctx sdk.Context) bool {
+	astGrepEnabled := func(ctx sdk.Context) bool {
 		return Enabled(ctx, SettingAstGrepEnabled, false)
+	}
+	toolcmd.RegisterGatedTool("ast_grep", astGrepEnabled, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, astGrepDef)
 	})
+	toolcmd.Mountable("ast_grep", astGrepEnabled)
 	toolcmd.Mountable("ast_edit", astEditEnabled)
 	toolcmd.RegisterSpecialCommand("resolve", resolveApplies)
 	toolcmd.RegisterSpecialCommand("reject", resolveApplies)

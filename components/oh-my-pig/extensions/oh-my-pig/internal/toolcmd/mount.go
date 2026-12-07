@@ -147,6 +147,21 @@ type autoActivateEntry struct {
 	enabled func(ctx sdk.Context) bool
 }
 
+// gatedToolEntry records a settings-gated omp built-in tool (one of the 16
+// tools omitted from default sessions in omp 19.4.7 `tools/registry.ts:819-881`)
+// that must NOT be registered with PiG until `enabled(ctx)` returns true.
+// When `enabled(ctx)` becomes true at session_start or mid-session (e.g.
+// `before_agent_start`, `model_select`, or `toolcmd.Sync`), `toolcmd` calls
+// `ctx.RegisterTool(build(ctx))` before computing mounted/active sets so
+// `GetAllTools()` matches omp's 24-tool default registry. When `enabled(ctx)`
+// later turns false mid-session, `toolcmd` deactivates the tool (PiG SDK has
+// no `UnregisterTool` API).
+type gatedToolEntry struct {
+	name    string
+	enabled func(ctx sdk.Context) bool
+	build   func(ctx sdk.Context) sdk.ToolDefinition
+}
+
 // cmdRuntime manages the package-level registries (mountable declarations,
 // special commands, conditional auto-activated built-ins, and per-session
 // state + loopback listeners keyed strictly by session ID).
@@ -158,6 +173,8 @@ type cmdRuntime struct {
 	specialOrder      []string
 	autoActivates     map[string]autoActivateEntry
 	autoActivateOrder []string
+	gatedTools        map[string]gatedToolEntry
+	gatedToolOrder    []string
 	sessions          map[string]*sessionState
 }
 type sessionState struct {
@@ -416,6 +433,32 @@ func RegisterAutoActivate(name string, enabled func(ctx sdk.Context) bool) {
 	defaultRuntime.registerAutoActivate(name, enabled)
 }
 
+// RegisterGatedTool declares a settings-gated omp built-in tool that should
+// only be registered on the session (`ctx.RegisterTool(build(ctx))`) when
+// `enabled(ctx)` is true — matching omp's `buildBuiltinToolPlan` /
+// `reconcileSettingsGatedTools` (`tools/registry.ts:819-881`, `sdk.ts:4420-4463`).
+// Disabled tools stay absent from `GetAllTools()`, keeping the default tool
+// count equal to omp's 24. Keyed by name and safe to call from every `Register`.
+func RegisterGatedTool(name string, enabled func(ctx sdk.Context) bool, build func(ctx sdk.Context) sdk.ToolDefinition) {
+	defaultRuntime.registerGatedTool(name, enabled, build)
+}
+
+// GatedToolDefinitions builds and returns all currently declared settings-gated
+// tool definitions by invoking each `RegisterGatedTool` builder with ctx.
+// Used by schema verification tests (`internal/schemaorder`) to validate the
+// exact wire schemas of settings-gated tools through the same builder path
+// production uses.
+func GatedToolDefinitions(ctx sdk.Context) []sdk.ToolDefinition {
+	gated := defaultRuntime.snapshotGatedTools()
+	out := make([]sdk.ToolDefinition, 0, len(gated))
+	for _, g := range gated {
+		if g.build != nil {
+			out = append(out, g.build(ctx))
+		}
+	}
+	return out
+}
+
 // ResetForTests clears all sessions, closes active listeners, and removes all
 // Mountable, RegisterSpecialCommand, and RegisterAutoActivate declarations.
 // Intended for unit tests.
@@ -458,6 +501,33 @@ func (r *cmdRuntime) registerAutoActivate(name string, enabled func(ctx sdk.Cont
 	r.autoActivates[name] = autoActivateEntry{name: name, enabled: enabled}
 }
 
+func (r *cmdRuntime) registerGatedTool(name string, enabled func(ctx sdk.Context) bool, build func(ctx sdk.Context) sdk.ToolDefinition) {
+	if name == "" || build == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.gatedTools == nil {
+		r.gatedTools = make(map[string]gatedToolEntry)
+	}
+	if _, exists := r.gatedTools[name]; !exists {
+		r.gatedToolOrder = append(r.gatedToolOrder, name)
+	}
+	r.gatedTools[name] = gatedToolEntry{name: name, enabled: enabled, build: build}
+}
+
+func (r *cmdRuntime) snapshotGatedTools() []gatedToolEntry {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	gs := make([]gatedToolEntry, 0, len(r.gatedToolOrder))
+	for _, n := range r.gatedToolOrder {
+		if e, ok := r.gatedTools[n]; ok {
+			gs = append(gs, e)
+		}
+	}
+	return gs
+}
+
 func (r *cmdRuntime) snapshotRegistrations() ([]mountableEntry, []specialEntry, []autoActivateEntry) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -495,6 +565,8 @@ func (r *cmdRuntime) reset() {
 	r.specialOrder = nil
 	r.autoActivates = make(map[string]autoActivateEntry)
 	r.autoActivateOrder = nil
+	r.gatedTools = make(map[string]gatedToolEntry)
+	r.gatedToolOrder = nil
 	r.mu.Unlock()
 	for _, s := range sessions {
 		s.closeListener()
@@ -727,6 +799,34 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 	allTools, err := ctx.GetAllTools()
 	if err != nil {
 		return
+	}
+	// Reconcile settings-gated built-in tools before reading activeTools /
+	// computing mountable and autoActivate sets: any gated tool whose enabled
+	// predicate is true and which is not yet registered gets registered now via
+	// ctx.RegisterTool so GetAllTools() stays at omp's 24 default tools when
+	// disabled, and gains the tool immediately when enabled at session_start or
+	// mid-session.
+	if gated := r.snapshotGatedTools(); len(gated) > 0 {
+		regSet := make(map[string]bool, len(allTools))
+		for _, info := range allTools {
+			regSet[info.Name] = true
+		}
+		registeredAny := false
+		for _, g := range gated {
+			if regSet[g.name] {
+				continue
+			}
+			if g.enabled == nil || g.enabled(ctx) {
+				ctx.RegisterTool(g.build(ctx))
+				regSet[g.name] = true
+				registeredAny = true
+			}
+		}
+		if registeredAny {
+			if refreshed, err := ctx.GetAllTools(); err == nil {
+				allTools = refreshed
+			}
+		}
 	}
 	activeTools, err := ctx.GetActiveTools()
 	if err != nil {
@@ -1028,23 +1128,31 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 		return registryPos[ni] < registryPos[nj]
 	})
 
-	// 4. At session_start, include conditional top-level tools registered via
-	// RegisterAutoActivate (e.g. `find` when `find.enabled: "on"` or a native
-	// judge is available) BEFORE the initial BUILTIN_TOOLS sort so they land at
-	// their exact upstream BUILTIN_TOOLS position (`tools/index.ts:622-652`,
-	// e.g. `find` immediately after `grep`) without needing a mid-session reset.
-	// Explicit caller tool lists (`ExplicitToolOrder`) control their own membership.
-	if fromSessionStart && len(explicitOrder) == 0 {
+	// 4. Reconcile conditional top-level tools registered via RegisterAutoActivate
+	// (e.g. `find`, `context_notes`, `new_context`, `manage_skill`, `retain`,
+	// `recall`, `reflect`, `memory_edit`, `learn`, `think`).
+	//   - At session_start (when no explicit caller tool list overrides membership),
+	//     activate every enabled auto-activate tool BEFORE the initial BUILTIN_TOOLS
+	//     sort so it lands at its exact upstream BUILTIN_TOOLS position.
+	//   - Mid-session, activate a newly enabled tool (unless externally deactivated)
+	//     and deactivate a tool whose predicate flipped false (PiG SDK has no
+	//     UnregisterTool API, so deactivation is the closest mid-session equivalent).
+	if len(explicitOrder) == 0 {
 		for _, aa := range autoActivates {
 			if _, registered := toolInfoByName[aa.name]; !registered {
 				continue
 			}
-			if activeSet[aa.name] || addToActiveSet[aa.name] || removeFromActive[aa.name] {
-				continue
-			}
-			if aa.enabled == nil || aa.enabled(ctx) {
-				addToActive = append(addToActive, aa.name)
-				addToActiveSet[aa.name] = true
+			enabled := aa.enabled == nil || aa.enabled(ctx)
+			if enabled {
+				if fromSessionStart || !externallyDeactivated[aa.name] {
+					if !activeSet[aa.name] && !addToActiveSet[aa.name] && !removeFromActive[aa.name] {
+						addToActive = append(addToActive, aa.name)
+						addToActiveSet[aa.name] = true
+					}
+					nextManagedActive[aa.name] = true
+				}
+			} else if !fromSessionStart && activeSet[aa.name] {
+				removeFromActive[aa.name] = true
 			}
 		}
 	}

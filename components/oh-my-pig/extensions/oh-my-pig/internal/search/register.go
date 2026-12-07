@@ -407,30 +407,12 @@ func Register(e *sdk.Extension) {
 
 	// upstream: packages/coding-agent/src/tools/jfind/index.ts:42-46,83
 	// omp assigns raw `findDescription` without prompt.render trimming, so it keeps its trailing newline.
-	defaultOff := false
-	findDef := schemaorder.Apply(sdk.ToolDefinition{
-		Name:          "find",
-		Label:         "Find",
-		Description:   mustPromptRaw("find.md"),
-		DefaultActive: &defaultOff,
-		Parameters: sdk.Schema{
-			"type": "object",
-			"properties": map[string]any{
-				"query": map[string]any{"type": "string"},
-				"grep_keywords": map[string]any{
-					"type":  "array",
-					"items": map[string]any{"type": "string"},
-				},
-				"path": map[string]any{"type": "string"},
-			},
-			"required":             []string{"query", "grep_keywords"},
-			"additionalProperties": false,
-		},
-		Execute: executeFind,
+	findDef := findToolDef()
+	toolcmd.RegisterGatedTool("find", isFindEnabled, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, findDef)
 	})
-	e.RegisterTool(intent.Tool(findDef))
 	toolcmd.RegisterAutoActivate("find", isFindEnabled)
-	intent.RegisterSync(e, grepDef, globDef, findDef)
+	intent.RegisterSync(e, grepDef, globDef)
 	e.OnSessionStart(func(ctx sdk.Context, _ map[string]any) (any, error) {
 		if sid, err := ctx.GetSessionID(); err == nil && sid != "" {
 			findSessionsMu.Lock()
@@ -454,6 +436,32 @@ func Register(e *sdk.Extension) {
 			lifecycle.End(sid)
 		}
 		return nil, nil
+	})
+}
+
+// findToolDef builds omp's `find` tool definition (`tools/jfind/index.ts:42-46,83`).
+// omp assigns raw `findDescription` without prompt.render trimming, so it keeps its trailing newline.
+func findToolDef() sdk.ToolDefinition {
+	defaultOff := false
+	return schemaorder.Apply(sdk.ToolDefinition{
+		Name:          "find",
+		Label:         "Find",
+		Description:   mustPromptRaw("find.md"),
+		DefaultActive: &defaultOff,
+		Parameters: sdk.Schema{
+			"type": "object",
+			"properties": map[string]any{
+				"query": map[string]any{"type": "string"},
+				"grep_keywords": map[string]any{
+					"type":  "array",
+					"items": map[string]any{"type": "string"},
+				},
+				"path": map[string]any{"type": "string"},
+			},
+			"required":             []string{"query", "grep_keywords"},
+			"additionalProperties": false,
+		},
+		Execute: executeFind,
 	})
 }
 
@@ -543,6 +551,20 @@ func updateFindToolActivation(ctx sdk.Context) {
 			findSessionsMu.Unlock()
 		}
 	} else if want && !has {
+		// Ensure `find` is registered if it was disabled at session_start and
+		// just became enabled (e.g. model_select / judge role became native).
+		registered := false
+		if all, err := ctx.GetAllTools(); err == nil {
+			for _, t := range all {
+				if t.Name == "find" {
+					registered = true
+					break
+				}
+			}
+		}
+		if !registered {
+			ctx.RegisterTool(intent.ToolForContext(ctx, findToolDef()))
+		}
 		ctx.SetActiveTools(insertFindInOrder(active))
 		toolcmd.Sync(ctx)
 		if sid != "" {

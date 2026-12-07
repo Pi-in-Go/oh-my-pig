@@ -9,6 +9,7 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/schemaorder"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/toolcmd"
 )
 
@@ -133,10 +134,19 @@ func TestRegisterDefaultActiveFalseAndOmitIntent(t *testing.T) {
 	if err := json.Unmarshal(payload, &frame); err != nil {
 		t.Fatalf("unmarshal register frame: %v", err)
 	}
-	if frame.Type != "register" || frame.Register == nil || len(frame.Register.Tools) != 1 {
-		t.Fatalf("unexpected register frame: %+v", frame)
+	if frame.Type != "register" || frame.Register == nil || len(frame.Register.Tools) != 0 {
+		t.Fatalf("expected 0 tools registered statically when externalThinking=false, got %+v", frame)
 	}
-	tl := frame.Register.Tools[0]
+	// Verify the think tool definition itself has DefaultActive=false and omits `i`.
+	defaultOff := false
+	tl := schemaorder.Apply(sdk.ToolDefinition{
+		Name:          "think",
+		Label:         "Think",
+		Description:   thinkDescription,
+		Parameters:    thinkSchema(),
+		DefaultActive: &defaultOff,
+		Execute:       executeThink,
+	})
 	if tl.Name != "think" {
 		t.Fatalf("expected tool name think, got %q", tl.Name)
 	}
@@ -146,14 +156,17 @@ func TestRegisterDefaultActiveFalseAndOmitIntent(t *testing.T) {
 	if tl.DefaultActive == nil || *tl.DefaultActive {
 		t.Fatalf("expected DefaultActive=false, got %v", tl.DefaultActive)
 	}
-	props, _ := tl.Parameters["properties"].(map[string]any)
+	raw, _ := json.Marshal(tl.Parameters)
+	var params map[string]any
+	_ = json.Unmarshal(raw, &params)
+	props, _ := params["properties"].(map[string]any)
 	if _, hasI := props["i"]; hasI {
 		t.Fatal("think tool must NOT inject intent field `i`")
 	}
 	if _, hasThoughts := props["thoughts"]; !hasThoughts {
 		t.Fatal("think tool missing `thoughts` property")
 	}
-	if addProps, ok := tl.Parameters["additionalProperties"].(bool); !ok || addProps {
-		t.Fatalf("expected additionalProperties=false, got %#v", tl.Parameters["additionalProperties"])
+	if addProps, ok := params["additionalProperties"].(bool); !ok || addProps {
+		t.Fatalf("expected additionalProperties=false, got %#v", params["additionalProperties"])
 	}
 }

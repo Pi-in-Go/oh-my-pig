@@ -230,9 +230,10 @@ func TestRegisterDefaultsSchemasAndToolcmdExposure(t *testing.T) {
 		Source:   "builtin",
 	})
 
-	// All 4 tools register with ToolExposureCodemode and DefaultActive: false so
-	// toolcmd owns activation (mounted in bash vs top-level when transport is off).
-	for _, name := range []string{"ast_grep", "ast_edit", "resolve", "reject"} {
+	// Default session: ast_edit, resolve, reject are registered at startup with
+	// ToolExposureCodemode and DefaultActive: false; ast_grep is settings-gated
+	// (`astGrep.enabled: false`) and stays unregistered until enabled.
+	for _, name := range []string{"ast_edit", "resolve", "reject"} {
 		tl, ok := h.tools[name]
 		if !ok {
 			t.Fatalf("%s not registered", name)
@@ -244,8 +245,29 @@ func TestRegisterDefaultsSchemasAndToolcmdExposure(t *testing.T) {
 			t.Fatalf("expected %s DefaultActive=false, got %v", name, tl.DefaultActive)
 		}
 	}
-
-	ag := h.tools["ast_grep"]
+	if _, ok := h.tools["ast_grep"]; ok {
+		t.Fatalf("ast_grep must stay unregistered when astGrep.enabled is false")
+	}
+	// Enabling astGrep.enabled registers ast_grep at session_start with Exposure=codemode and DefaultActive=false.
+	prevEnabled := Enabled
+	Enabled = func(_ sdk.Context, key string, def bool) bool {
+		if key == SettingAstGrepEnabled {
+			return true
+		}
+		return def
+	}
+	h.emitEvent("session_start", map[string]any{})
+	Enabled = prevEnabled
+	ag, ok := h.tools["ast_grep"]
+	if !ok {
+		t.Fatalf("ast_grep not registered when astGrep.enabled=true")
+	}
+	if ag.Exposure != sdk.ToolExposureCodemode {
+		t.Fatalf("expected ast_grep Exposure=codemode, got %q", ag.Exposure)
+	}
+	if ag.DefaultActive == nil || *ag.DefaultActive {
+		t.Fatalf("expected ast_grep DefaultActive=false, got %v", ag.DefaultActive)
+	}
 	if ag.Label != "AST Grep" {
 		t.Fatalf("expected label AST Grep, got %q", ag.Label)
 	}
@@ -313,8 +335,8 @@ func TestRegisterDefaultsSchemasAndToolcmdExposure(t *testing.T) {
 	}
 
 	// When astEdit.enabled is false and tools.commands is off, resolve/reject stay inactive.
-	prevEnabled := Enabled
-	t.Cleanup(func() { Enabled = prevEnabled })
+	prevEnabled2 := Enabled
+	t.Cleanup(func() { Enabled = prevEnabled2 })
 	Enabled = func(_ sdk.Context, key string, def bool) bool {
 		if key == SettingAstEditEnabled {
 			return false
@@ -502,6 +524,14 @@ done
 			}
 			return sdk.ToolResult{Content: "applied"}, nil
 		},
+	})
+	ext.RegisterTool(sdk.ToolDefinition{
+		Name:        "ast_grep",
+		Label:       "AST Grep",
+		Description: strings.TrimSpace(astGrepPrompt),
+		Parameters:  astGrepSchema(),
+		Exposure:    sdk.ToolExposureCodemode,
+		Execute:     sharedManager.handleAstGrep,
 	})
 	h := startHostWithSession(t, ext, cwd, "sess-hashline-chain", []string{"edit"})
 	t.Cleanup(func() { lifecycle.End("sess-hashline-chain") })

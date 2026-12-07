@@ -1154,15 +1154,21 @@ esac
 	h := startGhFakeHost(t, ext1, t.TempDir(), "gh-mounted-sess", []string{"bash"})
 	defer h.stop()
 
-	ghTool := h.tools["github"]
+	if _, ok := h.tools["github"]; ok {
+		t.Fatalf("github must stay unregistered before session_start")
+	}
+
+	h.emitEvent(sdk.EventSessionStart, map[string]any{})
+	ghTool, ok := h.tools["github"]
+	if !ok {
+		t.Fatalf("expected github to be registered on session_start when github.enabled=true")
+	}
 	if ghTool.Exposure != sdk.ToolExposureCodemode {
 		t.Fatalf("github Exposure = %q, want %q", ghTool.Exposure, sdk.ToolExposureCodemode)
 	}
 	if ghTool.DefaultActive == nil || *ghTool.DefaultActive {
 		t.Fatalf("github DefaultActive = %v, want false", ghTool.DefaultActive)
 	}
-
-	h.emitEvent(sdk.EventSessionStart, map[string]any{})
 	active := h.getActiveTools()
 	if !slices.Contains(active, "github") {
 		t.Fatalf("expected mounted github to stay in activeTools for direct fallback, got %v", active)

@@ -598,15 +598,15 @@ func Register(e *sdk.Extension) {
 	notesDef := contextNotesToolDef()
 	newCtxDef := newContextToolDef()
 
-	e.RegisterTool(intent.Tool(notesDef))
-	e.RegisterTool(intent.Tool(newCtxDef))
-
-	intent.RegisterSync(e, notesDef)
-	intent.RegisterSync(e, newCtxDef)
+	toolcmd.RegisterGatedTool("context_notes", IsEnabled, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, notesDef)
+	})
+	toolcmd.RegisterGatedTool("new_context", IsEnabled, func(ctx sdk.Context) sdk.ToolDefinition {
+		return intent.ToolForContext(ctx, newCtxDef)
+	})
 
 	toolcmd.RegisterAutoActivate("context_notes", IsEnabled)
 	toolcmd.RegisterAutoActivate("new_context", IsEnabled)
-
 	e.OnEvent(sdk.EventAgentEnd, func(ctx sdk.Context, _ map[string]any) (any, error) {
 		consumeRolloverIfPending(ctx)
 		return nil, nil

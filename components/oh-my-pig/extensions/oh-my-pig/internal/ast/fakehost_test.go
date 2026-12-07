@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -77,6 +78,16 @@ type wireFrame struct {
 }
 
 func startHost(t *testing.T, ext *sdk.Extension, cwd string, activeTools []string) *fakeHost {
+	// Individual ast_grep execution tests invoke ast_grep directly without
+	// wiring toolcmd.Register; register ast_grep on ext when not already present.
+	ext.RegisterTool(sdk.ToolDefinition{
+		Name:        "ast_grep",
+		Label:       "AST Grep",
+		Description: strings.TrimSpace(astGrepPrompt),
+		Parameters:  astGrepSchema(),
+		Exposure:    sdk.ToolExposureCodemode,
+		Execute:     sharedManager.handleAstGrep,
+	})
 	return startHostWithSession(t, ext, cwd, "test-ast-session-"+t.Name(), activeTools)
 }
 
@@ -293,6 +304,17 @@ func (h *fakeHost) answer(f wireFrame) {
 			} else {
 				result = map[string]any{}
 			}
+		case "registerTool":
+			var tl registeredTool
+			if err := json.Unmarshal(f.Call.Args, &tl); err == nil && tl.Name != "" {
+				h.mu.Lock()
+				if _, exists := h.tools[tl.Name]; !exists {
+					h.toolOrder = append(h.toolOrder, tl.Name)
+				}
+				h.tools[tl.Name] = tl
+				h.mu.Unlock()
+			}
+			result = map[string]any{"ok": true}
 		case "getAllTools":
 			result = map[string]any{"tools": h.allToolInfos()}
 		case "getActiveTools":

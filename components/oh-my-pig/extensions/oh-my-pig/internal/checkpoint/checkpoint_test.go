@@ -47,8 +47,11 @@ func TestCheckpointRebuildsActiveHistoryAtCheckpointToolResult(t *testing.T) {
 	}
 	t.Cleanup(func() { Enabled = prevEnabled })
 
+	toolcmd.ResetForTests()
+	t.Cleanup(toolcmd.ResetForTests)
 	ext := sdk.New("checkpoint-test")
 	Register(ext)
+	toolcmd.Register(ext)
 
 	h := startHost(t, ext, hostOptions{
 		cwd:         t.TempDir(),
@@ -57,9 +60,15 @@ func TestCheckpointRebuildsActiveHistoryAtCheckpointToolResult(t *testing.T) {
 	})
 	defer h.stop()
 
-	// Verify both tools are registered with Exposure: codemode and DefaultActive: false.
+	// Both tools are settings-gated and stay unregistered until session_start
+	// sees checkpoint.enabled=true.
+	if len(h.tools) != 0 {
+		t.Fatalf("expected 0 tools registered before session_start, got %d", len(h.tools))
+	}
+
+	h.emitEvent(sdk.EventSessionStart, map[string]any{})
 	if len(h.tools) != 2 {
-		t.Fatalf("expected 2 registered tools, got %d", len(h.tools))
+		t.Fatalf("expected 2 registered tools after session_start, got %d", len(h.tools))
 	}
 	for _, tool := range h.tools {
 		if tool.Exposure != sdk.ToolExposureCodemode {
@@ -68,12 +77,6 @@ func TestCheckpointRebuildsActiveHistoryAtCheckpointToolResult(t *testing.T) {
 		if tool.DefaultActive == nil || *tool.DefaultActive {
 			t.Errorf("tool %s expected DefaultActive=false, got %v", tool.Name, tool.DefaultActive)
 		}
-	}
-
-	h.emitEvent(sdk.EventSessionStart, map[string]any{})
-	// checkpoint/rewind do not touch SetActiveTools directly; toolcmd owns mounting/activation.
-	if len(h.callsTo("setActiveTools")) != 0 {
-		t.Fatalf("expected checkpoint session_start not to call setActiveTools directly")
 	}
 	// Rewind without active checkpoint fails with omp's exact error.
 	_, errText := h.callTool("rewind", map[string]any{"report": "early"})
