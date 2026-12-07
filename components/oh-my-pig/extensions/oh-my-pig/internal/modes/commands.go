@@ -16,6 +16,7 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/commit"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/eval"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/jobs"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/toolcmd"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/surface"
 )
@@ -652,6 +653,9 @@ func (m *manager) handleRenameCommand(ctx sdk.Context, args string) error {
 		notifyError(ctx, fmt.Sprintf("Rename failed: %v", err))
 		return nil
 	}
+	if sf, err := ctx.GetSessionFile(); err == nil && sf != nil && strings.TrimSpace(*sf) != "" {
+		_, _ = ompsession.OverwriteTitleSlotInPlace(strings.TrimSpace(*sf), title, ompsession.TitleSourceUser, time.Now().UTC().Format(time.RFC3339Nano))
+	}
 	notifyInfo(ctx, fmt.Sprintf("Session renamed to %s.", title))
 	return nil
 }
@@ -987,17 +991,53 @@ func (m *manager) handleJobsCommand(ctx sdk.Context, args string) error {
 // handleQueueCommand implements `/queue <message>` (follow-up behind active turn).
 // upstream: packages/coding-agent/src/slash-commands/builtin-modes.ts:400-411
 func (m *manager) handleQueueCommand(ctx sdk.Context, args string) error {
-	msg := strings.TrimSpace(args)
-	if msg == "" {
-		notifyInfo(ctx, "Usage: /queue <message>")
+	messages := splitQueuedMessages(args)
+	if len(messages) == 0 {
+		notifyInfo(ctx, "Usage: /queue <message> (or start a prompt with -> / =>)")
 		return nil
 	}
-	if err := ctx.SendUserMessage(msg, "followUp"); err != nil {
-		notifyError(ctx, fmt.Sprintf("Failed to queue message: %v", err))
-		return nil
+	for _, msg := range messages {
+		if err := ctx.SendUserMessage(msg, "followUp"); err != nil {
+			notifyError(ctx, fmt.Sprintf("Failed to queue message: %v", err))
+			return nil
+		}
 	}
-	notifyInfo(ctx, "Queued follow-up message.")
+	if len(messages) == 1 {
+		notifyInfo(ctx, "Queued message for when the agent yields")
+	} else {
+		notifyInfo(ctx, fmt.Sprintf("Queued %d messages for when the agent yields", len(messages)))
+	}
 	return nil
+}
+
+// splitQueuedMessages splits a `/queue` or `->`/`=>` batch into individual
+// follow-up messages when subsequent lines also start with `->` or `=>`.
+// upstream: packages/coding-agent/src/modes/controllers/input-controller.ts:1591
+func splitQueuedMessages(raw string) []string {
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	var out []string
+	var cur []string
+	flush := func() {
+		msg := strings.TrimSpace(strings.Join(cur, "\n"))
+		if msg != "" {
+			out = append(out, msg)
+		}
+		cur = nil
+	}
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if i > 0 && (strings.HasPrefix(trimmed, "->") || strings.HasPrefix(trimmed, "=>")) {
+			flush()
+			rest := strings.TrimSpace(trimmed[2:])
+			if rest != "" {
+				cur = append(cur, rest)
+			}
+			continue
+		}
+		cur = append(cur, line)
+	}
+	flush()
+	return out
 }
 
 // handleForceCommand implements `/force <tool-name> [prompt]`.
@@ -1114,8 +1154,43 @@ func (m *manager) handleCopyWithArgs(ctx sdk.Context, args string) error {
 		notifyInfo(ctx, fmt.Sprintf("Copied %s to clipboard", root))
 		return nil
 
+	case "pick", "select":
+		candidates := ExtractCopyCandidates(branch)
+		if len(candidates) == 0 {
+			notifyInfo(ctx, "Nothing to copy.")
+			return nil
+		}
+		if !ctx.HasUI() {
+			if err := ctx.CopyToClipboard(candidates[0].Content); err != nil {
+				notifyError(ctx, fmt.Sprintf("Failed to copy: %v", err))
+				return nil
+			}
+			notifyInfo(ctx, "Copied to clipboard")
+			return nil
+		}
+		labels := make([]string, len(candidates))
+		for i, c := range candidates {
+			labels[i] = c.Label
+		}
+		pickedVal, ok, err := ctx.Select("Copy from conversation", labels)
+		if err != nil || !ok {
+			return err
+		}
+		pickedStr, _ := pickedVal.(string)
+		for _, c := range candidates {
+			if c.Label == pickedStr {
+				if err := ctx.CopyToClipboard(c.Content); err != nil {
+					notifyError(ctx, fmt.Sprintf("Failed to copy: %v", err))
+					return nil
+				}
+				notifyInfo(ctx, "Copied to clipboard")
+				break
+			}
+		}
+		return nil
+
 	default:
-		notifyInfo(ctx, "Usage: /copy [code|cmd|link|local]")
+		notifyInfo(ctx, "Usage: /copy [code|cmd|link|local|pick]")
 		return nil
 	}
 }

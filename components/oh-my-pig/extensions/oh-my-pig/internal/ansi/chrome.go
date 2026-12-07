@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/brand"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/dirs"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/surface"
 )
 
@@ -707,30 +709,199 @@ func absMod(a, m int) int {
 
 // StatusLineData holds all cached inputs needed to render omp's default status line
 // without making any host IPC calls inside the render callback.
+// StatusQuotaWindow holds one quota window's percent and optional reset countdown.
+type StatusQuotaWindow struct {
+	Percent float64
+	Reset   *int // minutes for 5h/1d, hours for 7d/mo
+}
+
+// StatusLimitedAccounts describes rate-limited provider accounts.
+type StatusLimitedAccounts struct {
+	Count        int
+	Total        int
+	ResetMinutes *int
+}
+
+// StatusResetCredits describes banked/redeemable reset credits.
+type StatusResetCredits struct {
+	BankedCount       int
+	RedeemableCount   int
+	ExpiryHours       *int
+	ExpiringCount     int
+	ExpiringTier      string // "imminent" | "soon" | ""
+	Expired           bool
+	UnavailableReason string
+}
+
+// StatusQuota holds provider quota windows for the `usage` segment.
+type StatusQuota struct {
+	Tier            string
+	FiveHour        *StatusQuotaWindow
+	Daily           *StatusQuotaWindow
+	SevenDay        *StatusQuotaWindow
+	Monthly         *StatusQuotaWindow
+	LimitedAccounts *StatusLimitedAccounts
+	ResetCredits    *StatusResetCredits
+}
+
+// StatusVim holds modal vim state for the `vim` segment.
+type StatusVim struct {
+	Mode          string // "insert" | "normal" | "visual" | "visual-line" | "replace"
+	Display       string // "text" | "icon" | "none"
+	SelectedLines int
+	Pending       string
+}
+
+// StatusGoal holds structured Goal mode state for the `mode` segment.
+type StatusGoal struct {
+	Enabled     bool
+	Paused      bool
+	Status      string // "active" | "paused" | "complete" | "budget-limited" | "dropped"
+	ShowBudget  bool
+	TokensUsed  *int
+	TokenBudget *int
+}
+
+// StatusLoop holds structured Loop mode state for the `mode` segment.
+type StatusLoop struct {
+	State          string // "running" | "paused" | "waiting" | ...
+	IterRemaining  int
+	IterInitial    int
+	Deadline       time.Time
+	ConditionCmd   string
+	ConditionUntil bool
+}
+
+// StatusLineData holds all cached inputs needed to render omp's status line
+// without making any host IPC calls inside the render callback.
 type StatusLineData struct {
+	// Preset & chrome options
+	Preset               string   // "default" | "minimal" | "compact" | "full" | "nerd" | "ascii" | "custom"
+	LeftSegments         []string // optional override
+	RightSegments        []string // optional override
+	Separator            string   // "powerline" | "powerline-thin" | "slash" | "pipe" | "block" | "none" | "ascii"
+	SymbolPreset         string   // "unicode" | "nerd" | "ascii"
+	Transparent          bool
+	Faint                bool // true when viewing a focused subagent
+	Hyperlinks           bool // enable OSC 8 file:// & PR URL links
+	DisableSessionAccent bool
+	ShowHookStatus       *bool // nil = true
+
+	// Model & thinking
+	ModelID              string
 	ModelName            string
+	ModelProvider        string
+	ModelDisplay         string // "short" | "id" | "full"
+	ModelShowProvider    bool
+	ModelMaxLength       int
+	ModelShowThinking    *bool
 	ModelReasoning       bool
 	ModelHasVision       bool
 	ThinkingLevel        string
-	CompactThinkingLevel *bool // nil = omp default true (statusLine.compactThinkingLevel)
-	ContextLineMode      string
-	AutoCompactDisabled  bool
-	ModeLabel            string
-	Cwd                  string
-	GitBranch            string
-	PRNumber             int
-	SessionName          string
-	ContextTokens        *int
-	ContextWindow        int
-	ContextPercent       *float64
-	EstimatedCost        float64
-	UsingSub             bool
-	Working              bool
-	WorkingMessage       string
-	WorkingStartedAt     time.Time
-	SpinnerGlyph         string
-	PinnedError          string
-	Now                  time.Time // optional clock override for deterministic tests
+	AutoThinking         bool
+	AutoResolvedLevel    string
+	CompactThinkingLevel *bool  // nil = omp default true (statusLine.compactThinkingLevel)
+	AdvisorStatus        string // "idle" | "running" | "error" | "quota_exhausted"
+	AdvisorYielded       bool
+	FastTier             string // "fast" | "ultrafast"
+	SlowModeLabel        string
+
+	// Context & compaction
+	ContextLineMode     string // "embedded" | "annotated" | "bar" | "off"
+	AutoCompactDisabled bool
+	ShowAutoCompactIcon bool
+	SpeculationState    string // "idle" | "running" | "ready"
+	Compactions         int
+	ContextTokens       *int
+	ContextWindow       int
+	ContextPercent      *float64
+
+	// Mode
+	ModeLabel   string
+	ModePrewalk bool
+	ModeVibe    bool
+	GoalState   *StatusGoal
+	LoopState   *StatusLoop
+
+	// Path & Git & PR
+	Cwd              string
+	PathMaxLength    int
+	PathAbbreviate   *bool
+	PathStripWork    *bool
+	WorktreeProject  string
+	WorktreeName     string
+	ActiveRepoRoot   string
+	GitBranch        string
+	GitStaged        int
+	GitUnstaged      int
+	GitUntracked     int
+	GitShowBranch    *bool
+	GitShowStaged    *bool
+	GitShowUnstaged  *bool
+	GitShowUntracked *bool
+	PRNumber         int
+	PRURL            string
+
+	// Session, host, time, tokens, cache, cost
+	SessionID        string
+	SessionName      string
+	SessionPinned    bool
+	Hostname         string
+	Profile          string
+	FocusedAgentID   string
+	AwaitingAnswer   bool
+	ActiveMs         int64
+	TimeFormat       string // "24h" | "12h"
+	TimeShowSeconds  *bool
+	TokensIn         int
+	TokensOut        int
+	TokensCacheRead  int
+	TokensCacheWrite int
+	TokensOrchIn     int
+	TokensOrchOut    int
+	TokensPerSecond  float64
+	PromptCacheState string // "warm" | "cold" | ""
+	EstimatedCost    float64
+	SubagentCost     float64
+	UsingSub         bool
+	PricingPeriod    string // "peak" | "off-peak" | ""
+	PremiumRequests  float64
+	AIUCredits       float64
+	ForkBaselineCost float64
+	ForkBaselineAIU  float64
+	AdvisorCost      float64
+	AdvisorSub       bool
+
+	// Subagents, jobs, hooks, quota, collab, stream, vim, tree
+	Subagents          int
+	JobsCount          int
+	JobGlanceText      string
+	JobGlanceSpark     []float64
+	HookStatuses       []string
+	Quota              *StatusQuota
+	CollabRole         string // "host" | "guest"
+	CollabParticipants int
+	StreamLive         bool
+	StreamViewers      int
+	Recording          bool
+	Vim                *StatusVim
+	TreeBranchIndex    int
+	TreeBranchCount    int
+	TreeAhead          int
+
+	// Working & retry state
+	Working           bool
+	WorkingMessage    string
+	WorkingStartedAt  time.Time
+	SpinnerGlyph      string
+	RetryAttempt      int
+	RetryMaxAttempts  int
+	RetryReason       string
+	RetryDeadline     time.Time
+	RetryTotalSeconds int
+	PinnedError       string
+	OmitTopBand       bool
+	Now               time.Time // optional clock override for deterministic tests
 }
 
 // getProjectDirDisplay mirrors packages/tui/src/status-line/segments.ts:137-201:
@@ -1034,50 +1205,57 @@ func RenderStatusLine(theme sdk.UITheme, d StatusLineData, width int) []string {
 	if width <= 0 {
 		return nil
 	}
-
-	left, _ := buildStatusLineLeftSegments(p, d, true)
-
-	var right []string
-	if sn := flattenLine(d.SessionName); sn != "" {
-		right = append(right, p.fg("accent", sn))
-	}
+	spec := resolveStatusPreset(d)
+	syms := activeSymbolsFor(d.SymbolPreset)
+	segs := p.buildStatusSegmentsWithPriority(d, spec, syms, false, false)
 
 	sepTok := "statusLineSep"
 	if p.fgAnsi(sepTok) == "" {
 		sepTok = "dim"
 	}
-	leftSep := " " + p.fg(sepTok, unicodeSymbols.sepPowerlineThinL) + " "
-	rightSep := " " + p.fg(sepTok, unicodeSymbols.sepPowerlineThinR) + " "
+	rawLeftSep, rawRightSep := resolvePlainSeparators(spec.Separator, syms)
+	sepW := max(tui.VisibleWidth(rawLeftSep), tui.VisibleWidth(rawRightSep))
 
-	buildLeft := func(segs []string) string {
-		if len(segs) == 0 {
+	leftSegs, rightSegs, leftW, rightW := layoutStatusSegments(segs, width, sepW, "both", 0, 0, nil)
+
+	joinGroup := func(list []renderedSegment, sepGlyph string) string {
+		if len(list) == 0 {
 			return ""
 		}
-		return " " + strings.Join(segs, leftSep) + " "
-	}
-	buildRight := func(segs []string) string {
-		if len(segs) == 0 {
-			return ""
+		texts := make([]string, len(list))
+		for i, s := range list {
+			texts[i] = s.text
 		}
-		return " " + strings.Join(segs, rightSep) + " "
+		if sepGlyph == "" {
+			return " " + strings.Join(texts, "  ") + " "
+		}
+		return " " + strings.Join(texts, " "+p.fg(sepTok, sepGlyph)+" ") + " "
 	}
 
-	rightStr := buildRight(right)
-	rightW := tui.VisibleWidth(rightStr)
-	for len(left) > 2 && tui.VisibleWidth(buildLeft(left))+rightW+1 > width {
-		left = left[:len(left)-1]
+	leftStr := joinGroup(leftSegs, rawLeftSep)
+	rightStr := joinGroup(rightSegs, rawRightSep)
+	var rows []string
+	switch {
+	case rightStr == "":
+		rows = append(rows, truncateWidth(leftStr, width))
+	case leftStr == "":
+		pad := max(0, width-rightW)
+		rows = append(rows, clampRow(strings.Repeat(" ", pad)+rightStr, width))
+	case leftW+rightW+1 > width:
+		rows = append(rows, truncateWidth(leftStr+" "+rightStr, width))
+	default:
+		gap := width - leftW - rightW
+		rows = append(rows, clampRow(leftStr+strings.Repeat(" ", gap)+rightStr, width))
 	}
-	leftStr := buildLeft(left)
-	leftW := tui.VisibleWidth(leftStr)
-
-	if rightStr == "" {
-		return []string{truncateWidth(leftStr, width)}
+	showHooks := d.ShowHookStatus == nil || *d.ShowHookStatus
+	if showHooks {
+		for _, h := range d.HookStatuses {
+			if t := flattenLine(h); t != "" {
+				rows = append(rows, clampRow(p.fg("dim", t), width))
+			}
+		}
 	}
-	if leftW+rightW+1 > width {
-		return []string{truncateWidth(leftStr+" "+rightStr, width)}
-	}
-	gap := width - leftW - rightW
-	return []string{clampRow(leftStr+strings.Repeat(" ", gap)+rightStr, width)}
+	return rows
 }
 func clampLeftPath(p string, maxLen int) string {
 	runes := []rune(p)
@@ -1443,6 +1621,7 @@ func (s *chromeState) endTurn(ctx sdk.Context) {
 			if elapsedMs < 0 {
 				elapsedMs = 0
 			}
+			s.data.ActiveMs += elapsedMs
 		}
 		rec = surface.TurnUsageRecord{
 			TurnSeq:     s.turnSeq,
@@ -1526,10 +1705,12 @@ func (s *chromeState) installChrome(ctx sdk.Context) {
 		"intervalMs": 80,
 	})
 
+	sid, _ := ctx.GetSessionID()
 	s.mu.Lock()
 	s.sessionCtx = ctx
 	s.hasSession = true
 	s.data.Cwd = dirs.StandardizeMacOSPath(ctx.Cwd())
+	s.data.SessionID = sid
 	s.mu.Unlock()
 	s.refreshAll(ctx)
 	if !surface.Native() {
@@ -1672,14 +1853,48 @@ func (s *chromeState) snapshot(ctx sdk.Context) StatusLineData {
 	s.mu.Unlock()
 	compact := settingBool(ctx, "statusLine.compactThinkingLevel", true)
 	d.CompactThinkingLevel = &compact
+	d.Preset = settingString(ctx, "statusLine.preset", "")
+	if left, ok := settingStringSlice(ctx, "statusLine.leftSegments"); ok && len(left) > 0 {
+		d.LeftSegments = left
+	}
+	if right, ok := settingStringSlice(ctx, "statusLine.rightSegments"); ok && len(right) > 0 {
+		d.RightSegments = right
+	}
+	d.Separator = settingString(ctx, "statusLine.separator", "")
+	d.SymbolPreset = settingString(ctx, "symbolPreset", "")
+	d.Transparent = settingBool(ctx, "statusLine.transparent", false)
+	d.DisableSessionAccent = !settingBool(ctx, "statusLine.sessionAccent", true)
+	showHooks := settingBool(ctx, "statusLine.showHookStatus", true)
+	d.ShowHookStatus = &showHooks
 	d.ContextLineMode = settingString(ctx, "statusLine.contextLine", "embedded")
 	d.AutoCompactDisabled = !settingBool(ctx, "compaction.enabled", true)
+	if shape := settingString(ctx, "composer.shape", "band"); shape != "" && shape != "band" {
+		d.OmitTopBand = true
+	}
+	if d.SessionID != "" {
+		d.SessionPinned = ompsession.LoadPins(ompsession.AgentDir())[d.SessionID]
+	}
 	fd := ctx.FooterData()
 	if br, ok := fd.GitBranch(); ok {
 		d.GitBranch = br
 	}
 	if m := modeStatusFromFooter(fd); m != "" {
 		d.ModeLabel = m
+	}
+	if statuses := fd.ExtensionStatuses(); len(statuses) > 0 {
+		var hooks []string
+		for k, v := range statuses {
+			if k == "omp:mode" || k == "mode" {
+				continue
+			}
+			if trimmed := strings.TrimSpace(v); trimmed != "" {
+				hooks = append(hooks, trimmed)
+			}
+		}
+		if len(hooks) > 0 {
+			sort.Strings(hooks)
+			d.HookStatuses = hooks
+		}
 	}
 	return d
 }
@@ -1811,6 +2026,8 @@ func (s *chromeState) updateModel(ctx sdk.Context) bool {
 	})
 	usingSub := model.InputCostPer1M == 0 && model.OutputCostPer1M == 0 && model.Provider != ""
 	s.mu.Lock()
+	s.data.ModelID = model.ID
+	s.data.ModelProvider = model.Provider
 	s.data.ModelName = shown
 	s.data.ModelReasoning = model.Reasoning
 	s.data.ModelHasVision = hasVision
@@ -1926,9 +2143,14 @@ func (s *chromeState) seedBranchCost(ctx sdk.Context) {
 	s.mu.Unlock()
 
 	var totalCost float64
-	if inP > 0 || outP > 0 || crP > 0 || cwP > 0 {
-		for _, entry := range branch {
-			if entry.Usage != nil {
+	var totalIn, totalOut, totalCR, totalCW int
+	for _, entry := range branch {
+		if entry.Usage != nil {
+			totalIn += entry.Usage.Input
+			totalOut += entry.Usage.Output
+			totalCR += entry.Usage.CacheRead
+			totalCW += entry.Usage.CacheWrite
+			if inP > 0 || outP > 0 || crP > 0 || cwP > 0 {
 				totalCost += (float64(entry.Usage.Input)*inP +
 					float64(entry.Usage.Output)*outP +
 					float64(entry.Usage.CacheRead)*crP +
@@ -1938,6 +2160,10 @@ func (s *chromeState) seedBranchCost(ctx sdk.Context) {
 	}
 	s.mu.Lock()
 	s.data.EstimatedCost = totalCost
+	s.data.TokensIn = totalIn
+	s.data.TokensOut = totalOut
+	s.data.TokensCacheRead = totalCR
+	s.data.TokensCacheWrite = totalCW
 	s.countedUsageEntry = len(branch)
 	s.mu.Unlock()
 }
@@ -1971,10 +2197,18 @@ func (s *chromeState) onTurnEnd(ctx sdk.Context, data map[string]any) {
 			}
 			s.data.EstimatedCost += stepCost
 			if inTok > 0 || outTok > 0 || crTok > 0 || cwTok > 0 || stepCost > 0 {
-				s.turnInput += int(math.Round(inTok))
-				s.turnOutput += int(math.Round(outTok))
-				s.turnCacheRead += int(math.Round(crTok))
-				s.turnCacheWrite += int(math.Round(cwTok))
+				inInt := int(math.Round(inTok))
+				outInt := int(math.Round(outTok))
+				crInt := int(math.Round(crTok))
+				cwInt := int(math.Round(cwTok))
+				s.turnInput += inInt
+				s.turnOutput += outInt
+				s.turnCacheRead += crInt
+				s.turnCacheWrite += cwInt
+				s.data.TokensIn += inInt
+				s.data.TokensOut += outInt
+				s.data.TokensCacheRead += crInt
+				s.data.TokensCacheWrite += cwInt
 				s.turnCost += stepCost
 				s.turnHasUsage = true
 			}
@@ -1989,6 +2223,7 @@ func (s *chromeState) onTurnEnd(ctx sdk.Context, data map[string]any) {
 				elapsedMs := time.Since(s.turnStartedAt).Milliseconds()
 				if elapsedMs >= 100 {
 					s.lastTokPerSec = float64(s.turnOutput) / (float64(elapsedMs) / 1000.0)
+					s.data.TokensPerSecond = s.lastTokPerSec
 				}
 			}
 			s.mu.Unlock()

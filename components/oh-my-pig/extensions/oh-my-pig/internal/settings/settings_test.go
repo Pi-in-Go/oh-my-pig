@@ -17,13 +17,13 @@ import (
 
 func TestSchemaCountMatchesTag(t *testing.T) {
 	all := Schema()
-	// omp v19.1.1 (31ffee513f) registers exactly 644 settings across 115 namespaces.
-	const wantCount = 644
+	// omp v19.4.7 registers 689 settings across 121 namespaces.
+	const wantCount = 689
 	if len(all) != wantCount {
-		t.Fatalf("Schema() returned %d keys, want %d (omp v19.1.1)", len(all), wantCount)
+		t.Fatalf("Schema() returned %d keys, want %d (omp v19.4.7)", len(all), wantCount)
 	}
 	ns := NamespaceCounts()
-	const wantNamespaces = 115
+	const wantNamespaces = 121
 	if len(ns) != wantNamespaces {
 		t.Fatalf("NamespaceCounts() returned %d namespaces, want %d", len(ns), wantNamespaces)
 	}
@@ -33,8 +33,8 @@ func TestSchemaCountMatchesTag(t *testing.T) {
 	if ns["advisor"] != 8 {
 		t.Errorf("advisor count = %d, want 8", ns["advisor"])
 	}
-	if ns["task"] != 35 {
-		t.Errorf("task count = %d, want 35", ns["task"])
+	if ns["task"] != 37 {
+		t.Errorf("task count = %d, want 37", ns["task"])
 	}
 
 	check := func(id string, wantType ValueType) *Entry {
@@ -319,8 +319,8 @@ bash:
 	if store.String("theme.light") != "snow" {
 		t.Errorf("theme.light = %q, want snow (not clobbered by .pig/settings.json)", store.String("theme.light"))
 	}
-	if !store.Bool("skills.enableClaudeUser") {
-		t.Error("skills.enableClaudeUser clobbered by .pig/settings.json skills array")
+	if !store.Bool("skills.enabled") {
+		t.Error("skills.enabled clobbered by .pig/settings.json skills array")
 	}
 	if store.Int("compaction.thresholdPercent") != 82 || store.Provenance("compaction.thresholdPercent") != ProvenanceOverlay {
 		t.Errorf("overlay thresholdPercent = (%d, %q), want (82, overlay)", store.Int("compaction.thresholdPercent"), store.Provenance("compaction.thresholdPercent"))
@@ -1135,13 +1135,13 @@ func TestCfgProtocolNamespaceAndLeafRead(t *testing.T) {
 		t.Errorf("formatValue reordered bashInterceptor rule keys:\n%s", bi.Content)
 	}
 
-	// Root listing cfg:// returns all 644 settings.
+	// Root listing cfg:// returns all 689 settings.
 	root, err := cfgRead(t, "cfg://", store)
 	if err != nil {
 		t.Fatalf("cfg://: %v", err)
 	}
 	rootDet := root.Details["cfg"].(ReadDetails)
-	if rootDet.Path != "" || rootDet.Count != 644 || rootDet.Modified != 1 {
+	if rootDet.Path != "" || rootDet.Count != 689 || rootDet.Modified != 1 {
 		t.Errorf("root details.cfg = %+v", rootDet)
 	}
 }

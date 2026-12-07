@@ -362,6 +362,11 @@ func (s *snapshot) liveDescription(cmdName string) string {
 			return "Clear: unavailable while streaming"
 		}
 		return "Clear: drop context, keep session"
+	case "fresh":
+		if !s.getIsIdle() {
+			return "Fresh: unavailable while streaming"
+		}
+		return "Fresh: ready"
 
 	case "login":
 		return "Login: choose provider"

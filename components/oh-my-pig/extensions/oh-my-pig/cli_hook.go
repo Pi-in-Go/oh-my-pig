@@ -10,8 +10,8 @@ import (
 
 	"github.com/MichaelKinsy/PiG/extensions/sdk/clihook"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/relay"
 )
 

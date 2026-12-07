@@ -1,0 +1,40 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.7
+
+                        Tip: omp can reconfigure and extend itself — ask any questions you have!
+
+
+ Use the read tool on notes.txt. Then reply with just: done
+
+
+ ✓ Read notes.txt
+
+ done
+
+                                                                                           📝 NOTES: Read notes.txt file
+ π > ◒ Gemini 4 Neon (1M) > 🗑️ omp-parity/work > S0.08 7.52 cr ▶─2%────────────────────────────────┃─────────────────1M─
+╰─
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

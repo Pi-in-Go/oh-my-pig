@@ -34,9 +34,9 @@ type SkillEntry struct {
 }
 
 var (
-	skillsMu       sync.RWMutex
-	activeSkills   []SkillEntry
-	skillsProvider func(c Context) []SkillEntry
+	skillsMu            sync.RWMutex
+	activeSkills        []SkillEntry
+	skillsProvider      func(c Context) []SkillEntry
 	extraSkillsProvider func(ctx sdk.Context) []SkillEntry
 )
 

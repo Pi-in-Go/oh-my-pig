@@ -82,17 +82,24 @@ var titaniumFgColors = map[string]rgbTriplet{
 	"statusLineSubagents": {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
 	"pythonMode":          {0xf0, 0xc0, 0x40}, //              #f0c040
 	"btwMode":             {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
+	"mdExtensionLink":     {0x00, 0xb4, 0xff}, // electricBlue #00b4ff
+	"subagent1":           {0x00, 0xff, 0x88}, // green        #00ff88
+	"subagent2":           {0xf0, 0xc0, 0x40}, // yellow       #f0c040
+	"subagent3":           {0xd0, 0x6f, 0xed}, // magenta      #d06fed
+	"subagent4":           {0x13, 0xd1, 0xcd}, // cyan         #13d1cd
+	"subagent5":           {0x6e, 0xc9, 0xff}, // brightBlue   #6ec9ff
+	"subagent6":           {0x6b, 0xff, 0xb0}, // brightGreen  #6bffb0
 }
 
 // titaniumDefaultFgTokens are tokens explicitly set to "" in titanium
 // (inherit terminal default foreground via `\x1b[39m`).
 var titaniumDefaultFgTokens = map[string]bool{
-	"text":              true,
-	"toolTitle":         true,
-	"userMessageText":   true,
-	"customMessageText": true,
+	"text":                 true,
+	"toolTitle":            true,
+	"userMessageText":      true,
+	"assistantMessageText": true,
+	"customMessageText":    true,
 }
-
 var titaniumBgColors = map[string]rgbTriplet{
 	"selectedBg":      {0x00, 0x30, 0x46}, // deepBlue     #003046
 	"userMessageBg":   {0x0f, 0x12, 0x16}, // darkTitanium #0f1216

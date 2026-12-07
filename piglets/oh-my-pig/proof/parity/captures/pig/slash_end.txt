@@ -1,0 +1,40 @@
+
+                                             █▀▀█  █▀▀█
+                                           ▄▀██▀████▀██▀▄
+                                           ████▀████▀████
+                                           ██▀▀▀▀██▀▀▀▀██         ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                      ▄▄▄▄▄█████▀▀▀▀█████▄▄▄▄▄    ▀▄▄▀ █ █ █ █▄▄▀
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀               █
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    v0.1.0
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▄▀▄    ▀▀▀▀
+                                            ▀ ▀     ▀▀▀▀
+
+                                   Tip: Tired of typing "keep going"? Just send a '.'
+
+
+ π > ◑ GPT-6.1 Sol > 🗑️ omp-parity/work ▶─0.7%────────────────────────────────────────────┃────────────────────────1.1M─
+╰─ /
+     clone             Duplicate the current session at the current position                                           │
+     trust             Save project trust decision for future sessions                                                 │
+     reload            Reload keybindings, extensions, skills, prompts, themes, and context files                      │
+  🧩 dropin            Inspect or toggle native omp drop-in discovery (status|on|off [--project])                      │
+  🧩 import-omp        Import and switch to an omp session JSONL (defaults to latest for current cwd; --full keeps pr  │
+  🧩 side              Fork the current conversation into a parallel side session with full conversational continuity  │
+  🧩 best-of           Run N isolated git worktree candidates for a task, rank via pairwise verifier, and optionally   │
+  🧩 role              Inspect or switch to a configured model role (@smol, @slow, @plan, @commit, @task, …)           │
+  🧩 llama             Manage llama.cpp router models                                                                  │
+❯ 🧩 sprite            Select the PiG login sprite.                                                                    █
+
+
+
+
+
+
+
+
+
+
+
+

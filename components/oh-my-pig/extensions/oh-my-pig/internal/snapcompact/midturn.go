@@ -316,11 +316,35 @@ func (m *manager) maybeBuildMidTurnCompaction(ctx sdk.Context, sid string, turnD
 
 	thresholdTokens := resolveIntSetting(ctx, "compaction.thresholdTokens", -1)
 	thresholdPercent := resolveIntSetting(ctx, "compaction.thresholdPercent", -1)
-	threshold := ResolveMidTurnThreshold(usage.ContextWindow, thresholdTokens, thresholdPercent)
-	if threshold <= 0 || *usage.Tokens < threshold {
+	reserveTokensCfg := resolveIntSetting(ctx, "compaction.reserveTokens", 0)
+	strategy := "context-full"
+	if Setting != nil {
+		if s, ok := Setting(ctx, "compaction.strategy").(string); ok && s != "" {
+			strategy = s
+		}
+	}
+	threshOpts := ThresholdOptions{
+		Enabled:          resolveBoolSetting(ctx, "compaction.enabled", true),
+		Strategy:         strategy,
+		ThresholdTokens:  thresholdTokens,
+		ThresholdPercent: thresholdPercent,
+		ReserveTokens:    reserveTokensCfg,
+		HasReserveTokens: reserveTokensCfg > 0,
+	}
+	threshold := ResolveCompactionThreshold(usage.ContextWindow, threshOpts)
+	if threshold <= 0 {
+		threshold = ResolveMidTurnThreshold(usage.ContextWindow, thresholdTokens, thresholdPercent)
+	}
+	specLead := SpeculationLeadTokens(threshold)
+	if !ShouldCompact(*usage.Tokens, usage.ContextWindow, threshOpts) && *usage.Tokens < threshold {
+		// Arm speculative lead marker when within SpeculationLeadTokens of threshold.
+		if sid != "" && threshold > specLead && *usage.Tokens >= threshold-specLead {
+			m.mu.Lock()
+			m.stateLocked(sid).midTurn.overflowReason = "speculative_lead"
+			m.mu.Unlock()
+		}
 		return nil
 	}
-
 	// Honor compaction.methodOrder and vision requirement for local snapcompact.
 	order := resolveMethodOrder(ctx)
 	wantSnap, _ := wantsSnapcompactForMethodOrder(order, "", "")

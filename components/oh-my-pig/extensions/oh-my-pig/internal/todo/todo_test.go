@@ -1604,9 +1604,9 @@ func TestWidgetStyledSGRPerElementAndStatus(t *testing.T) {
 	const (
 		fgAccent  = "\x1b[38;2;0;180;255m"
 		fgSuccess = "\x1b[38;2;0;255;136m"
-		fgError   = "\x1b[38;2;255;71;87m"
+		fgError   = "\x1b[38;2;255;89;99m"
 		fgMuted   = "\x1b[38;2;156;163;176m"
-		fgDim     = "\x1b[38;2;107;114;128m"
+		fgDim     = "\x1b[38;2;141;148;163m"
 		fgReset   = "\x1b[39m"
 		boldOn    = "\x1b[1m"
 		boldOff   = "\x1b[22m"

@@ -253,6 +253,8 @@ type sessionState struct {
 	prewalk prewalkState
 	// /btw latest drafted <inject> block (btw.inject)
 	btwLastInject string
+	// Additional workspace directories (/add-dir, /remove-dir, /dirs)
+	extraDirs []string
 }
 
 // strictSessionID returns the session ID from ctx, or "" when it cannot be

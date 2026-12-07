@@ -1,0 +1,85 @@
+packages/tui	pkg-tui
+packages/coding-agent/src/ui	ca-ui
+packages/coding-agent/src/modes	ca-modes
+packages/coding-agent/src/session	ca-session
+packages/coding-agent/src/tools	ca-tools
+packages/coding-agent/src/task	ca-task
+packages/coding-agent/src/mcp	ca-mcp-lsp
+packages/coding-agent/src/lsp	ca-mcp-lsp
+packages/coding-agent/src/extensibility	ca-extensibility
+packages/coding-agent/src/ui/overlays/panels	ui-panels
+packages/coding-agent/src/ui/overlays/pickers	ui-pickers
+packages/coding-agent/src/ui/overlays/settings	ui-overlays-misc
+packages/coding-agent/src/ui/overlays/advisor-config	ui-overlays-misc
+packages/coding-agent/src/ui/overlays/plugins	ui-overlays-misc
+packages/coding-agent/src/ui/tools	ui-tool-renderers
+packages/coding-agent/src/ui/dock	ui-dock-forms-setup
+packages/coding-agent/src/ui/forms	ui-dock-forms-setup
+packages/coding-agent/src/ui/setup	ui-dock-forms-setup
+packages/coding-agent/src/ui/apps	ui-apps
+packages/coding-agent/src/ui/styles	ui-styles
+packages/coding-agent/src/modes/rpc	modes-rpc-acp
+packages/coding-agent/src/modes/acp	modes-rpc-acp
+packages/coding-agent/src/modes/controllers	modes-controllers
+packages/coding-agent/src/modes/view-model	modes-viewmodel
+packages/coding-agent/src/modes/interactive	modes-viewmodel
+packages/coding-agent/src/extensibility/custom-commands/bundled	modes-viewmodel
+packages/agent	pkg-agent
+packages/coding-agent/src/collab	ca-collab
+packages/coding-agent/src/session/transcript (plus transcript-*.ts)	session-runtime
+packages/coding-agent/src/session/{turn-recovery,session-advisors,session-tools,cache-warmer,ttsr-coordinator,prewalk,model-controls,claude-auto-reset,codex-auto-reset,anthropic-slow-mode,exit-diagnostics,provider-image-budget,date-cwd-reminder,todo-tracker,retry-fallback-chains,scheduled-prompts,bash-runner,eval-runner,irc-bridge,yield-queue,btw-*,async-job-*,...}.ts	session-runtime
+packages/coding-agent/src/eval	ca-eval-web
+packages/coding-agent/src/web	ca-eval-web
+packages/ai	pkg-ai
+packages/mnemopi	pkg-mnemopi-commit
+packages/coding-agent/src/commit	pkg-mnemopi-commit
+packages/stats	pkg-stats
+packages/coding-agent/src/secrets	omp-secrets-security
+packages/coding-agent/src/security	omp-secrets-security
+packages/coding-agent/src/tools/security-scan.ts	omp-secrets-security
+packages/coding-agent/src/daemon	omp-daemon-services
+packages/coding-agent/src/launch	omp-daemon-services
+packages/coding-agent/src/subprocess	omp-daemon-services
+packages/coding-agent/src/o2ctl	omp-daemon-services
+packages/coding-agent/src/ssh	omp-ssh-spotlight-tiny
+packages/coding-agent/src/spotlight	omp-ssh-spotlight-tiny
+packages/coding-agent/src/tiny	omp-ssh-spotlight-tiny
+packages/coding-agent/src/predict	omp-ssh-spotlight-tiny
+packages/coding-agent/src/dap	omp-debug
+packages/coding-agent/src/debug	omp-debug
+packages/coding-agent/src/tools/debug.ts	omp-debug
+packages/coding-agent/src/tools/browser	omp-browser-computer
+packages/coding-agent/src/tools/computer	omp-browser-computer
+packages/coding-agent/src/tools/gh.ts;packages/coding-agent/src/tools/gl.ts	omp-forge
+packages/coding-agent/src/collab	deferred:tier 2, voice and collaboration; owner scope call
+packages/coding-agent/src/live	deferred:tier 2, voice and collaboration; owner scope call
+packages/coding-agent/src/stt	deferred:tier 2, voice and collaboration; owner scope call
+packages/coding-agent/src/tts	deferred:tier 2, voice and collaboration; owner scope call
+packages/coding-agent/src/stream	deferred:tier 2, voice and collaboration; owner scope call
+packages/coding-agent/src/if-bench	deferred:internal benchmarks, nothing user-facing
+packages/coding-agent/src/size-bench	deferred:internal benchmarks, nothing user-facing
+packages/coding-agent/src/wm-bench	deferred:internal benchmarks, nothing user-facing
+packages/coding-agent/src/ui/styles/tools	styles-tools-pickers
+packages/coding-agent/src/ui/styles/pickers	styles-tools-pickers
+packages/coding-agent/src/ui/styles/panels	styles-panels-apps
+packages/coding-agent/src/ui/styles/apps	styles-panels-apps
+packages/agent/src/compaction	agent-compaction
+packages/ai/src/providers	ai-providers-oauth
+packages/ai/src/registry/oauth	ai-providers-oauth
+packages/ai/src/dialect	ai-dialect-utils
+packages/ai/src/utils	ai-dialect-utils
+packages/catalog	ai-catalog
+packages/ai/src/auth-broker	deferred:tier 2, shared auth daemon and proxy; owner scope call
+packages/ai/src/auth-gateway	deferred:tier 2, shared auth daemon and proxy; owner scope call
+packages/coding-agent/src/tools/browser/relay	deferred:internals behind browser members already enumerated row by row; expand when that backend is ported
+packages/coding-agent/src/tools/browser/tern	deferred:internals behind browser members already enumerated row by row; expand when that backend is ported
+packages/coding-agent/src/tools/browser/cmux	deferred:internals behind browser members already enumerated row by row; expand when that backend is ported
+packages/coding-agent/src/tools/browser/webkit	deferred:internals behind browser members already enumerated row by row; expand when that backend is ported
+packages/coding-agent/src/tools/browser/{react,a11y,recording.ts,tracing.ts,webmcp.ts,storage-state.ts,forms.ts,page-dialogs.ts}	deferred:internals behind browser members already enumerated row by row; expand when that backend is ported
+packages/catalog/src/provider-models/openai-compat.ts	deferred:per-provider discovery descriptors; expand when the PiG core catalog work is scheduled
+packages/ai/src/providers (Anthropic wire internals: anthropic.ts, anthropic-client.ts, anthropic-headers.ts, anthropic-http-options.ts, anthropic-identity.ts, anthropic-images.ts, anthropic-signature.ts, anthropic-state.ts, anthropic-wire.ts, claude-code-fingerprint.ts, cowork-fetch.ts)	deferred:provider wire internals belong to PiG core; expand with the core provider and catalog work
+packages/ai/src/providers (OpenAI / Codex / Completions / Responses wire internals: openai-completions.ts, openai-responses.ts, openai-codex-responses.ts, openai-shared.ts, openai-responses-session.ts, openai-codex/*, openai-anthropic-shim.ts, openai-configuration-update.ts, openai-data-uri.ts, openai-request-error.ts, openrouter-generation.ts, xai-base-url.ts, kimi.ts, synthetic.ts)	deferred:provider wire internals belong to PiG core; expand with the core provider and catalog work
+packages/ai/src/providers (Cursor wire internals: cursor.ts, cursor/*, cursor-pi-args.ts, cursor-external-tool-handoff.md, connect-frame.ts, connect-error-detail.ts)	deferred:provider wire internals belong to PiG core; expand with the core provider and catalog work
+packages/ai/src/providers (Agent-protocol providers: antigravity-cli.ts + antigravity-cli/*, devin.ts, factory-droid.ts + factory-droid/*, gitlab-duo.ts, gitlab-duo-workflow.ts, kiro/*)	deferred:provider wire internals belong to PiG core; expand with the core provider and catalog work
+packages/ai/src/providers (Amazon Bedrock & Google wire internals: amazon-bedrock.ts, aws-credentials.ts, aws-eventstream.ts, aws-sigv4.ts, bedrock-anthropic.ts, bedrock-mantle.ts, bedrock-request-metadata.ts, google-shared.ts, google-auth.ts, google-interactions.ts)	deferred:provider wire internals belong to PiG core; expand with the core provider and catalog work
+packages/ai/src/providers (Server-side gateway adapters & schemas: *-server.ts, *-server-schema.ts)	deferred:provider wire internals belong to PiG core; expand with the core provider and catalog work

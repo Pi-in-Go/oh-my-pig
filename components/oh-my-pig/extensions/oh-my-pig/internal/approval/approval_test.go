@@ -1113,3 +1113,40 @@ func TestReviewFixes_RestrictedFoldersAndCachedGrantsAndFailClosed(t *testing.T)
 		t.Fatalf("CheckPrelude headless refusal mismatch: %v", err)
 	}
 }
+
+func TestRetainAndLearnApprovalTiers(t *testing.T) {
+	saveApprovalGlobals(t)
+	// retain: write tier if any item has scope="global", else read tier.
+	if dec := EvaluateToolDecision(sdk.Context{}, "retain", map[string]any{
+		"items": []any{map[string]any{"content": "a", "scope": "project"}},
+	}); dec.Tier != TierRead {
+		t.Fatalf("retain project scope tier = %q, want read", dec.Tier)
+	}
+	if dec := EvaluateToolDecision(sdk.Context{}, "retain", map[string]any{
+		"items": []any{
+			map[string]any{"content": "a", "scope": "project"},
+			map[string]any{"content": "b", "scope": "global"},
+		},
+	}); dec.Tier != TierWrite {
+		t.Fatalf("retain global scope tier = %q, want write", dec.Tier)
+	}
+	// learn: write tier if skill present or scope="global" or memory.backend="local", else read tier.
+	if dec := EvaluateToolDecision(sdk.Context{}, "learn", map[string]any{
+		"lesson": "x",
+		"scope":  "project",
+	}); dec.Tier != TierRead {
+		t.Fatalf("learn project scope without skill tier = %q, want read", dec.Tier)
+	}
+	if dec := EvaluateToolDecision(sdk.Context{}, "learn", map[string]any{
+		"lesson": "x",
+		"scope":  "global",
+	}); dec.Tier != TierWrite {
+		t.Fatalf("learn global scope tier = %q, want write", dec.Tier)
+	}
+	if dec := EvaluateToolDecision(sdk.Context{}, "learn", map[string]any{
+		"lesson": "x",
+		"skill":  map[string]any{"name": "my-skill"},
+	}); dec.Tier != TierWrite {
+		t.Fatalf("learn with skill tier = %q, want write", dec.Tier)
+	}
+}

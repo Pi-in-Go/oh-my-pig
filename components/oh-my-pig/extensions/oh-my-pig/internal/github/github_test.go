@@ -119,7 +119,7 @@ func TestGithubSchemaAndDescription(t *testing.T) {
 	props := schema["properties"].(map[string]any)
 	opSpec := props["op"].(map[string]any)
 	wantOps := []string{
-		"repo_view", "file_read", "pr_create", "pr_checkout", "pr_push",
+		"repo_view", "file_read", "pr_create", "pr_update", "pr_checkout", "pr_push",
 		"search_issues", "search_prs", "search_code", "search_commits", "search_repos", "run_watch",
 	}
 	gotOps := opSpec["enum"].([]string)
@@ -128,6 +128,20 @@ func TestGithubSchemaAndDescription(t *testing.T) {
 	}
 	if !strings.Contains(githubPrompt, "`gh` op wrapper") {
 		t.Fatalf("unexpected embedded github prompt")
+	}
+}
+
+func TestPrUpdateValidation(t *testing.T) {
+	if _, err := executePrUpdate(t.Context(), sdk.Context{}, t.TempDir(), map[string]any{"pr": "-42", "title": "x"}); err == nil || !strings.Contains(err.Error(), "must not start with '-'") {
+		t.Fatalf("expected leading-dash rejection, got %v", err)
+	}
+	if _, err := executePrUpdate(t.Context(), sdk.Context{}, t.TempDir(), map[string]any{"pr": "42"}); err == nil || !strings.Contains(err.Error(), "requires at least one field") {
+		t.Fatalf("expected empty update rejection, got %v", err)
+	}
+	if _, err := executePrUpdate(t.Context(), sdk.Context{}, t.TempDir(), map[string]any{
+		"pr": "https://github.com/org/one/pull/42", "repo": "org/two", "title": "x",
+	}); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("expected repo mismatch rejection, got %v", err)
 	}
 }
 

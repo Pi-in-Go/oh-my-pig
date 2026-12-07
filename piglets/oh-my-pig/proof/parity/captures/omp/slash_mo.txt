@@ -1,0 +1,40 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.7
+
+                          Tip: Agent overthinking? Say `chillax` — on models with per-message
+                          effort, thinking drops to the lowest level, even mid-turn — watch it
+                                                    glow as you type
+
+
+ π > ◒ Gemini 4 Neon (1M) > 🗑️ omp-parity/work > (sub) ▶─2%─────────────────────────────────────┃────────────────────1M─
+╰─ /mo
+❯ ⬢  model             Model: github-copilot/gemini-4-neon-1m                                                          █
+  ⬢  modelpreset       Presets: none saved                                                                             │
+  📂 move              Move the current session to a different directory                                               │
+  🧠 memory            Inspect and operate memory maintenance                                                          │
+  📁 remove-dir        Remove a workspace directory from this session                                                  │
+  📂 wt                Move this session into a new worktree, changes included                                         │
+  🎯 goal              Goal: off                                                                                       │
+  🗺  plan              Plan: off                                                                                       │
+  🗺  plan-review       Plan review: plan mode inactive                                                                 │
+  ∿  vibe              Vibe: off                                                                                       │
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

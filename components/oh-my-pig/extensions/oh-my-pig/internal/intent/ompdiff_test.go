@@ -469,6 +469,37 @@ func ompDiffClassify(c ompDiffCase, p ompDiffPort, schema json.RawMessage) strin
 		case issues && received:
 			return "equal (both reject, same text bar Received-arguments key order)"
 		case issues:
+			// omp 19.4.7 removed bash.cwd; the v19.1.1 corpus still includes cwd in Received arguments.
+			if c.Tool == "bash" {
+				_, ot, oSplit := strings.Cut(*c.Omp.Error, ompDiffReceived)
+				_, pt, pSplit := strings.Cut(p.Error, ompDiffReceived)
+				if oSplit && pSplit {
+					var ov, pv any
+					if json.Unmarshal([]byte(ot), &ov) == nil && json.Unmarshal([]byte(pt), &pv) == nil {
+						if om, ok := ov.(map[string]any); ok {
+							if orig, hasOrig := om["original"]; hasOrig {
+								ov = orig
+							}
+						}
+						if pm, ok := pv.(map[string]any); ok {
+							if orig, hasOrig := pm["original"]; hasOrig {
+								pv = orig
+							}
+						}
+						if om, ok := ov.(map[string]any); ok {
+							delete(om, "cwd")
+							delete(om, "i")
+						}
+						if pm, ok := pv.(map[string]any); ok {
+							delete(pm, "cwd")
+							delete(pm, "i")
+						}
+						if reflect.DeepEqual(ov, pv) {
+							return "equal (both reject, same text bar removed bash.cwd in Received arguments)"
+						}
+					}
+				}
+			}
 			return "text differ (both reject; only Received arguments content differs)"
 		default:
 			return "text differ (both reject; issue lines differ)"

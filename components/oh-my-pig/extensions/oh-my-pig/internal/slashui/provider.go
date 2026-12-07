@@ -51,8 +51,21 @@ func WrapProvider(base *sdk.AutocompleteProvider, state *LiveStateProvider) *sdk
 	if base == nil {
 		return nil
 	}
+	triggers := append([]string(nil), base.TriggerCharacters...)
+	for _, ch := range []string{":", "^"} {
+		found := false
+		for _, existing := range triggers {
+			if existing == ch {
+				found = true
+				break
+			}
+		}
+		if !found {
+			triggers = append(triggers, ch)
+		}
+	}
 	wrapped := &sdk.AutocompleteProvider{
-		TriggerCharacters:           base.TriggerCharacters,
+		TriggerCharacters:           triggers,
 		ShouldTriggerFileCompletion: base.ShouldTriggerFileCompletion,
 	}
 
@@ -83,6 +96,18 @@ func WrapProvider(base *sdk.AutocompleteProvider, state *LiveStateProvider) *sdk
 		}
 		slashPrefix, fullPrefix, isSlashName := parseLeadingSlashName(lines, cursorLine, cursorCol)
 		if !isSlashName {
+			if kind, q, pfx, ok := matchInlineTrigger(lines, cursorLine, cursorCol); ok {
+				switch kind {
+				case ':':
+					if s := emojiSuggestions(q, pfx); s != nil {
+						return s, nil
+					}
+				case '^':
+					if s := modelMentionSuggestions(ctx, q, pfx); s != nil {
+						return s, nil
+					}
+				}
+			}
 			return base.GetSuggestions(ctx, lines, cursorLine, cursorCol, force)
 		}
 
@@ -140,6 +165,9 @@ func WrapProvider(base *sdk.AutocompleteProvider, state *LiveStateProvider) *sdk
 		// matching omp autocomplete.ts:760-772.
 		if item.Value == skillNamespace && strings.HasPrefix(strings.TrimLeftFunc(prefix, unicode.IsSpace), "/") {
 			return applySkillNamespaceCompletion(lines, cursorLine, cursorCol, prefix), nil
+		}
+		if strings.HasPrefix(prefix, ":") || strings.HasPrefix(prefix, "^") {
+			return applyInlinePrefixCompletion(lines, cursorLine, cursorCol, item.Value, prefix), nil
 		}
 		if base.ApplyCompletion == nil {
 			return sdk.AutocompleteCompletion{Lines: lines, CursorLine: cursorLine, CursorCol: cursorCol}, nil

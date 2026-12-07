@@ -890,8 +890,17 @@ func TestTaskConcurrencyLimit(t *testing.T) {
 // upstream: test/eval/agent-bridge.test.ts, test/eval/workpool-bridge.test.ts
 func TestEvalAgentAndWorkpoolPreludes(t *testing.T) {
 	resetAllRegistries(t)
+	settings.ResetForTests()
+	t.Cleanup(settings.ResetForTests)
+	evalToolsStore, err := settings.NewIsolated(map[string]any{"eval.tools.enabled": true})
+	if err != nil {
+		t.Fatalf("settings.NewIsolated: %v", err)
+	}
+	settings.SetStoreForTests(func(_ sdk.Context) *settings.Store { return evalToolsStore })
 
-	rt := NewRuntime(DefaultConfig())
+	cfg := DefaultConfig()
+	cfg.EvalToolsEnabled = true
+	rt := NewRuntime(cfg)
 	ext := sdk.New("test-eval-preludes")
 	RegisterWithRuntime(ext, rt)
 
@@ -1779,10 +1788,18 @@ func TestPythonEvalToolsWithTaskAgentAndWorkpoolNoDeadlock(t *testing.T) {
 	}
 	resetAllRegistries(t)
 	allowEvalAgentApprovalForTest(t)
+	settings.ResetForTests()
+	t.Cleanup(settings.ResetForTests)
+	pyToolsStore, err := settings.NewIsolated(map[string]any{"eval.tools.enabled": true})
+	if err != nil {
+		t.Fatalf("settings.NewIsolated: %v", err)
+	}
+	settings.SetStoreForTests(func(_ sdk.Context) *settings.Store { return pyToolsStore })
 	eval.DefaultManager().ShutdownAll()
 	t.Cleanup(eval.DefaultManager().ShutdownAll)
 	cfg := DefaultConfig()
 	cfg.AsyncEnabled = false
+	cfg.EvalToolsEnabled = true
 	rt := NewRuntime(cfg)
 	ext := sdk.New("test-py-subagent-eval-tools")
 	eval.Register(ext)
@@ -1912,10 +1929,18 @@ func TestJSEvalToolsWithAgentWaitNoDeadlock(t *testing.T) {
 	}
 	resetAllRegistries(t)
 	allowEvalAgentApprovalForTest(t)
+	settings.ResetForTests()
+	t.Cleanup(settings.ResetForTests)
+	jsToolsStore, err := settings.NewIsolated(map[string]any{"eval.tools.enabled": true})
+	if err != nil {
+		t.Fatalf("settings.NewIsolated: %v", err)
+	}
+	settings.SetStoreForTests(func(_ sdk.Context) *settings.Store { return jsToolsStore })
 	eval.DefaultManager().ShutdownAll()
 	t.Cleanup(eval.DefaultManager().ShutdownAll)
 
 	cfg := DefaultConfig()
+	cfg.EvalToolsEnabled = true
 	rt := NewRuntime(cfg)
 	ext := sdk.New("test-js-subagent-eval-tools")
 	eval.Register(ext)
@@ -1980,36 +2005,41 @@ func TestTaskHonorsEvalToolsEnabledSetting(t *testing.T) {
 	h := startFakeHost(t, ext, fakeHostOptions{SessionID: "sess-eval-tools-setting"})
 	h.fireEvent(sdk.EventSessionStart, map[string]any{})
 
-	// Default: tasks[].tools is present in task schema and description.
-	h.mu.Lock()
-	descOn := h.toolDescs["task"]
-	paramsOn := h.toolParams["task"]
-	h.mu.Unlock()
-	if !strings.Contains(descOn, "- `tools`: eval-defined, run in your kernel.") {
-		t.Fatalf("expected default task description to include tools bullet:\n%s", descOn)
-	}
-	itemPropsOn := paramsOn["properties"].(map[string]any)["tasks"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
-	if _, ok := itemPropsOn["tools"]; !ok {
-		t.Fatalf("expected default task schema to include tasks[].tools")
-	}
-
-	// Flip eval.tools.enabled=false via live settings store and refresh on before_agent_start.
-	if err := store.Set("eval.tools.enabled", false, false); err != nil {
-		t.Fatalf("store.Set eval.tools.enabled=false failed: %v", err)
-	}
-	h.fireEvent(sdk.EventBeforeAgentStart, map[string]any{"systemPromptOptions": map[string]any{}})
+	// Default (omp 19.4.7): eval.tools.enabled=false, so tasks[].tools is omitted.
 	h.mu.Lock()
 	descOff := h.toolDescs["task"]
 	paramsOff := h.toolParams["task"]
 	h.mu.Unlock()
 	if strings.Contains(descOff, "- `tools`: eval-defined") {
-		t.Fatalf("expected tools bullet omitted when eval.tools.enabled=false:\n%s", descOff)
+		t.Fatalf("expected tools bullet omitted by default when eval.tools.enabled=false:\n%s", descOff)
 	}
 	itemPropsOff := paramsOff["properties"].(map[string]any)["tasks"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
 	if _, ok := itemPropsOff["tools"]; ok {
-		t.Fatalf("expected tasks[].tools omitted from schema when eval.tools.enabled=false")
+		t.Fatalf("expected tasks[].tools omitted from schema by default when eval.tools.enabled=false")
 	}
 
+	// Flip eval.tools.enabled=true via live settings store and refresh on before_agent_start.
+	if err := store.Set("eval.tools.enabled", true, false); err != nil {
+		t.Fatalf("store.Set eval.tools.enabled=true failed: %v", err)
+	}
+	h.fireEvent(sdk.EventBeforeAgentStart, map[string]any{"systemPromptOptions": map[string]any{}})
+	h.mu.Lock()
+	descOn := h.toolDescs["task"]
+	paramsOn := h.toolParams["task"]
+	h.mu.Unlock()
+	if !strings.Contains(descOn, "- `tools`: eval-defined, run in your kernel.") {
+		t.Fatalf("expected task description to include tools bullet when eval.tools.enabled=true:\n%s", descOn)
+	}
+	itemPropsOn := paramsOn["properties"].(map[string]any)["tasks"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+	if _, ok := itemPropsOn["tools"]; !ok {
+		t.Fatalf("expected task schema to include tasks[].tools when eval.tools.enabled=true")
+	}
+
+	// Flip back to false and verify calling task with tools returns omp's disabled error.
+	if err := store.Set("eval.tools.enabled", false, false); err != nil {
+		t.Fatalf("store.Set eval.tools.enabled=false failed: %v", err)
+	}
+	h.fireEvent(sdk.EventBeforeAgentStart, map[string]any{"systemPromptOptions": map[string]any{}})
 	// Calling task with tools while disabled returns omp's disabled error.
 	res, errMsg := h.callTool("task", map[string]any{
 		"context": "Disabled tools",

@@ -1,0 +1,40 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.7
+
+                          Tip: Press ⌃R to search your prompt history and reuse a past message
+
+
+ Use the edit tool to change the word beta to BETA in notes.txt. Then reply with just: done
+
+
+ ✓ Read notes.txt
+
+╭─── ✎ Edit: 🗒️ /tmp/omp-parity/work/notes.txt ⟦+1/-1⟧ ────────────────────────────────────────────────────────────────╮
+│   1│alpha                                                                                                            │
+│  -2│beta                                                                                                             │
+│   +│BETA                                                                                                             │
+│   3│gamma                                                                                                            │
+│   4│delta                                                                                                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ done
+
+                                                                                   📝 NOTES: Uppercase beta in notes.txt
+ π > ◒ Gemini 4 Neon (1M) > 🗑️ omp-parity/work > S0.06 6.02 cr ▶─2%────────────────────────────────┃─────────────────1M─
+╰─
+
+
+
+
+
+
+
+
+
+
+
+

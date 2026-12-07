@@ -52,13 +52,12 @@ func TestInheritContextEnabledSchemaAndDescription(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.InheritContext = true
 
-	// Schema emits boolean inheritContext on tasks[].items.properties.
+	// Schema does NOT emit inheritContext (upstream 19.4.7 removed it from TaskSchema).
 	schema := TaskSchema(cfg, DefaultSpawnAgent)
 	props := schema["properties"].(map[string]any)
 	itemProps := props["tasks"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
-	icProp, ok := itemProps["inheritContext"].(map[string]any)
-	if !ok || icProp["type"] != "boolean" {
-		t.Fatalf("expected boolean inheritContext in TaskSchema, got: %#v", itemProps["inheritContext"])
+	if _, exists := itemProps["inheritContext"]; exists {
+		t.Fatalf("expected TaskSchema to omit inheritContext (removed in omp 19.4.7), got: %#v", itemProps["inheritContext"])
 	}
 
 	// Advertised signature changes when InheritContext toggles.

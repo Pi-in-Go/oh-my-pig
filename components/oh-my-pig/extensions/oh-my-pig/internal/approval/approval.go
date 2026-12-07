@@ -1391,6 +1391,43 @@ func EvaluateToolDecision(ctx sdk.Context, toolName string, input map[string]any
 		// upstream: context-notes.ts:156, manage-skill.ts:42, report-tool-issue.ts:713
 		return ToolDecision{Tier: TierWrite}
 
+	case "retain":
+		// upstream: tools/memory-retain.ts:19
+		if input != nil {
+			if items, ok := input["items"].([]any); ok {
+				for _, raw := range items {
+					if m, ok := raw.(map[string]any); ok {
+						if scope, _ := m["scope"].(string); scope == "global" {
+							return ToolDecision{Tier: TierWrite}
+						}
+					}
+				}
+			}
+		}
+		return ToolDecision{Tier: TierRead}
+
+	case "learn":
+		// upstream: tools/learn.ts:36-39
+		if input != nil {
+			if skill, hasSkill := input["skill"]; hasSkill && skill != nil {
+				switch v := skill.(type) {
+				case string:
+					if strings.TrimSpace(v) != "" {
+						return ToolDecision{Tier: TierWrite}
+					}
+				default:
+					return ToolDecision{Tier: TierWrite}
+				}
+			}
+			if scope, _ := input["scope"].(string); scope == "global" {
+				return ToolDecision{Tier: TierWrite}
+			}
+		}
+		if st := settings.StoreFor(ctx); st != nil && st.String("memory.backend") == "local" {
+			return ToolDecision{Tier: TierWrite}
+		}
+		return ToolDecision{Tier: TierRead}
+
 	case "ask", "todo", "wait", "web_search", "checkpoint", "rewind",
 		"yield", "think", "resolve", "reject", "propose",
 		"recall", "reflect", "memory_edit",

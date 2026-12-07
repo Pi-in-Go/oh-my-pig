@@ -1,0 +1,40 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.7
+
+                          Tip: Agent overthinking? Say `chillax` — on models with per-message
+                          effort, thinking drops to the lowest level, even mid-turn — watch it
+                                                    glow as you type
+
+
+ Use the bash tool to run: printf 'a\nb\nc\n'  Then reply with just: done
+
+
+╭─── Running printf command ───────────────────────────────────────────────────────────────────────────────────────────╮
+│   print("a\\nb\\nc\\n")                                                                                              │
+├─── Output ───────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ a                                                                                                                    │
+│ b                                                                                                                    │
+│ c                                                                                                                    │
+╰─── ⏱️ 158ms/5m ──────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ done
+
+                                                                                      🐚 PRINTF: Run bash printf command
+ π > ◒ Gemini 4 Neon (1M) > 🗑️ omp-parity/work > S0.03 3.25 cr ▶─2%────────────────────────────────┃─────────────────1M─
+╰─
+
+
+
+
+
+
+
+
+
+
+
+

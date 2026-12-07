@@ -245,6 +245,85 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 		Description: "Forge a TTSR rule from a complaint to stop a recurring behavior",
 		Handler:     m.handleOmfgCommand,
 	})
+	e.RegisterCommand("pin", sdk.CommandOptions{
+		Description: "Pin or unpin a session at the top of the resume list",
+		Handler:     m.handlePinCommand,
+	})
+	e.RegisterCommand("unpin", sdk.CommandOptions{
+		Description: "Unpin a session from the top of the resume list",
+		Handler:     m.handleUnpinCommand,
+	})
+	e.RegisterCommand("retry", sdk.CommandOptions{
+		Description: "Retry the last failed agent turn",
+		Handler:     m.handleRetryCommand,
+	})
+	e.RegisterCommand("fresh", sdk.CommandOptions{
+		Description: "Reset provider stream state without changing the local transcript",
+		Handler:     m.handleFreshCommand,
+	})
+	e.RegisterCommand("hub", sdk.CommandOptions{
+		Description: "Open the live Agent Hub (subagents, including finished ones)",
+		Handler:     m.handleHubCommand,
+	})
+	e.RegisterCommand("subagents", sdk.CommandOptions{
+		Description: "Open the live Agent Hub (subagents, including finished ones)",
+		Handler:     m.handleHubCommand,
+	})
+	e.RegisterCommand("dirs", sdk.CommandOptions{
+		Description: "List this session's workspace directories",
+		Handler:     m.handleDirsCommand,
+	})
+	e.RegisterCommand("add-dir", sdk.CommandOptions{
+		Description: "Add a workspace directory to this session (multi-root)",
+		Handler:     m.handleAddDirCommand,
+	})
+	e.RegisterCommand("remove-dir", sdk.CommandOptions{
+		Description: "Remove a workspace directory from this session",
+		Handler:     m.handleRemoveDirCommand,
+	})
+	e.RegisterCommand("move", sdk.CommandOptions{
+		Description: "Move the current session to a different directory",
+		Handler:     m.handleMoveCommand,
+	})
+	e.RegisterCommand("cd", sdk.CommandOptions{
+		Description: "Move the current session to a different directory",
+		Handler:     m.handleMoveCommand,
+	})
+	e.RegisterCommand("skills", sdk.CommandOptions{
+		Description: "Search, install, and update registry skills; review learned skills",
+		GetArgumentCompletions: staticSubcommandCompletions([]sdk.AutocompleteItem{
+			{Value: "search ", Label: "search", Description: "Search the skill registry"},
+			{Value: "install ", Label: "install", Description: "Install registry skills"},
+			{Value: "installed ", Label: "installed", Description: "List installed registry skills"},
+			{Value: "update ", Label: "update", Description: "Update registry skills within their ranges"},
+			{Value: "learned ", Label: "learned", Description: "Review learned (auto-learn) skills and their provenance"},
+			{Value: "forget ", Label: "forget", Description: "Delete a learned skill"},
+		}),
+		Handler: m.handleSkillsCommand,
+	})
+	e.RegisterCommand("git", sdk.CommandOptions{
+		Description: "Open the git UI (split diff viewer, staging, commit composer)",
+		Handler:     m.handleGitCommand,
+	})
+
+	// Keybindings matching omp 19.4.7 app-keybindings.ts (ctrl+s / ctrl+r collide
+	// with PiG built-in shortcuts and trigger startup conflict banners; ctrl+r is
+	// handled via OnTerminalInput instead).
+	e.Shortcut("alt+shift+p", "Toggle plan mode", func(ctx sdk.Context) error {
+		return m.handlePlanCommand(ctx, "")
+	})
+	e.Shortcut("alt+a", "Open the agent hub", func(ctx sdk.Context) error {
+		return m.handleHubCommand(ctx, "")
+	})
+	e.Shortcut("f5", "Retry last failed assistant turn", func(ctx sdk.Context) error {
+		return m.handleRetryCommand(ctx, "")
+	})
+	e.Shortcut("alt+r", "Retry last failed assistant turn", func(ctx sdk.Context) error {
+		return m.handleRetryCommand(ctx, "")
+	})
+	e.Shortcut("alt+i", "Send a /btw answer's steering prompt to the main session", func(ctx sdk.Context) error {
+		return m.handleBtwCommand(ctx, "inject")
+	})
 
 	// omp v19.3.0: `--preset <name>` starts the session on a saved model preset
 	// (its model, role models, and default thinking level).
@@ -328,6 +407,21 @@ func (m *manager) onSessionStart(ctx sdk.Context, _ map[string]any) (any, error)
 	m.maybeEnterPlanDefaultOnStartup(ctx, sid)
 	// Auto-arm prewalk on session start when prewalk.enabled is true (default false).
 	m.maybeArmConfiguredPrewalk(ctx, sid)
+	// Install Escape priority chain listener in interactive TUI mode.
+	if ctx.HasUI() && ctx.Mode() == "tui" {
+		_, _ = ctx.OnTerminalInput(func(data string) sdk.TerminalInputResult {
+			switch data {
+			case "\x1b":
+				if m.HandleEscapeChain(ctx) {
+					return sdk.TerminalInputResult{Consume: true}
+				}
+			case "\x12": // Ctrl+R -> app.history.search
+				go func() { _ = m.handleHistorySearchShortcut(ctx) }()
+				return sdk.TerminalInputResult{Consume: true}
+			}
+			return sdk.TerminalInputResult{}
+		})
+	}
 	return nil, nil
 }
 
@@ -571,6 +665,26 @@ func (m *manager) onInput(ctx sdk.Context, data map[string]any) (any, error) {
 		exportArgs := trimmed[len("/export "):]
 		if shouldInterceptExport(exportArgs) {
 			if err := m.handleExportIntercept(ctx, exportArgs); err != nil {
+				return nil, err
+			}
+			return map[string]any{"action": "handled"}, nil
+		}
+	}
+	// Intercept `? <question>` side-question prefix (upstream input-controller.ts:55-58,978).
+	if source != "extension" && len(trimmed) > 1 && trimmed[0] == '?' && trimmed[1] != '?' {
+		q := strings.TrimSpace(trimmed[1:])
+		if q != "" {
+			if err := m.handleBtwCommand(ctx, q); err != nil {
+				return nil, err
+			}
+			return map[string]any{"action": "handled"}, nil
+		}
+	}
+	// Intercept `->` / `=>` queue-input syntax (upstream input-controller.ts:1060).
+	if source != "extension" && (strings.HasPrefix(trimmed, "->") || strings.HasPrefix(trimmed, "=>")) {
+		rest := strings.TrimSpace(trimmed[2:])
+		if rest != "" {
+			if err := m.handleQueueCommand(ctx, rest); err != nil {
 				return nil, err
 			}
 			return map[string]any{"action": "handled"}, nil

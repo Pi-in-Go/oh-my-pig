@@ -35,11 +35,12 @@ type InterceptionResult struct {
 const (
 	// Exact upstream pattern strings (exec/settings.ts:29-110) used to recognize
 	// default rules even when supplied via settings (`bashInterceptor.patterns`).
-	defaultPatternCatRead    = `^\s*(?:(?:head|tail|less|more)\s+|cat\s+(?!\s|(?:[02-9]>{1,2}\|?\s*[^\s>|]\S*\s+)*(?:<<|1?>(?!&)|&>)))`
-	defaultPatternEchoWrite  = `^\s*(?:(?:echo|printf)\s+|cat\s*<<|cat(?=\s+(?:\d+|&)?>)\s+)(?:(?:\\[\s\S]|\$\((?:[^()"'` + "`" + `]|"[^"]*"|'[^']*'|` + "`" + `[^` + "`" + `]*` + "`" + `|\([^()]*\))*\)|\$\{[^{}]*\}|` + "`" + `[^` + "`" + `]*` + "`" + `|\$(?!\((?:[^()"'` + "`" + `]|"[^"]*"|'[^']*'|` + "`" + `[^` + "`" + `]*` + "`" + `|\([^()]*\))*\)|\{[^{}]*\})|` + "`" + `(?![^` + "`" + `]*` + "`" + `)|[^"'>;&|\n\\$` + "`" + `]|(?<=[<>])&|(?<![<>])&(?=>)|(?<=(?:^|\s)[02-9])>{1,2}\|?|"[^"]*"|'[^']*')|(?<!\||>|(?:^|\s)[02-9])>{1,2}\|?\s*(?:"/dev/(?:null|tty|stdout|stderr)"|'/dev/(?:null|tty|stdout|stderr)'|/dev/(?:null|tty|stdout|stderr))(?=[\s;&|]|$))*(?<!\||>|(?:^|\s)[02-9])>{1,2}\|?\s*(?!(?:"/dev/(?:null|tty|stdout|stderr)"|'/dev/(?:null|tty|stdout|stderr)'|/dev/(?:null|tty|stdout|stderr))(?:[\s;&|]|$))[$\w./~"'` + "-" + `]`
-	defaultPatternNohupBg    = `^\s*nohup\s+|(?<!&)\&\s*$`
-	defaultPatternDevService = `^\s*(?:(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?(?:dev|start)(?:\s|$)|(?:vite|next\s+dev|nuxt\s+dev|nodemon|lldb|gdb|tail\s+-f)(?:\s|$)|docker\s+compose\s+up(?!.*(?:\s-d(?:\s|$)|--detach))(?:\s|$))`
-	defaultPatternWatchMode  = `^\s*(?:(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?\S+|cargo\s+watch|watchexec|pytest|vitest|jest|tsc)(?:.|\n)*(?:--watch|-w)(?:\s|$)`
+	defaultPatternCatRead     = `^\s*(?:(?:head|tail|less|more)\s+|cat\s+(?!\s|(?:[02-9]>{1,2}\|?\s*[^\s>|]\S*\s+)*(?:<<|1?>(?!&)|&>)))`
+	defaultPatternEchoWrite   = `^\s*(?:(?:echo|printf)\s+|cat\s*<<|cat(?=\s+(?:\d+|&)?>)\s+)(?:(?:\\[\s\S]|\$\((?:[^()"'` + "`" + `]|"[^"]*"|'[^']*'|` + "`" + `[^` + "`" + `]*` + "`" + `|\([^()]*\))*\)|\$\{[^{}]*\}|` + "`" + `[^` + "`" + `]*` + "`" + `|\$(?!\((?:[^()"'` + "`" + `]|"[^"]*"|'[^']*'|` + "`" + `[^` + "`" + `]*` + "`" + `|\([^()]*\))*\)|\{[^{}]*\})|` + "`" + `(?![^` + "`" + `]*` + "`" + `)|[^"'>;&|\n\\$` + "`" + `]|(?<=[<>])&|(?<![<>])&(?=>)|(?<=(?:^|\s)[02-9])>{1,2}\|?|"[^"]*"|'[^']*')|(?<!\||>|(?:^|\s)[02-9])>{1,2}\|?\s*(?:"/dev/(?:null|tty|stdout|stderr)"|'/dev/(?:null|tty|stdout|stderr)'|/dev/(?:null|tty|stdout|stderr))(?=[\s;&|]|$))*(?<!\||>|(?:^|\s)[02-9])>{1,2}\|?\s*(?!(?:"/dev/(?:null|tty|stdout|stderr)"|'/dev/(?:null|tty|stdout|stderr)'|/dev/(?:null|tty|stdout|stderr))(?:[\s;&|]|$))[$\w./~"'` + "-" + `]`
+	defaultPatternNohupBg     = `^\s*nohup\s+|(?<!&)\&\s*$`
+	defaultPatternDevService  = `^\s*(?:(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?(?:dev|start)(?:\s|$)|(?:vite|next\s+dev|nuxt\s+dev|nodemon|lldb|gdb|tail\s+-f)(?:\s|$)|docker\s+compose\s+up(?!.*(?:\s-d(?:\s|$)|--detach))(?:\s|$))`
+	defaultPatternWatchMode   = `^\s*(?:(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?\S+|cargo\s+watch|watchexec|pytest|vitest|jest|tsc)(?:.|\n)*(?:--watch|-w)(?:\s|$)`
+	defaultPatternPerlInPlace = `^[ \t]*perl[ \t]+(?:-(?=[^ \t\r\n-])(?:[0-7acfglnpSstTuUwWX]|d(?!t?[:=])|V(?!:))*(?:[eEImM](?:(?:[^ \t\r\n;|&<>()'\"\\]|\\[^\n]|'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\")+|[ \t]+(?!#)(?:[^ \t\r\n;|&<>()'\"\\]|\\[^\n]|'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\")+)|(?:[CDFx]|dt?[:=]|V:)(?:(?:[^ \t\r\n;|&<>()'\"\\]|\\[^\n]|'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\")+)?)?[ \t]+)*-(?:[0-7acfglnpSstTuUwWX]|d(?!t?[:=])|V(?!:))*i`
 )
 
 // DefaultInterceptorRules mirrors all 10 rules of omp's
@@ -72,6 +73,7 @@ var DefaultInterceptorRules = []InterceptorRule{
 		Pattern: `^\s*perl\s+.*-[pn]?i`,
 		Tool:    "edit",
 		Message: "Use the `edit` tool instead of perl -i. It provides diff preview and fuzzy matching.",
+		matcher: matchesPerlInPlaceRule,
 	},
 	{
 		Pattern: `^\s*awk\s+.*-i\s+inplace`,
@@ -133,6 +135,8 @@ func builtinMatcherForPattern(pattern, flags string) func(string) bool {
 		return matchesNohupOrBackgroundRule
 	case defaultPatternDevService:
 		return matchesDevServiceRule
+	case defaultPatternPerlInPlace:
+		return matchesPerlInPlaceRule
 	default:
 		return nil
 	}
@@ -180,6 +184,38 @@ func isJSSpaceAt(s string, pos int) bool {
 
 func isSpaceByte(ch byte) bool {
 	return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\v' || ch == '\f'
+}
+
+var rePerlInPlaceSimple = regexp.MustCompile(`^[ \t]*perl[ \t]+(?:-[^ \t\r\n-]+[ \t]+)*-[0-7acfglnpSstTuUwWX]*i`)
+
+func matchesPerlInPlaceRule(candidate string) bool {
+	if rePerlInPlaceSimple.MatchString(candidate) {
+		return true
+	}
+	if !regexp.MustCompile(`^\s*perl\s+`).MatchString(candidate) {
+		return false
+	}
+	fields := strings.Fields(candidate)
+	for i := 1; i < len(fields); i++ {
+		f := fields[i]
+		if f == "--" || f == "-" {
+			break
+		}
+		if !strings.HasPrefix(f, "-") {
+			break
+		}
+		flags := f[1:]
+		if strings.HasPrefix(flags, "e") || strings.HasPrefix(flags, "E") || strings.HasPrefix(flags, "I") || strings.HasPrefix(flags, "m") || strings.HasPrefix(flags, "M") {
+			if len(flags) == 1 {
+				i++
+			}
+			continue
+		}
+		if strings.ContainsRune(flags, 'i') {
+			return true
+		}
+	}
+	return false
 }
 
 // matchesCatReadRule implements DEFAULT_BASH_INTERCEPTOR_RULES[0] (`exec/settings.ts:38`).

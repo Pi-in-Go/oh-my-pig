@@ -1,0 +1,40 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.7
+
+                        Tip: Lint/type errors piling up? `omp cleanse` (or /cleanse right here)
+                          hunts project diagnostics and fixes them with parallel subagents — ⎋
+                                                        cancels
+
+
+ π > ◒ Gemini 4 Neon (1M) > 🗑️ omp-parity/work > (sub) ▶─2%─────────────────────────────────────┃────────────────────1M─
+╰─ :roc
+❯ 🚀  :rocket:
+  🤘  :rockon:
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

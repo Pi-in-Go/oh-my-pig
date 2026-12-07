@@ -78,6 +78,10 @@ func formatReadTargetWithRange(rawPath string, args map[string]any) string {
 // (ui/styles/transcript/read-group.ts:51-57): dim directory + customMessageLabel
 // filename + muted `:selector` suffix, or toolOutput `…` when empty.
 func (p palette) formatReadTarget(target string) string {
+	return p.formatReadTargetLinked(target, "", false)
+}
+
+func (p palette) formatReadTargetLinked(target, rawPath string, hyperlinks bool) string {
 	if target == "" || target == "…" {
 		return p.fg("toolOutput", "…")
 	}
@@ -93,6 +97,11 @@ func (p palette) formatReadTarget(target string) string {
 	out := p.formatStyledPath(pathPart)
 	if selector != "" {
 		out += p.fg("muted", selector)
+	}
+	if hyperlinks && rawPath != "" {
+		if href := filePathToURI(rawPath); href != "" {
+			out = osc8Link(out, href, true)
+		}
 	}
 	return out
 }
@@ -885,7 +894,17 @@ func termEditCall(ctx sdk.Context, args map[string]any, _ sdk.ToolRenderContext,
 	// Leave icon slot empty on call card when no live spinner runs (edit.ts:1214-1221).
 	header := p.formatEditHeader(width, op, "", rawPath, rename, "", extra, "", "")
 	var sections []blockSection
-	if input := strField(args, "input"); input != "" {
+	if streamDiff := strField(args, "streamPreview", "editDiffPreview", "previewDiff"); streamDiff != "" {
+		// Live streaming diff preview: tail 12 lines with `… (content above)`.
+		// upstream: packages/coding-agent/src/ui/styles/tools/edit.ts (`ia=12`)
+		zero := 0
+		innerW := outputBlockContentWidth(width, &zero, &zero)
+		dLines := p.renderDiffLines(streamDiff, true, innerW)
+		if len(dLines) > 12 {
+			dLines = append([]string{" " + p.fg("dim", "… (content above)")}, dLines[len(dLines)-12:]...)
+		}
+		sections = []blockSection{{lines: dLines}}
+	} else if input := strField(args, "input"); input != "" {
 		lines := sanitizeDisplayLines(input)
 		capped := p.capPreviewLines(lines, previewWindowFallback, false, "", true)
 		styled := make([]string, len(capped))
@@ -912,7 +931,8 @@ func termEditResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 
 	// Multi-file edit results.
 	if perFile := asSlice(details["perFileResults"]); len(perFile) > 1 {
-		return p.renderMultiFileEdit(perFile, rc.IsError, opts.Expanded, width), nil
+		pendingFiles, _ := intField(details, "pendingFiles")
+		return p.renderMultiFileEdit(perFile, pendingFiles, rc.IsError, opts.Expanded, width), nil
 	}
 
 	// Header path precedence (upstream: packages/tui/src/tools/edit.ts:1552-1561):
@@ -972,20 +992,24 @@ func termEditResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 	zero := 0
 	innerW := outputBlockContentWidth(width, &zero, &zero)
 	var body []string
-	if diffText != "" {
-		body = p.renderDiffLines(diffText, opts.Expanded, innerW)
+	if notice := flattenLine(strField(details, "checkoutNotice")); notice != "" {
+		body = append(body, " "+p.fg("warning", unicodeSymbols.statusWarning+" "+notice))
+	}
+	if diffOmitted, _ := boolField(details, "diffOmitted"); diffOmitted && diffText == "" {
+		body = append(body, " "+p.fg("dim", "(diff omitted)"))
+	} else if diffText != "" {
+		body = append(body, p.renderDiffLines(diffText, opts.Expanded, innerW)...)
 	} else if op != "delete" && op != "create" && rename == "" {
 		shown := shortenPath(sanitizeDisplayText(rawPath))
 		msg := "No changes were made."
 		if shown != "" {
 			msg = fmt.Sprintf("No changes were made to %s.", shown)
 		}
-		body = []string{" " + p.fg("dim", msg)}
+		body = append(body, " "+p.fg("dim", msg))
 	}
 	if diag != nil {
 		body = append(body, p.formatDiagnosticsLines(diag, opts.Expanded)...)
 	}
-
 	var sections []blockSection
 	if len(body) > 0 {
 		sections = []blockSection{{lines: body}}
@@ -1006,7 +1030,7 @@ func termEditResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 	return termLinesNode(rows, width), nil
 }
 
-func (p palette) renderMultiFileEdit(perFile []any, isErr, expanded bool, width int) kit.Node {
+func (p palette) renderMultiFileEdit(perFile []any, pendingFiles int, isErr, expanded bool, width int) kit.Node {
 	var totalAdded, totalRemoved int
 	anyErr := isErr
 	for _, raw := range perFile {
@@ -1071,6 +1095,12 @@ func (p palette) renderMultiFileEdit(perFile []any, isErr, expanded bool, width 
 		sections = append(sections, blockSection{
 			separator: true,
 			lines:     []string{" " + p.fg("dim", formatMoreItems(hidden, "file")+" "+p.formatExpandHint(expanded, true))},
+		})
+	}
+	if pendingFiles > 0 {
+		sections = append(sections, blockSection{
+			separator: true,
+			lines:     []string{" " + p.fg("accent", ompActivitySpinnerFrames[0]) + " " + p.fg("dim", fmt.Sprintf("%s pending…", formatCount("more file", pendingFiles)))},
 		})
 	}
 	border := "borderMuted"

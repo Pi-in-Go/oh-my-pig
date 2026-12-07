@@ -1,0 +1,40 @@
+
+                                             █▀▀█  █▀▀█
+                                           ▄▀██▀████▀██▀▄
+                                           ████▀████▀████
+                                           ██▀▀▀▀██▀▀▀▀██         ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                      ▄▄▄▄▄█████▀▀▀▀█████▄▄▄▄▄    ▀▄▄▀ █ █ █ █▄▄▀
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀               █
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    v0.1.0
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▄▀▄    ▀▀▀▀
+                                            ▀ ▀     ▀▀▀▀
+
+                        Tip: Lint/type errors piling up? /cleanse hunts project diagnostics and
+                                     fixes them with parallel subagents — ⎋ cancels
+
+
+ Reply with exactly the two words: parity ok
+
+
+ parity ok
+
+ π > ◑ GPT-6.1 Sol > 🗑️ omp-parity/work > $0.01 ▶─0.7%──────────────────────────────────────┃──────────────────────1.1M─
+╰─
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

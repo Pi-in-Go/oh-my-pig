@@ -44,7 +44,7 @@ type PathScopedSpec struct {
 	ItemType  string `json:"itemType,omitempty"`
 }
 
-// Entry is one setting in omp's schema (generated from v19.1.1).
+// Entry is one setting in omp's schema (generated from v19.4.7).
 // upstream: packages/coding-agent/src/config/registry.ts SettingDefinition
 type Entry struct {
 	ID          string          `json:"id"`

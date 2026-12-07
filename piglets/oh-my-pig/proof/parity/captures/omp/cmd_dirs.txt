@@ -1,0 +1,40 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.7
+
+                         Tip: Pair up live: `/collab` shares your session through an end-to-end
+                          encrypted relay link — a teammate runs `/join <link>` to watch tool
+                                  calls stream and prompt the agent from their own omp
+
+╭─ Workspace Directories ──────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                                      │
+│ /tmp/omp-parity/work (working directory)                                                                             │
+│                                                                                                                      │
+│ ⎋ to close                                                                                                           │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ π > ◒ Gemini 4 Neon (1M) > 🗑️ omp-parity/work > (sub) ▶─2%─────────────────────────────────────┃────────────────────1M─
+╰─
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

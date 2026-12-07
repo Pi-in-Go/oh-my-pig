@@ -1,0 +1,40 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.7
+
+                          Tip: `/force read` pins the next turn to one specific tool when the
+                                         model keeps reaching for the wrong one
+
+
+ π > ◒ Gemini 4 Neon (1M) > 🗑️ omp-parity/work > (sub) ▶─2%─────────────────────────────────────┃────────────────────1M─
+╰─ ^gpt
+  · Files  ✦ Models  ≡ Chat  ⎇ Git  ⌁ MCP  ⇢ SSH  🔒 Secrets
+❯ ✦ GPT-5.6 Sol           github-copilot/gpt-5.6-sol             272K      $4·20                            █
+  ✦ GPT-6 Luna            github-copilot/gpt-6-luna              272K   $0.1·0.5                            █
+  ✦ GPT-6.1 Sol           github-copilot/gpt-6.1-sol             272K      $2·10                            █
+  ✦ GPT-4o                github-copilot/gpt-4o-2024-11-20       128K       free                            │
+  ✦ GPT-4o                github-copilot/gpt-4o-2024-08-06       128K       free                            │
+  ✦ GPT-4o mini           github-copilot/gpt-4o-mini-2024-07-18  128K       free                            │
+  ✦ GPT-6.2 Astra         github-copilot/gpt-6.2-astra           272K      $8·40                            │
+  ✦ GPT-6.2 Astra (1M)    github-copilot/gpt-6.2-astra-1m        1.1M     $16·60                            │
+  ✦ GPT-6.2 Sol           github-copilot/gpt-6.2-sol             272K      $2·10                            │
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -36,6 +36,7 @@ func githubSchema() sdk.Schema {
 					"repo_view",
 					"file_read",
 					"pr_create",
+					"pr_update",
 					"pr_checkout",
 					"pr_push",
 					"search_issues",
@@ -93,6 +94,11 @@ func githubSchema() sdk.Schema {
 			"draft": map[string]any{
 				"type":        "boolean",
 				"description": "open pr as draft",
+			},
+			"state": map[string]any{
+				"type":        "string",
+				"enum":        []string{"open", "closed"},
+				"description": "pr state (open or closed)",
 			},
 			"fill": map[string]any{
 				"type":        "boolean",
@@ -224,6 +230,11 @@ func handleGithubTool(sdkCtx sdk.Context, params map[string]any) (any, error) {
 			return nil, err
 		}
 		return executePrCreate(ctx, cwd, params)
+	case "pr_update":
+		if err := gate.Check(sdkCtx, gate.Request{Tool: "github", Op: gate.OpExec, Detail: "pr_update"}); err != nil {
+			return nil, err
+		}
+		return executePrUpdate(ctx, sdkCtx, cwd, params)
 	case "pr_checkout":
 		if err := gate.Check(sdkCtx, gate.Request{Tool: "github", Op: gate.OpExec, Detail: "pr_checkout"}); err != nil {
 			return nil, err

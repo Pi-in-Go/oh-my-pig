@@ -1,0 +1,40 @@
+
+                                             █▀▀█  █▀▀█
+                                           ▄▀██▀████▀██▀▄
+                                           ████▀████▀████
+                                           ██▀▀▀▀██▀▀▀▀██         ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                      ▄▄▄▄▄█████▀▀▀▀█████▄▄▄▄▄    ▀▄▄▀ █ █ █ █▄▄▀
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀               █
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    v0.1.0
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▄▀▄    ▀▀▀▀
+                                            ▀ ▀     ▀▀▀▀
+
+                         Tip: Turn on /advisor to attach a second model that reviews every turn
+                                               and quietly injects advice
+
+
+ π > ◑ GPT-6.1 Sol > 🗑️ omp-parity/work ▶─0.7%────────────────────────────────────────────┃────────────────────────1.1M─
+╰─ /
+❯ 🗜  compact           Compact: context 1% used                                                                        █
+  🆔 session           Session management commands                                                                     │
+  🌳 tree              Navigate session tree (switch branches)                                                         │
+  ◫  context           Context: 1% (7,676/1,050,000)                                                                   │
+  🎛  settings          Open settings menu                                                                              │
+  🕘 resume            Resume a different session                                                                      │
+  ⬢  model             Model: github-copilot/gpt-6.1-sol                                                               │
+  🎯 goal              Goal: off                                                                                       │
+  ⑂  fork              Fork this session, or open it in a multiplexer pane or window                                   │
+  🗺  plan              Plan: off                                                                                       │
+
+
+
+
+
+
+
+
+
+
+

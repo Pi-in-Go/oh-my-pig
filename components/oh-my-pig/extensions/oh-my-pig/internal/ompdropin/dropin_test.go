@@ -3,6 +3,7 @@ package ompdropin_test
 import (
 	"encoding/binary"
 	"encoding/json"
+	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"io"
 	"net"
 	"os"
@@ -12,7 +13,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/agents"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
@@ -886,9 +886,9 @@ func runDropInCommandsOverFakeHost(t *testing.T, cwd string, argList []string) [
 	})
 
 	var (
-		mu        sync.Mutex
-		curNotes  []dropInNotify
-		respCh    = make(chan wireFrame, 8)
+		mu       sync.Mutex
+		curNotes []dropInNotify
+		respCh   = make(chan wireFrame, 8)
 	)
 
 	go func() {

@@ -3,7 +3,9 @@ package ansi
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
+	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/PiG/extensions/sdk/kit"
@@ -96,10 +98,131 @@ func stripBashNotices(raw string, details map[string]any) (text string, artifact
 	return cur, artifactID
 }
 
+var bashPartialEnvRe = regexp.MustCompile(`"([A-Za-z_][A-Za-z0-9_]*)"\s*:\s*"((?:\\.|[^"\\])*)(?:"|$)`)
+
+func escapeBashEnvVal(v string) string {
+	s := sanitizeDisplayText(v)
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, "\n", `\n`)
+	s = strings.ReplaceAll(s, "\r", `\r`)
+	s = strings.ReplaceAll(s, "\t", `\t`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	s = strings.ReplaceAll(s, `$`, `\$`)
+	s = strings.ReplaceAll(s, "`", "\\`")
+	return s
+}
+
+// extractBashEnvPrefix formats sorted `KEY="VAL"` pairs from `args.env` and
+// streaming `args.__partialJson` (upstream: packages/coding-agent/src/ui/tools/bash.tsx:46-84).
+func extractBashEnvPrefix(args map[string]any) string {
+	if args == nil {
+		return ""
+	}
+	merged := map[string]string{}
+	if pj, ok := args["__partialJson"].(string); ok && pj != "" {
+		if idx := strings.Index(pj, `"env"`); idx >= 0 {
+			if brace := strings.IndexByte(pj[idx:], '{'); brace >= 0 {
+				start := idx + brace + 1
+				depth := 1
+				inStr := false
+				end := len(pj)
+				for i := start; i < len(pj); i++ {
+					ch := pj[i]
+					if inStr {
+						if ch == '\\' {
+							i++
+						} else if ch == '"' {
+							inStr = false
+						}
+						continue
+					}
+					if ch == '"' {
+						inStr = true
+					} else if ch == '{' {
+						depth++
+					} else if ch == '}' {
+						depth--
+						if depth == 0 {
+							end = i
+							break
+						}
+					}
+				}
+				for _, m := range bashPartialEnvRe.FindAllStringSubmatch(pj[start:end], -1) {
+					merged[m[1]] = m[2]
+				}
+			}
+		}
+	}
+	if envMap := asMap(args["env"]); envMap != nil {
+		for k, v := range envMap {
+			if k != "" {
+				merged[k] = fmt.Sprint(v)
+			}
+		}
+	}
+	if len(merged) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(merged))
+	for k := range merged {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = fmt.Sprintf(`%s="%s"`, sanitizeDisplayText(k), escapeBashEnvVal(merged[k]))
+	}
+	return strings.Join(parts, " ")
+}
+
+// isSoleToolCommand mirrors packages/coding-agent/src/ui/tools/bash.tsx `Ht`:
+// reports whether command is a single simple invocation of tool without shell metacharacters.
+func isSoleToolCommand(command, tool string) bool {
+	cmd := strings.TrimSpace(command)
+	if cmd == "" || tool == "" {
+		return false
+	}
+	if cmd != tool && !strings.HasPrefix(cmd, tool+" ") && !strings.HasPrefix(cmd, tool+"\t") {
+		return false
+	}
+	var quote byte
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		if quote == '\'' {
+			if c == '\'' {
+				quote = 0
+			}
+			continue
+		}
+		if c == '\\' {
+			i++
+			continue
+		}
+		if quote == '"' {
+			if c == '"' {
+				quote = 0
+			} else if c == '$' || c == '`' {
+				return false
+			}
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			continue
+		}
+		switch c {
+		case '|', '&', ';', '<', '>', '(', ')', '$', '`', '\n':
+			return false
+		}
+	}
+	return true
+}
+
 // formatBashCommandLines mirrors packages/tui/src/tools/bash.ts:316-332 & 569-582:
 // renders non-empty commands via the Go shell visualizer (`BuildShellVizPresentation`
-// + `RenderShellVizTerminal`), prefixed with a `$ cd <dir> &&` context line when a
-// non-default working directory is active. Falls back to `$ …` when command is empty.
+// + `RenderShellVizTerminal`), prefixed with `$ [cd <dir> &&] [KEY="VAL" ...]`
+// when a non-default working directory or env map is active.
 func (p palette) formatBashCommandLines(args map[string]any, details map[string]any, sessionCwd string, contentWidth int, running bool, exitCode *int) []string {
 	cmd := strField(args, "command")
 	cwd := strField(args, "cwd")
@@ -111,10 +234,14 @@ func (p palette) formatBashCommandLines(args map[string]any, details map[string]
 		cdSep = " &&"
 	}
 	displayWorkdir := formatToolWorkingDirectory(cwd, sessionCwd)
+	envPrefix := extractBashEnvPrefix(args)
 
 	prefixParts := []string{"$"}
 	if displayWorkdir != "" {
 		prefixParts = append(prefixParts, fmt.Sprintf("cd %s%s", displayWorkdir, cdSep))
+	}
+	if envPrefix != "" {
+		prefixParts = append(prefixParts, envPrefix)
 	}
 	prefix := p.fg("dim", strings.Join(prefixParts, " ")+" ")
 
@@ -145,7 +272,7 @@ func (p palette) formatBashCommandLines(args map[string]any, details map[string]
 	if len(vizLines) == 0 {
 		return []string{strings.TrimRight(prefix, " ")}
 	}
-	if displayWorkdir != "" {
+	if displayWorkdir != "" || envPrefix != "" {
 		return append([]string{strings.TrimRight(prefix, " ")}, vizLines...)
 	}
 	return vizLines
@@ -259,14 +386,26 @@ func callIntentHeader(p palette, args map[string]any) string {
 }
 
 // termBashCall mirrors packages/tui/src/tools/bash.ts:659-701 with showHeader: false.
-func termBashCall(ctx sdk.Context, args map[string]any, _ sdk.ToolRenderContext, width int) (kit.Node, error) {
+func termBashCall(ctx sdk.Context, args map[string]any, rc sdk.ToolRenderContext, width int) (kit.Node, error) {
 	p := newPalette(ctx)
 	header := callIntentHeader(p, args)
 	contentW := outputBlockContentWidth(width, nil, nil)
 	cmdLines := p.formatBashCommandLines(args, nil, ctx.Cwd(), contentW, true, nil)
 	capped := p.capPreviewLines(cmdLines, previewWindowFallback, false, "", true)
+	var footerMeta string
+	if rc.State != nil {
+		start, ok := rc.State["bashStartAt"].(time.Time)
+		if !ok {
+			start = time.Now()
+			rc.State["bashStartAt"] = start
+		}
+		if elapsed := time.Since(start); elapsed >= time.Second {
+			footerMeta = p.fg("dim", unicodeSymbols.iconTime+" "+formatDuration(elapsed.Milliseconds()))
+		}
+	}
 	rows := p.renderOutputBlock(blockOpts{
 		header:      header,
+		footerMeta:  footerMeta,
 		state:       "pending",
 		borderColor: "accent",
 		sections:    []blockSection{{lines: capped}},
@@ -298,12 +437,22 @@ func termBashResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 	displayOutput := strings.TrimRight(stripped, " \t\r\n")
 
 	statsParts := p.bashStatsParts(details, artifactID, isErr)
+	if isPartial && len(statsParts) == 0 && rc.State != nil {
+		if start, ok := rc.State["bashStartAt"].(time.Time); ok {
+			if elapsed := time.Since(start); elapsed >= 100*time.Millisecond {
+				statsParts = append(statsParts, p.fg("dim", unicodeSymbols.iconTime+" "+formatDuration(elapsed.Milliseconds())))
+			}
+		}
+	}
 	footerMeta := strings.Join(statsParts, p.fg("dim", unicodeSymbols.sepDot))
 
 	var warningLine string
-	if meta := asMap(details["meta"]); meta != nil {
-		if strField(meta, "artifactError") != "" || asMap(meta["truncation"]) != nil {
-			warningLine = p.formatMetaTruncation(meta)
+	isFullOutput, _ := boolField(details, "isFullOutput")
+	if !(opts.Expanded && isFullOutput) {
+		if meta := asMap(details["meta"]); meta != nil {
+			if strField(meta, "artifactError") != "" || asMap(meta["truncation"]) != nil {
+				warningLine = p.formatMetaTruncation(meta)
+			}
 		}
 	}
 
@@ -314,6 +463,13 @@ func termBashResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 	// render its inner result card directly inside the bash block and suppress the duplicate Output section.
 	dispatches := asSlice(details["toolCommands"])
 	soleToolCmd, _ := boolField(details, "toolCommandsSole")
+	if !soleToolCmd && len(dispatches) == 1 {
+		if dm := asMap(dispatches[0]); dm != nil && strField(dm, "mode") == "execute" {
+			if isSoleToolCommand(strField(rc.Args, "command"), strField(dm, "tool")) {
+				soleToolCmd = true
+			}
+		}
+	}
 	var commandCardLines []string
 	if len(dispatches) > 0 {
 		for _, raw := range dispatches {

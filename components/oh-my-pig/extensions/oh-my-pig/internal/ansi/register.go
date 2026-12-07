@@ -5,6 +5,7 @@ import (
 	"github.com/MichaelKinsy/PiG/extensions/sdk/kit"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/intent"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lifecycle"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/surface"
 )
 
@@ -46,7 +47,7 @@ func isDisplaceableTodoResult(res sdk.ToolRenderResult, opts sdk.ToolRenderResul
 // native builder when surface.Native() and a native builder is registered,
 // otherwise the terminal builder, otherwise nil.
 func RenderersForTool(toolName string) *sdk.ToolRenderers {
-	if !hasBuilder(toolName) {
+	if !hasBuilder(toolName) && !isMCPToolName(toolName) {
 		return nil
 	}
 	merge := !nonMergedTools[toolName]
@@ -113,9 +114,15 @@ func pickBuilder(toolName string) (Builder, bool) {
 		if b, ok := lookupNative(toolName); ok {
 			return b, true
 		}
+		if isMCPToolName(toolName) {
+			return nativeMCPBuilder(toolName), true
+		}
 	}
 	if b, ok := lookupTerminal(toolName); ok {
 		return b, true
+	}
+	if isMCPToolName(toolName) {
+		return termMCPBuilder(toolName), true
 	}
 	if b, ok := lookupNative(toolName); ok {
 		return b, true
@@ -165,6 +172,9 @@ func Register(e *sdk.Extension) {
 	// Re-subscribe if tests called surface.ResetForTests().
 	resetSurfaceListener()
 	lifecycle.OnEnd("ansi", releaseChromeSession)
+	if ompsession.RegenerateTitle == nil {
+		ompsession.RegenerateTitle = GenerateCardTitle
+	}
 
 	e.ToolRenderer(func(toolName string, next func() *sdk.ToolRenderers) *sdk.ToolRenderers {
 		if r := RenderersForTool(toolName); r != nil {

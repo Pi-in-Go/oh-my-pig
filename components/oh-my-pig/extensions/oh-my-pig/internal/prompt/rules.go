@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
 )
 
 //go:embed builtin-rules/*.md

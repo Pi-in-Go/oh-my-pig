@@ -1,0 +1,40 @@
+
+                                             █▀▀█  █▀▀█
+                                           ▄▀██▀████▀██▀▄
+                                           ████▀████▀████
+                                           ██▀▀▀▀██▀▀▀▀██         ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                      ▄▄▄▄▄█████▀▀▀▀█████▄▄▄▄▄    ▀▄▄▀ █ █ █ █▄▄▀
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀               █
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    v0.1.0
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▄▀▄    ▀▀▀▀
+                                            ▀ ▀     ▀▀▀▀
+
+                                    Tip: Try task isolation to create CoW worktrees
+
+
+ π > ◑ GPT-6.1 Sol > 🗑️ omp-parity/work ▶─0.7%────────────────────────────────────────────┃────────────────────────1.1M─
+╰─ /mo
+❯ ⬢  model             Model: github-copilot/gpt-6.1-sol                                                               █
+  ⬢  modelpreset       Presets: none saved                                                                             │
+  📂 move              Move the current session to a different directory                                               │
+  🧠 memory            Inspect and operate memory maintenance                                                          │
+  📁 remove-dir        Remove a workspace directory from this session                                                  │
+     scoped-models     Enable/disable models for Ctrl+P cycling                                                        │
+  📂 cd                Move the current session to a different directory                                               │
+     import            Import a JSONL session, preserving its ID and working directory                                 │
+  🧩 import-omp        Import and switch to an omp session JSONL (defaults to latest for current cwd; --full keeps pr  │
+  🎯 goal              Goal: off                                                                                       │
+
+
+
+
+
+
+
+
+
+
+
+

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
 	"math"
 	"os"
 	"path/filepath"
@@ -293,6 +294,11 @@ func ArchiveSessions(ctx context.Context, cwd string, limit int) (ArchiveView, e
 			recap = opt
 		}
 		records = append(records, toArchiveSession(info, recap))
+	}
+
+	// Sort pinned sessions first (upstream: session-pins.ts HJe).
+	if pins := ompsession.LoadPins(ompsession.AgentDir()); len(pins) > 0 && len(records) > 1 {
+		records = ompsession.SortPinnedFirst(records, func(s ArchiveSession) string { return s.ID }, pins)
 	}
 
 	if len(records) == 0 {
@@ -674,6 +680,21 @@ func ArchivePrompts(ctx context.Context, query string, hasQuery bool, cwd string
 			continue
 		}
 		agg.add(p)
+	}
+
+	// Include prompts recorded in the ompsession prompt history store.
+	if hs := ompsession.HistoryStoreFor(); hs != nil {
+		for _, e := range hs.Search(ompsession.HistoryQuery{Cwd: cwd, Limit: limit * 4}) {
+			if words != nil && !words.Test(e.Prompt) {
+				continue
+			}
+			agg.add(sessionPromptEntry{
+				Text:      e.Prompt,
+				At:        time.Unix(e.CreatedAt, 0).UTC(),
+				Project:   e.Cwd,
+				SessionID: e.SessionID,
+			})
+		}
 	}
 
 	// Scan session JSONL user messages across discovered sessions (capped).

@@ -202,7 +202,15 @@ func RenderStatusBandWidget(theme sdk.UITheme, d StatusLineData, width int) []st
 		rows = append(rows, "")
 	}
 	trailer := formatSessionTitleTrailer(d.SessionName)
-	if d.Working {
+	if d.RetryAttempt > 0 && d.RetryMaxAttempts > 0 {
+		now := d.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		rem := d.RetryDeadline.Sub(now)
+		tot := time.Duration(d.RetryTotalSeconds) * time.Second
+		rows = append(rows, dockWorkingRowTrailer(RenderRetryWorkingRow(theme, d.RetryAttempt, d.RetryMaxAttempts, d.RetryReason, rem, tot, width), trailer, width))
+	} else if d.Working {
 		msg := d.WorkingMessage
 		if msg == "" {
 			msg = defaultWorkingMessage
@@ -215,8 +223,10 @@ func RenderStatusBandWidget(theme sdk.UITheme, d StatusLineData, width int) []st
 		pad := max(0, width-tui.VisibleWidth(shown))
 		rows = append(rows, strings.Repeat(" ", pad)+shown)
 	}
-	if band := RenderStatusBand(theme, d, width); band != "" {
-		rows = append(rows, band)
+	if !d.OmitTopBand {
+		if band := RenderStatusBand(theme, d, width); band != "" {
+			rows = append(rows, band)
+		}
 	}
 	return clampRows(rows, width)
 }
@@ -355,7 +365,8 @@ func (p palette) buildContextGaugeFill(gapWidth int, d StatusLineData, embedCont
 	if hasSessionAccent {
 		usedColor = rgbFgAnsi(accentRGB, p.mode)
 	}
-	horizontal := unicodeSymbols.boxHoriz
+	syms := activeSymbolsFor(d.SymbolPreset)
+	horizontal := syms.boxHoriz
 	if d.ContextLineMode == "off" || (d.ContextPercent == nil && d.ContextWindow <= 0) {
 		return "\x1b[49m" + usedColor + strings.Repeat(horizontal, gapWidth) + "\x1b[39m"
 	}
@@ -380,7 +391,14 @@ func (p palette) buildContextGaugeFill(gapWidth int, d StatusLineData, embedCont
 			}
 		}
 		candidateWin := formatNumber(d.ContextWindow)
-		if gapWidth >= embeddedContextGaugeMinWidth(d.ContextPercent, d.ContextWindow) {
+		if d.Compactions > 0 {
+			candidateWin += fmt.Sprintf(" ×%d", d.Compactions)
+		}
+		minW := len(candidateWin) + 2
+		if candidatePct != "" {
+			minW += len(candidatePct) + 2
+		}
+		if gapWidth >= minW {
 			percentLabel = candidatePct
 			windowLabel = candidateWin
 			if percentOverflow {
@@ -441,8 +459,8 @@ func (p palette) buildContextGaugeFill(gapWidth int, d StatusLineData, embedCont
 		}
 	}
 
-	speculationGlyph := unicodeSymbols.contextSpeculation
-	thresholdGlyph := unicodeSymbols.contextCompaction
+	speculationGlyph := syms.contextSpeculation
+	thresholdGlyph := syms.contextCompaction
 	speculationColor := p.fgAnsi("muted")
 	overflowColor := p.fgAnsi("error")
 	thresholdColor := usedColor
@@ -539,113 +557,158 @@ func (p palette) buildContextGaugeFill(gapWidth int, d StatusLineData, embedCont
 // the standalone `◫ 0.4%/128K` segment is omitted and drawn into the gauge fill.
 // upstream: packages/tui/src/status-line/component.ts:3201-3476
 func RenderStatusBand(theme sdk.UITheme, d StatusLineData, width int) string {
+	return RenderStatusTop(theme, d, "top-band", width)
+}
+
+// RenderStatusTop renders omp's top status chrome for any of the three
+// attachments (`top-band`, `top-border`, `top-rule-chip`), supporting all 7
+// separator presets, left+right powerline caps, transparent mode, faint
+// subagent-focus SGR, right-side segments, and embedded context gauge.
+// upstream: packages/coding-agent/src/ui/styles/status/top.ts:143-195
+func RenderStatusTop(theme sdk.UITheme, d StatusLineData, attachment string, width int) string {
 	p := paletteFromTheme(theme)
 	if width <= 0 {
 		return ""
 	}
+	if attachment == "" {
+		attachment = "top-band"
+	}
+	isRuleChip := attachment == "top-rule-chip"
+	isBand := attachment == "top-band"
+
+	spec := resolveStatusPreset(d)
+	syms := activeSymbolsFor(d.SymbolPreset)
 	contextMode := d.ContextLineMode
 	if contextMode == "" {
 		contextMode = "embedded"
 	}
-	embedContext := contextMode == "embedded" && d.ContextWindow > 0
+	embedContext := !isRuleChip && contextMode == "embedded" && d.ContextWindow > 0
 
-	leftParts, leftIDs := buildStatusLineLeftSegments(p, d, !embedContext)
-	if len(leftParts) == 0 {
+	segs := p.buildStatusSegmentsWithPriority(d, spec, syms, isBand, embedContext)
+	if len(segs) == 0 {
 		return ""
 	}
 
-	bgAnsi := p.bgAnsi("statusLineBg")
-	transparentBg := bgAnsi == "" || bgAnsi == "\x1b[49m"
+	bgAnsi := "\x1b[49m"
+	if !d.Transparent {
+		if bg := p.bgAnsi("statusLineBg"); bg != "" {
+			bgAnsi = bg
+		}
+	}
+	transparentBg := d.Transparent || bgAnsi == "" || bgAnsi == "\x1b[49m"
 	fgAnsi := p.fgAnsi("text")
 	sepAnsi := p.fgAnsi("statusLineSep")
 	if sepAnsi == "" {
 		sepAnsi = p.fgAnsi("dim")
 	}
-	sep := unicodeSymbols.sepPowerlineThinL
-	sepW := tui.VisibleWidth(sep)
 
-	capGlyph := ""
-	capW := 0
-	if !transparentBg {
-		capGlyph = unicodeSymbols.sepPowerlineLeft // ▶
-		capW = tui.VisibleWidth(capGlyph)
+	var seps statusSepPair
+	if isRuleChip {
+		l, r := resolvePlainSeparators(spec.Separator, syms)
+		seps = statusSepPair{left: l, right: r}
+	} else {
+		seps = resolveTopBandSeparators(spec.Separator, syms)
+	}
+	useCaps := seps.hasCaps && !transparentBg
+	capLeftOuter := ""
+	if isBand && useCaps {
+		capLeftOuter = syms.sepPowerlineCapL
+	}
+	extraLeft := 0
+	extraRight := 0
+	if useCaps {
+		extraLeft = tui.VisibleWidth(seps.capRight) + tui.VisibleWidth(capLeftOuter)
+		extraRight = tui.VisibleWidth(seps.capLeft)
 	}
 
-	groupWidth := func(parts []string) int {
-		if len(parts) == 0 {
-			return 0
-		}
-		total := 2 + capW // leading + trailing space + right cap
-		for idx, part := range parts {
-			total += tui.VisibleWidth(part)
-			if idx > 0 {
-				total += sepW + 2
-			}
-		}
-		return total
-	}
-
-	minGaugeW := 1
+	minGaugeW := 0
 	if embedContext {
 		minGaugeW = embeddedContextGaugeMinWidth(d.ContextPercent, d.ContextWindow)
+		if d.Compactions > 0 {
+			minGaugeW += len(fmt.Sprintf(" ×%d", d.Compactions))
+		}
 	}
-
-	// Overflow handling (status-line/component.ts:3378-3431):
-	// First shrink path if present, then drop non-path segments right-to-left.
-	leftW := groupWidth(leftParts)
-	if leftW+minGaugeW > width {
-		pathIdx := -1
-		for idx, id := range leftIDs {
-			if id == "path" {
-				pathIdx = idx
-				break
-			}
-		}
-		if pathIdx >= 0 {
-			curPathW := tui.VisibleWidth(leftParts[pathIdx])
-			overflow := leftW + minGaugeW - width
-			minPathW := 8
-			if shrinkable := curPathW - minPathW; shrinkable > 0 {
-				shrinkBy := min(shrinkable, overflow)
-				newMaxLen := max(4, min(40, curPathW)-shrinkBy)
-				leftParts[pathIdx] = formatPathSegment(p, d.Cwd, newMaxLen)
-				leftW = groupWidth(leftParts)
-			}
-		}
-		for leftW+minGaugeW > width && len(leftParts) > 1 {
-			dropIdx := len(leftParts) - 1
-			for i := len(leftIDs) - 1; i >= 0; i-- {
-				if leftIDs[i] != "path" {
-					dropIdx = i
-					break
+	groups := "both"
+	if isRuleChip {
+		groups = "right"
+	}
+	sepW := tui.VisibleWidth(seps.left)
+	leftSegs, rightSegs, leftW, rightW := layoutStatusSegments(
+		segs, width, sepW, groups, extraLeft, extraRight,
+		func(totalSegs, lw, rw int) int {
+			if minGaugeW == 0 {
+				if lw > 0 && rw > 0 {
+					return 1
 				}
+				return 0
 			}
-			leftParts = append(leftParts[:dropIdx], leftParts[dropIdx+1:]...)
-			leftIDs = append(leftIDs[:dropIdx], leftIDs[dropIdx+1:]...)
-			leftW = groupWidth(leftParts)
+			if totalSegs == 1 && lw+rw+minGaugeW > width {
+				return 1
+			}
+			return minGaugeW
+		},
+	)
+	if len(leftSegs) == 0 && len(rightSegs) == 0 {
+		return ""
+	}
+
+	capFg := strings.Replace(bgAnsi, "\x1b[48;", "\x1b[38;", 1)
+	faintCapOff := ""
+	if d.Faint {
+		faintCapOff = "\x1b[22m"
+	}
+	paintGroup := func(list []renderedSegment, sepGlyph string) string {
+		if len(list) == 0 {
+			return ""
+		}
+		texts := make([]string, len(list))
+		for i, s := range list {
+			texts[i] = s.text
+		}
+		sepJoin := " " + sepAnsi + sepGlyph + fgAnsi + " "
+		return bgAnsi + fgAnsi + " " + strings.Join(texts, sepJoin) + " \x1b[0m"
+	}
+
+	leftInner := paintGroup(leftSegs, seps.left)
+	rightInner := paintGroup(rightSegs, seps.right)
+	leftRendered := ""
+	if leftInner != "" {
+		if capLeftOuter != "" {
+			leftRendered += capFg + faintCapOff + capLeftOuter + "\x1b[0m"
+		}
+		leftRendered += leftInner
+		if useCaps && seps.capRight != "" {
+			leftRendered += capFg + faintCapOff + seps.capRight + "\x1b[0m"
 		}
 	}
-
-	var leftGroup strings.Builder
-	leftGroup.WriteString(bgAnsi)
-	leftGroup.WriteString(fgAnsi)
-	leftGroup.WriteByte(' ')
-	sepJoin := " " + sepAnsi + sep + fgAnsi + " "
-	leftGroup.WriteString(strings.Join(leftParts, sepJoin))
-	leftGroup.WriteString(" \x1b[0m")
-	if capGlyph != "" {
-		capPrefix := strings.Replace(bgAnsi, "\x1b[48;", "\x1b[38;", 1)
-		leftGroup.WriteString(capPrefix)
-		leftGroup.WriteString(capGlyph)
-		leftGroup.WriteString("\x1b[0m")
+	rightRendered := ""
+	if rightInner != "" {
+		if useCaps && seps.capLeft != "" {
+			rightRendered += capFg + faintCapOff + seps.capLeft + "\x1b[0m"
+		}
+		rightRendered += rightInner
 	}
 
-	gapWidth := max(0, width-leftW)
-	if gapWidth == 0 {
-		return clampRow(leftGroup.String(), width)
+	var row string
+	if isRuleChip && (leftRendered == "" || rightRendered == "") {
+		if leftRendered != "" && rightRendered != "" {
+			row = leftRendered + " " + rightRendered
+		} else {
+			row = leftRendered + rightRendered
+		}
+	} else {
+		gapWidth := max(0, width-leftW-rightW)
+		if gapWidth == 0 {
+			row = leftRendered + rightRendered
+		} else {
+			gauge := p.buildContextGaugeFill(gapWidth, d, embedContext)
+			row = leftRendered + gauge + rightRendered
+		}
 	}
-	gauge := p.buildContextGaugeFill(gapWidth, d, embedContext)
-	return clampRow(leftGroup.String()+gauge, width)
+	if d.Faint || d.FocusedAgentID != "" {
+		row = "\x1b[2m" + strings.ReplaceAll(row, "\x1b[0m", "\x1b[0m\x1b[2m") + "\x1b[22m"
+	}
+	return clampRow(row, width)
 }
 
 // ompBandEditor wraps PiG's default editor to match omp's band composer style
@@ -735,6 +798,9 @@ func ompGutterColorToken(content []string, thinkingLevel string) string {
 		if strings.HasPrefix(plain, "!") {
 			return "bashMode"
 		}
+		if strings.HasPrefix(plain, "$") {
+			return "pythonMode"
+		}
 	}
 	switch strings.ToLower(strings.TrimSpace(thinkingLevel)) {
 	case "off":
@@ -787,7 +853,7 @@ func formatOmpBandRows(theme sdk.UITheme, content, popup []string, width int, th
 	gutter := "╰─ "
 	if !noColorActive() {
 		tok := ompGutterColorToken(content, thinkingLevel)
-		if tok != "bashMode" && sessionName != "" {
+		if tok != "bashMode" && tok != "pythonMode" && sessionName != "" {
 			gutter = p.sessionAccentFg(sessionName, tok, "╰─ ")
 		} else {
 			gutter = p.fg(tok, "╰─ ")
@@ -841,13 +907,13 @@ func (e *ompBandEditor) Render(width int) ([]string, error) {
 			}
 		}
 	}
-	thinkingLevel := ""
-	sessionName := ""
+	var statusData StatusLineData
 	if st := chromeSession(e.ctx); st != nil {
-		st.mu.Lock()
-		thinkingLevel = st.data.ThinkingLevel
-		sessionName = st.data.SessionName
-		st.mu.Unlock()
+		statusData = st.snapshot(e.ctx)
 	}
-	return formatOmpBandRows(e.ctx.UITheme(), content, popup, width, thinkingLevel, sessionName), nil
+	shape := settingString(e.ctx, "composer.shape", "band")
+	if shape != "" && shape != "band" {
+		return RenderComposerShape(e.ctx.UITheme(), shape, content, popup, statusData, width), nil
+	}
+	return formatOmpBandRows(e.ctx.UITheme(), content, popup, width, statusData.ThinkingLevel, statusData.SessionName), nil
 }

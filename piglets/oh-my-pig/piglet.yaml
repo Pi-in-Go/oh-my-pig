@@ -25,6 +25,204 @@ skills: []
 themes:
   - name: titanium
     origins: [local:./themes/titanium.json]
+  - name: alabaster
+    origins: [local:./themes/alabaster.json]
+  - name: amethyst
+    origins: [local:./themes/amethyst.json]
+  - name: anthracite
+    origins: [local:./themes/anthracite.json]
+  - name: basalt
+    origins: [local:./themes/basalt.json]
+  - name: birch
+    origins: [local:./themes/birch.json]
+  - name: dark-abyss
+    origins: [local:./themes/dark-abyss.json]
+  - name: dark-arctic
+    origins: [local:./themes/dark-arctic.json]
+  - name: dark-aurora
+    origins: [local:./themes/dark-aurora.json]
+  - name: dark-catppuccin
+    origins: [local:./themes/dark-catppuccin.json]
+  - name: dark-cavern
+    origins: [local:./themes/dark-cavern.json]
+  - name: dark-celestial
+    origins: [local:./themes/dark-celestial.json]
+  - name: dark-copper
+    origins: [local:./themes/dark-copper.json]
+  - name: dark-cosmos
+    origins: [local:./themes/dark-cosmos.json]
+  - name: dark-cyberpunk
+    origins: [local:./themes/dark-cyberpunk.json]
+  - name: dark-dracula
+    origins: [local:./themes/dark-dracula.json]
+  - name: dark-eclipse
+    origins: [local:./themes/dark-eclipse.json]
+  - name: dark-ember
+    origins: [local:./themes/dark-ember.json]
+  - name: dark-equinox
+    origins: [local:./themes/dark-equinox.json]
+  - name: dark-forest
+    origins: [local:./themes/dark-forest.json]
+  - name: dark-github
+    origins: [local:./themes/dark-github.json]
+  - name: dark-gruvbox
+    origins: [local:./themes/dark-gruvbox.json]
+  - name: dark-lavender
+    origins: [local:./themes/dark-lavender.json]
+  - name: dark-lunar
+    origins: [local:./themes/dark-lunar.json]
+  - name: dark-midnight
+    origins: [local:./themes/dark-midnight.json]
+  - name: dark-monochrome
+    origins: [local:./themes/dark-monochrome.json]
+  - name: dark-monokai
+    origins: [local:./themes/dark-monokai.json]
+  - name: dark-nebula
+    origins: [local:./themes/dark-nebula.json]
+  - name: dark-neon-noir
+    origins: [local:./themes/dark-neon-noir.json]
+  - name: dark-nord
+    origins: [local:./themes/dark-nord.json]
+  - name: dark-ocean
+    origins: [local:./themes/dark-ocean.json]
+  - name: dark-one
+    origins: [local:./themes/dark-one.json]
+  - name: dark-poimandres
+    origins: [local:./themes/dark-poimandres.json]
+  - name: dark-rainforest
+    origins: [local:./themes/dark-rainforest.json]
+  - name: dark-reef
+    origins: [local:./themes/dark-reef.json]
+  - name: dark-retro
+    origins: [local:./themes/dark-retro.json]
+  - name: dark-rose-pine
+    origins: [local:./themes/dark-rose-pine.json]
+  - name: dark-sakura
+    origins: [local:./themes/dark-sakura.json]
+  - name: dark-slate
+    origins: [local:./themes/dark-slate.json]
+  - name: dark-solarized
+    origins: [local:./themes/dark-solarized.json]
+  - name: dark-solstice
+    origins: [local:./themes/dark-solstice.json]
+  - name: dark-starfall
+    origins: [local:./themes/dark-starfall.json]
+  - name: dark-sunset
+    origins: [local:./themes/dark-sunset.json]
+  - name: dark-swamp
+    origins: [local:./themes/dark-swamp.json]
+  - name: dark-synthwave
+    origins: [local:./themes/dark-synthwave.json]
+  - name: dark-taiga
+    origins: [local:./themes/dark-taiga.json]
+  - name: dark-terminal
+    origins: [local:./themes/dark-terminal.json]
+  - name: dark-tokyo-night
+    origins: [local:./themes/dark-tokyo-night.json]
+  - name: dark-tundra
+    origins: [local:./themes/dark-tundra.json]
+  - name: dark-twilight
+    origins: [local:./themes/dark-twilight.json]
+  - name: dark-volcanic
+    origins: [local:./themes/dark-volcanic.json]
+  - name: graphite
+    origins: [local:./themes/graphite.json]
+  - name: light-arctic
+    origins: [local:./themes/light-arctic.json]
+  - name: light-aurora-day
+    origins: [local:./themes/light-aurora-day.json]
+  - name: light-canyon
+    origins: [local:./themes/light-canyon.json]
+  - name: light-catppuccin
+    origins: [local:./themes/light-catppuccin.json]
+  - name: light-cirrus
+    origins: [local:./themes/light-cirrus.json]
+  - name: light-coral
+    origins: [local:./themes/light-coral.json]
+  - name: light-cyberpunk
+    origins: [local:./themes/light-cyberpunk.json]
+  - name: light-dawn
+    origins: [local:./themes/light-dawn.json]
+  - name: light-dunes
+    origins: [local:./themes/light-dunes.json]
+  - name: light-eucalyptus
+    origins: [local:./themes/light-eucalyptus.json]
+  - name: light-forest
+    origins: [local:./themes/light-forest.json]
+  - name: light-frost
+    origins: [local:./themes/light-frost.json]
+  - name: light-github
+    origins: [local:./themes/light-github.json]
+  - name: light-glacier
+    origins: [local:./themes/light-glacier.json]
+  - name: light-gruvbox
+    origins: [local:./themes/light-gruvbox.json]
+  - name: light-haze
+    origins: [local:./themes/light-haze.json]
+  - name: light-honeycomb
+    origins: [local:./themes/light-honeycomb.json]
+  - name: light-lagoon
+    origins: [local:./themes/light-lagoon.json]
+  - name: light-lavender
+    origins: [local:./themes/light-lavender.json]
+  - name: light-meadow
+    origins: [local:./themes/light-meadow.json]
+  - name: light-mint
+    origins: [local:./themes/light-mint.json]
+  - name: light-monochrome
+    origins: [local:./themes/light-monochrome.json]
+  - name: light-ocean
+    origins: [local:./themes/light-ocean.json]
+  - name: light-one
+    origins: [local:./themes/light-one.json]
+  - name: light-opal
+    origins: [local:./themes/light-opal.json]
+  - name: light-orchard
+    origins: [local:./themes/light-orchard.json]
+  - name: light-paper
+    origins: [local:./themes/light-paper.json]
+  - name: light-poimandres
+    origins: [local:./themes/light-poimandres.json]
+  - name: light-prism
+    origins: [local:./themes/light-prism.json]
+  - name: light-retro
+    origins: [local:./themes/light-retro.json]
+  - name: light-sand
+    origins: [local:./themes/light-sand.json]
+  - name: light-savanna
+    origins: [local:./themes/light-savanna.json]
+  - name: light-solarized
+    origins: [local:./themes/light-solarized.json]
+  - name: light-soleil
+    origins: [local:./themes/light-soleil.json]
+  - name: light-sunset
+    origins: [local:./themes/light-sunset.json]
+  - name: light-synthwave
+    origins: [local:./themes/light-synthwave.json]
+  - name: light-tokyo-night
+    origins: [local:./themes/light-tokyo-night.json]
+  - name: light-wetland
+    origins: [local:./themes/light-wetland.json]
+  - name: light-zenith
+    origins: [local:./themes/light-zenith.json]
+  - name: limestone
+    origins: [local:./themes/limestone.json]
+  - name: mahogany
+    origins: [local:./themes/mahogany.json]
+  - name: marble
+    origins: [local:./themes/marble.json]
+  - name: obsidian
+    origins: [local:./themes/obsidian.json]
+  - name: onyx
+    origins: [local:./themes/onyx.json]
+  - name: pearl
+    origins: [local:./themes/pearl.json]
+  - name: porcelain
+    origins: [local:./themes/porcelain.json]
+  - name: quartz
+    origins: [local:./themes/quartz.json]
+  - name: sandstone
+    origins: [local:./themes/sandstone.json]
 # None of PiG's built-in tools: the model sees omp's read, write, edit, bash, grep, glob and find from the extension.
 tools: []
 strip:

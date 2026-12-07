@@ -1,0 +1,40 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.7
+
+                        Tip: Type `#` anywhere in your prompt for quick actions — copy the line
+                                       or the whole prompt, undo, jump the cursor
+
+
+ π > ◒ Gemini 4 Neon (1M) > 🗑️ omp-parity/work > (sub) ▶─2%─────────────────────────────────────┃────────────────────1M─
+╰─ hello world
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,40 @@
+
+                                             █▀▀█  █▀▀█
+                                           ▄▀██▀████▀██▀▄
+                                           ████▀████▀████
+                                           ██▀▀▀▀██▀▀▀▀██         ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                      ▄▄▄▄▄█████▀▀▀▀█████▄▄▄▄▄    ▀▄▄▀ █ █ █ █▄▄▀
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀               █
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    v0.1.0
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▄▀▄    ▀▀▀▀
+                                            ▀ ▀     ▀▀▀▀
+
+                         Tip: Say orchestrate in your message to drive a multi-phase task with
+                                                   parallel subagents
+
+
+ Spawn one scout subagent via the task tool to reply with the word pong. Wait for it, then reply: done
+
+
+  ⎋ Working…
+ ⠴ 1s > ◑ GPT-6.1 Sol > 📁 ~/work ▶─0.9%────────────────────────────────────────────────┃──────────────────────────1.1M─
+╰─
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

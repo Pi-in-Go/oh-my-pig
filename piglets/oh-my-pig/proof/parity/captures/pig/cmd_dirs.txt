@@ -1,0 +1,40 @@
+
+                                             █▀▀█  █▀▀█
+                                           ▄▀██▀████▀██▀▄
+                                           ████▀████▀████
+                                           ██▀▀▀▀██▀▀▀▀██         ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                      ▄▄▄▄▄█████▀▀▀▀█████▄▄▄▄▄    ▀▄▄▀ █ █ █ █▄▄▀
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀               █
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    v0.1.0
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▄▀▄    ▀▀▀▀
+                                            ▀ ▀     ▀▀▀▀
+
+                          Tip: Press ⌃R to search your prompt history and reuse a past message
+
+
+ Removed /tmp.
+ Workspace directories:
+   /var/folders/_l/n7y26ltj6bzf554x9_k3b0w80000gp/T/omp-int-cmd_dirs-e0qwh0ro/work (working directory)
+
+ π > ◑ GPT-6.1 Sol > 📁 ~/work ▶─0.7%──────────────────────────────────────────────────┃───────────────────────────1.1M─
+╰─
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

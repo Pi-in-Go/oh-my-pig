@@ -1197,7 +1197,37 @@ func Register(e *sdk.Extension) {
 	})
 	e.RegisterTool(intent.Tool(todoDef))
 	intent.RegisterSync(e, todoDef)
-	e.Command("todo", "View or edit the session todo list", a.handleCommand)
+	e.RegisterCommand("todo", sdk.CommandOptions{
+		Description: "View or modify the agent's todo list",
+		GetArgumentCompletions: func(prefix string) ([]sdk.AutocompleteItem, error) {
+			subcommands := []sdk.AutocompleteItem{
+				{Value: "edit ", Label: "edit", Description: "Open todos in $EDITOR (Markdown round-trip)"},
+				{Value: "copy ", Label: "copy", Description: "Copy todos as Markdown to clipboard"},
+				{Value: "expand ", Label: "expand", Description: "Show every phase and task in the HUD"},
+				{Value: "collapse ", Label: "collapse", Description: "Restore the bounded HUD preview"},
+				{Value: "export ", Label: "export", Description: "Write todos as Markdown to a file (default: TODO.md)"},
+				{Value: "import ", Label: "import", Description: "Replace todos from a Markdown file (default: TODO.md)"},
+				{Value: "append ", Label: "append", Description: "Append a task; phase fuzzy-matched or auto-created"},
+				{Value: "start ", Label: "start", Description: "Mark task in_progress (fuzzy-matched)"},
+				{Value: "done ", Label: "done", Description: "Mark task/phase/all completed (fuzzy-matched)"},
+				{Value: "drop ", Label: "drop", Description: "Mark task/phase/all abandoned (fuzzy-matched)"},
+				{Value: "rm ", Label: "rm", Description: "Remove task/phase/all (fuzzy-matched)"},
+			}
+			trimmed := strings.TrimSpace(prefix)
+			if strings.Contains(trimmed, " ") {
+				return nil, nil
+			}
+			lower := strings.ToLower(trimmed)
+			var out []sdk.AutocompleteItem
+			for _, item := range subcommands {
+				if lower == "" || strings.HasPrefix(item.Label, lower) {
+					out = append(out, item)
+				}
+			}
+			return out, nil
+		},
+		Handler: a.handleCommand,
+	})
 
 	e.OnSessionStart(a.onSessionReplay)
 	e.OnEvent(sdk.EventSessionCompact, a.onSessionReplay)

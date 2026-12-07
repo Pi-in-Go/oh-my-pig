@@ -1,0 +1,40 @@
+
+                                             █▀▀█  █▀▀█
+                                           ▄▀██▀████▀██▀▄
+                                           ████▀████▀████
+                                           ██▀▀▀▀██▀▀▀▀██         ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                      ▄▄▄▄▄█████▀▀▀▀█████▄▄▄▄▄    ▀▄▄▀ █ █ █ █▄▄▀
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀               █
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    v0.1.0
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▄▀▄    ▀▀▀▀
+                                            ▀ ▀     ▀▀▀▀
+
+                         Tip: Bulk data to classify or triage? Say jevify in your message — the
+                          eval kernel's judge() processes the batch and you read only what it
+                                                         flags
+
+
+ No subagents in this session.
+
+ π > ◑ GPT-6.1 Sol > 📁 ~/work ▶─0.7%──────────────────────────────────────────────────┃───────────────────────────1.1M─
+╰─
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

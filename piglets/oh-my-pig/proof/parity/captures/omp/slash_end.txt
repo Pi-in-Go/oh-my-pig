@@ -1,0 +1,40 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.7
+
+                                    Tip: Spaghetti code? Try complaining with /omfg
+
+
+ π > ◒ Gemini 4 Neon (1M) > 🗑️ omp-parity/work > (sub) ▶─2%─────────────────────────────────────┃────────────────────1M─
+╰─ /
+  🔨 force             Force: 12 active tools                                                                          │
+  🎤 live              Start Codex-backed realtime voice mode                                                          │
+  📤 record            Start or stop recording this screen to a replayable file (omp play)                             │
+  ⏸  pause             Freeze all agents (main, subagents, advisor) until resumed                                      │
+  🗑  forget-approvals  Forget every file and folder approval Ask and remember has recorded                             │
+  🧩 autoresearch      Toggle builtin autoresearch mode, or pass off / clear, or a goal message.                       │
+  ✎  green             Generate a prompt to iterate on CI failures until the branch is green (bundled)                 │
+  ✎  review            Launch interactive code review (bundled)                                                        │
+  ✎  annotate          Annotate a diff or text from a file, prompt, latest reply, or session (bundled)                 │
+❯ ✎  init              Generate AGENTS.md for current codebase                                                         █
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

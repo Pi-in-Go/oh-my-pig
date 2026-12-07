@@ -787,3 +787,237 @@ func executePrCreate(ctx context.Context, cwd string, params map[string]any) (sd
 		Details: details,
 	}, nil
 }
+
+// executePrUpdate updates an existing GitHub pull request by sequencing
+// reopen -> edit -> ready [--undo] -> close, invalidating the PR cache,
+// and returning an updated PR summary.
+// upstream: packages/coding-agent/src/tools/gh-pr-checkout.ts:514-637 (`D3t`)
+func executePrUpdate(ctx context.Context, sdkCtx sdk.Context, cwd string, params map[string]any) (sdk.ToolResult, error) {
+	prIdent := strings.TrimSpace(optString(params, "pr"))
+	if prIdent == "" {
+		return sdk.ToolResult{}, fmt.Errorf("pr_update requires pr identifier")
+	}
+	if strings.HasPrefix(prIdent, "-") {
+		return sdk.ToolResult{}, fmt.Errorf("pr_update pr identifier must not start with '-'")
+	}
+	repo := strings.TrimSpace(optString(params, "repo"))
+	if err := validateRepoParam(sessionIDFromCtx(ctx), repo); err != nil {
+		return sdk.ToolResult{}, err
+	}
+	title := strings.TrimSpace(optString(params, "title"))
+	body, hasBody := params["body"].(string)
+	if hasBody && strings.TrimSpace(body) == "" {
+		hasBody = false
+	}
+	base := strings.TrimSpace(optString(params, "base"))
+	draftVal, hasDraft := params["draft"].(bool)
+	state := strings.TrimSpace(optString(params, "state"))
+	if state != "" && state != "open" && state != "closed" {
+		return sdk.ToolResult{}, fmt.Errorf("pr_update state must be 'open' or 'closed'")
+	}
+	reviewers := optStringOrSlice(params, "reviewer")
+	assignees := optStringOrSlice(params, "assignee")
+	labels := optStringOrSlice(params, "label")
+
+	hasEdit := title != "" || hasBody || base != "" || len(reviewers) > 0 || len(assignees) > 0 || len(labels) > 0
+	if !hasEdit && !hasDraft && state == "" {
+		return sdk.ToolResult{}, fmt.Errorf("pr_update requires at least one field to update")
+	}
+
+	urlRepo, urlNum, hasURL := parsePullRequestURL(prIdent)
+	if urlRepo != "" && repo != "" && !strings.EqualFold(repo, urlRepo) {
+		return sdk.ToolResult{}, fmt.Errorf("pr URL repository does not match the provided repo")
+	}
+
+	stripped := strings.TrimPrefix(prIdent, "#")
+	prNum := 0
+	hasNum := false
+	if n, err := strconv.Atoi(stripped); err == nil && n > 0 {
+		prNum = n
+		hasNum = true
+	} else if hasURL {
+		prNum = urlNum
+		hasNum = true
+	}
+
+	resolvedRepo := urlRepo
+	if resolvedRepo == "" {
+		resolvedRepo = repo
+	}
+	target := prIdent
+	if hasNum && !hasURL {
+		target = strconv.Itoa(prNum)
+	}
+
+	if !hasNum {
+		viewArgs := []string{"pr", "view", prIdent}
+		appendRepoFlag(&viewArgs, resolvedRepo, prIdent)
+		viewArgs = append(viewArgs, "--json", "number,url")
+		var info struct {
+			Number *int   `json:"number"`
+			URL    string `json:"url"`
+		}
+		if err := ghJSON(ctx, cwd, viewArgs, &info, ghCommandOptions{repoProvided: resolvedRepo != "", trimOutput: true}); err != nil {
+			return sdk.ToolResult{}, err
+		}
+		if info.Number == nil {
+			return sdk.ToolResult{}, fmt.Errorf("Could not resolve pull request identifier '%s' to a PR number", prIdent)
+		}
+		prNum = *info.Number
+		hasNum = true
+		if r, _, ok := parsePullRequestURL(info.URL); ok && r != "" {
+			resolvedRepo = r
+		}
+		if info.URL != "" {
+			target = info.URL
+		} else {
+			target = strconv.Itoa(prNum)
+		}
+	}
+
+	var bodyDir string
+	mutated := false
+	var applied []string
+	defer func() {
+		if bodyDir != "" {
+			_ = os.RemoveAll(bodyDir)
+		}
+		if mutated && hasNum {
+			InvalidateAllForNumber(sdkCtx, prNum, resolvedRepo)
+		}
+	}()
+
+	runStep := func(stepName string, args []string) error {
+		mutated = true
+		if _, err := ghText(ctx, cwd, args, ghCommandOptions{repoProvided: resolvedRepo != "", trimOutput: true}); err != nil {
+			if len(applied) > 0 {
+				return fmt.Errorf("%v (already applied: %s)", err, strings.Join(applied, ", "))
+			}
+			return err
+		}
+		applied = append(applied, stepName)
+		return nil
+	}
+
+	var bodyFile string
+	if hasBody {
+		dir, err := os.MkdirTemp("", "gh-pr-body-")
+		if err != nil {
+			return sdk.ToolResult{}, err
+		}
+		bodyDir = dir
+		bodyFile = filepath.Join(dir, "body.md")
+		if err := os.WriteFile(bodyFile, []byte(body), 0o600); err != nil {
+			return sdk.ToolResult{}, err
+		}
+	}
+
+	if state == "open" {
+		args := []string{"pr", "reopen", target}
+		appendRepoFlag(&args, resolvedRepo, target)
+		if err := runStep("reopen", args); err != nil {
+			return sdk.ToolResult{}, err
+		}
+	}
+	if hasEdit {
+		args := []string{"pr", "edit", target}
+		appendRepoFlag(&args, resolvedRepo, target)
+		if title != "" {
+			args = append(args, "--title", title)
+		}
+		if base != "" {
+			args = append(args, "--base", base)
+		}
+		if bodyFile != "" {
+			args = append(args, "--body-file", bodyFile)
+		}
+		for _, r := range reviewers {
+			args = append(args, "--add-reviewer", r)
+		}
+		for _, a := range assignees {
+			args = append(args, "--add-assignee", a)
+		}
+		for _, l := range labels {
+			args = append(args, "--add-label", l)
+		}
+		if err := runStep("edit", args); err != nil {
+			return sdk.ToolResult{}, err
+		}
+	}
+	if hasDraft {
+		args := []string{"pr", "ready", target}
+		if draftVal {
+			args = append(args, "--undo")
+		}
+		appendRepoFlag(&args, resolvedRepo, target)
+		step := "ready"
+		if draftVal {
+			step = "draft"
+		}
+		if err := runStep(step, args); err != nil {
+			return sdk.ToolResult{}, err
+		}
+	}
+	if state == "closed" {
+		args := []string{"pr", "close", target}
+		appendRepoFlag(&args, resolvedRepo, target)
+		if err := runStep("close", args); err != nil {
+			return sdk.ToolResult{}, err
+		}
+	}
+
+	var prView *ghPrViewData
+	viewArgs := []string{"pr", "view", target}
+	appendRepoFlag(&viewArgs, resolvedRepo, target)
+	viewArgs = append(viewArgs, "--json", strings.Join(ghPrCreateFields, ","))
+	var v ghPrViewData
+	if err := ghJSON(ctx, cwd, viewArgs, &v, ghCommandOptions{repoProvided: resolvedRepo != "", trimOutput: true}); err == nil {
+		prView = &v
+	}
+
+	num := prNum
+	if prView != nil && prView.Number != nil {
+		num = *prView.Number
+	}
+	headerTitle := title
+	if prView != nil && prView.Title != "" {
+		headerTitle = prView.Title
+	}
+	if headerTitle == "" {
+		headerTitle = prIdent
+	}
+	lines := []string{fmt.Sprintf("# Updated Pull Request #%d: %s", num, headerTitle), ""}
+	u := ""
+	if prView != nil {
+		u = prView.URL
+	}
+	pushLine(&lines, "URL", u)
+	st := strings.ToUpper(state)
+	if prView != nil && prView.State != "" {
+		st = prView.State
+	}
+	pushLine(&lines, "State", st)
+	if prView != nil && prView.IsDraft != nil {
+		pushLineBool(&lines, "Draft", prView.IsDraft)
+	} else if hasDraft {
+		pushLineBool(&lines, "Draft", &draftVal)
+	}
+	b := base
+	if prView != nil && prView.BaseRefName != "" {
+		b = prView.BaseRefName
+	}
+	pushLine(&lines, "Base", b)
+	if prView != nil {
+		pushLine(&lines, "Head", prView.HeadRefName)
+		pushLine(&lines, "Labels", formatLabels(prView.Labels))
+	}
+
+	var details any
+	if meta := metaWithSourceURL(u); meta != nil {
+		details = GhToolDetails{Meta: meta}
+	}
+	return sdk.ToolResult{
+		Content: strings.TrimSpace(strings.Join(lines, "\n")),
+		Details: details,
+	}, nil
+}

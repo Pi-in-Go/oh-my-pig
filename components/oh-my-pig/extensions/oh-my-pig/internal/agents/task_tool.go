@@ -886,8 +886,8 @@ func (rt *Runtime) cancelAllForTests() {
 }
 
 // TaskSchema builds omp's JSON Schema for the `task` tool under cfg and defaultAgent.
-// Default shape is batch `{context, tasks[]}` matching omp v19.1.1 (`task.batch: true`).
-// upstream: packages/coding-agent/src/task/types.ts:152
+// Default shape is batch `{context, tasks[]}` matching omp v19.4.7 (`task.batch: true`).
+// upstream: packages/coding-agent/src/task/types.ts:166
 func TaskSchema(cfg Config, defaultAgent string) sdk.Schema {
 	if defaultAgent == "" {
 		defaultAgent = DefaultSpawnAgent
@@ -933,9 +933,6 @@ func TaskSchema(cfg Config, defaultAgent string) sdk.Schema {
 	}
 	if cfg.IsolationEnabled {
 		itemProps["isolated"] = map[string]any{"type": "boolean"}
-	}
-	if cfg.InheritContext {
-		itemProps["inheritContext"] = map[string]any{"type": "boolean"}
 	}
 
 	if cfg.BatchEnabled {

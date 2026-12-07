@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
 )
 
 // Auto-titling for unnamed sessions ported from omp 19.4.7:
@@ -386,23 +387,28 @@ func (s *chromeState) maybeStartAutoTitle(ctx sdk.Context) {
 	go s.runAutoTitle(c, input)
 }
 
-func (s *chromeState) runAutoTitle(ctx sdk.Context, firstMessage string) {
-	defer func() {
-		s.mu.Lock()
-		s.titleInFlight = false
-		s.mu.Unlock()
-	}()
-
+// GenerateCardTitle generates a card-form session title from recent user prompts
+// using the same model/prompt/parser path as initial auto-titling.
+func GenerateCardTitle(ctx sdk.Context, prompts []string) (string, bool) {
+	var joined []string
+	for _, p := range prompts {
+		if t := strings.TrimSpace(p); t != "" {
+			joined = append(joined, t)
+		}
+	}
+	if len(joined) == 0 {
+		return "", false
+	}
 	modelObj, auth, ok := resolveTitleModelAndAuth(ctx)
 	if !ok {
-		return
+		return "", false
 	}
 	req := map[string]any{
 		"systemPrompt": titleCardSystemPrompt,
 		"messages": []map[string]any{
 			{
 				"role":    "user",
-				"content": []map[string]any{{"type": "text", "text": formatTitleUserInput(firstMessage)}},
+				"content": []map[string]any{{"type": "text", "text": formatTitleUserInput(strings.Join(joined, "\n\n"))}},
 			},
 		},
 		"tools":     nil,
@@ -413,14 +419,28 @@ func (s *chromeState) runAutoTitle(ctx sdk.Context, firstMessage string) {
 
 	raw, err := CompleteTitleFn(goCtx, ctx, modelObj, req, auth)
 	if err != nil {
-		return
+		return "", false
 	}
 	reply, err := extractTitleCompleteText(raw)
 	if err != nil || reply == "" {
-		return
+		return "", false
 	}
 	title := parseCardTitleReply(reply)
 	if title == "" {
+		return "", false
+	}
+	return title, true
+}
+
+func (s *chromeState) runAutoTitle(ctx sdk.Context, firstMessage string) {
+	defer func() {
+		s.mu.Lock()
+		s.titleInFlight = false
+		s.mu.Unlock()
+	}()
+
+	title, ok := GenerateCardTitle(ctx, []string{firstMessage})
+	if !ok {
 		return
 	}
 
@@ -433,5 +453,8 @@ func (s *chromeState) runAutoTitle(ctx sdk.Context, firstMessage string) {
 	s.mu.Unlock()
 
 	_ = ctx.SetSessionName(title)
+	if sf, err := ctx.GetSessionFile(); err == nil && sf != nil && *sf != "" {
+		_, _ = ompsession.OverwriteTitleSlotInPlace(*sf, title, ompsession.TitleSourceAuto, time.Now().UTC().Format(time.RFC3339Nano))
+	}
 	s.requestFooterRepaint()
 }

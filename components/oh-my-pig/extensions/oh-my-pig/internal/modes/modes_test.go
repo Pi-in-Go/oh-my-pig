@@ -1431,7 +1431,7 @@ func TestRemainingSlashCommands(t *testing.T) {
 		t.Fatalf("/copy local produced empty path")
 	}
 
-	if _, errMsg := h.callCommand("queue", "check logs next"); errMsg != "" || !strings.Contains(h.lastNotify(), "Queued follow-up message.") {
+	if _, errMsg := h.callCommand("queue", "check logs next"); errMsg != "" || !strings.Contains(h.lastNotify(), "Queued message for when the agent yields") {
 		t.Fatalf("/queue failed: err=%q notify=%q", errMsg, h.lastNotify())
 	}
 

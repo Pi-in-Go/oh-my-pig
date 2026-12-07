@@ -1,0 +1,40 @@
+├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ✓ PongScout ⟦scout⟧ github-copilot/gpt-6.1-sol:medium · medium · 1 req · 0.3%/1.1M · $0.00                           │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+▲ Wait
+▲ Nothing to wait for: no background job or service you started is running, and no agent you messaged this run owes a
+reply. Other agents' results and messages arrive on their own.
+
+╭─── ✓ Read agent://PongScout ─────────────────────────────────────────────────────────────────────────────────────────╮
+│ pong                                                                                                                 │
+├─── Output ───────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ⟦Resolved path:                                                                                                      │
+│ ~/.pig/agent/sessions/--private-var-folders-_l-n7y26ltj6bzf554x9_k3b0w80000gp-T-omp-int-turn_task-9zjkgknr-work--/20 │
+│ 26-12-07T01-49-25-315Z_01a24e31-05c3-708e-a25b-7a693890eb2e/PongScout.md⟧                                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ done
+
+
+ [async-result]
+
+ <system-notice>
+ Background job PongScout has completed.
+ Resume your work using the result below.
+ <task-result id="PongScout" agent="scout" status="completed" duration="2.0s">
+
+ <output>
+ pong
+ </output>
+ </task-result>
+
+ PongScout is now idle — message it via write agent://PongScout to follow up; transcript at history://PongScout
+ </system-notice>
+
+
+ done
+
+                                                                                 🕵️ SCOUT: Spawn scout subagent for pong
+ π > ◑ GPT-6.1 Sol > 📁 ~/work > $0.00 ▶─0.7%────────────────────────────────────────────┃─────────────────────────1.1M─
+╰─

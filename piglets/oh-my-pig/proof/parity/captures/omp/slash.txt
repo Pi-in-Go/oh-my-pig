@@ -1,0 +1,40 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.7
+
+                          Tip: `/force read` pins the next turn to one specific tool when the
+                                         model keeps reaching for the wrong one
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ What's New
+
+ Updated to v19.4.7 · 39 changes in 1 release
+ 7 added · 2 changed · 30 fixed · Use /changelog for details.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ π > ◒ Gemini 4 Neon (1M) > 🗑️ omp-parity/work > (sub) ▶─2%─────────────────────────────────────┃────────────────────1M─
+╰─ /
+❯ ✦  skill:            30 skills                                                                                       █
+  🗜  compact           Compact: context 2% used                                                                        │
+  🆔 session           Session management commands                                                                     │
+  🌳 tree              Navigate session tree (switch branches)                                                         │
+  ◫  context           Context: 2% (16,895/1,048,576)                                                                  │
+  🎛  settings          Open settings menu                                                                              │
+  🕘 resume            Resume a different session                                                                      │
+  ⬢  model             Model: github-copilot/gemini-4-neon-1m                                                          │
+  🎯 goal              Goal: off                                                                                       │
+  ⑂  fork              Fork this session, or open it in a multiplexer pane or window                                   │
+
+
+
+
+
+
+
+
+
+

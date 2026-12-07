@@ -1,0 +1,40 @@
+
+                                             █▀▀█  █▀▀█
+                                           ▄▀██▀████▀██▀▄
+                                           ████▀████▀████
+                                           ██▀▀▀▀██▀▀▀▀██         ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                      ▄▄▄▄▄█████▀▀▀▀█████▄▄▄▄▄    ▀▄▄▀ █ █ █ █▄▄▀
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀               █
+                                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀    v0.1.0
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▀▀▀    ▀▀▀▀
+                                            ▀▄▀▄    ▀▀▀▀
+                                            ▀ ▀     ▀▀▀▀
+
+                          Tip: Press ⌃R to search your prompt history and reuse a past message
+
+
+ π > ◑ GPT-6.1 Sol > 📁 ~/work ▶─0.7%──────────────────────────────────────────────────┃───────────────────────────1.1M─
+╰─ /todo
+❯ edit                            Open todos in $EDITOR (Markdown round-trip)                                          █
+  copy                            Copy todos as Markdown to clipboard                                                  █
+  expand                          Show every phase and task in the HUD                                                 █
+  collapse                        Restore the bounded HUD preview                                                      █
+  export                          Write todos as Markdown to a file (default: TODO.md)                                 █
+  import                          Replace todos from a Markdown file (default: TODO.md)                                █
+  append                          Append a task; phase fuzzy-matched or auto-created                                   █
+  start                           Mark task in_progress (fuzzy-matched)                                                █
+  done                            Mark task/phase/all completed (fuzzy-matched)                                        █
+  drop                            Mark task/phase/all abandoned (fuzzy-matched)                                        │
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,1 +1,17 @@
-[]
+[
+  {
+    "tool": "bash",
+    "path": "properties.cwd",
+    "reason": "omp 19.4.7 removed deprecated cwd parameter from bash schema"
+  },
+  {
+    "tool": "github",
+    "path": "properties.op.enum",
+    "reason": "omp 19.4.7 added pr_update operation to github tool"
+  },
+  {
+    "tool": "github",
+    "path": "properties.state",
+    "reason": "omp 19.4.7 added state parameter for github pr_update"
+  }
+]

@@ -46,6 +46,19 @@ func newTestTool(t *testing.T, modify func(*Config)) (*BashTool, string) {
 	return NewBashTool(cfg, rt), dir
 }
 
+func TestBashSchemaOmitsDeprecatedCwd(t *testing.T) {
+	s := bashParametersSchema(true)
+	props := s["properties"].(map[string]any)
+	if _, exists := props["cwd"]; exists {
+		t.Fatalf("bash schema must omit deprecated cwd property (removed in omp 19.4.7)")
+	}
+	for _, want := range []string{"command", "timeout", "pty", "async", "notify", "name", "ready"} {
+		if _, ok := props[want]; !ok {
+			t.Fatalf("bash schema missing expected property %q", want)
+		}
+	}
+}
+
 func runTool(t *testing.T, tool *BashTool, params map[string]any) (sdk.ToolResult, error) {
 	t.Helper()
 	res, err := tool.Execute(sdk.Context{}, params)

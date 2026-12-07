@@ -661,6 +661,9 @@ func termTaskCall(ctx sdk.Context, args map[string]any, _ sdk.ToolRenderContext,
 				line += ": " + p.fg("muted", brief)
 			}
 			line += p.taskAgentTypeBadge(strField(tm, "agent"))
+			if steps := asSlice(tm["steps"]); len(steps) > 0 {
+				line += p.fg("dim", fmt.Sprintf(" [%s]", formatCount("step", len(steps))))
+			}
 			if iso, _ := boolField(tm, "isolated"); iso {
 				line += p.fg("dim", " [isolated]")
 			}
@@ -1098,8 +1101,31 @@ func (p palette) agentColored(st *chromeState, agentID, text string) string {
 	return p.fg("success", text)
 }
 
+func (p palette) formatFeedModelBadge(m map[string]any) string {
+	model := flattenLine(strField(m, "resolvedModel", "model"))
+	if model == "" {
+		return ""
+	}
+	model = strings.TrimPrefix(model, "Claude ")
+	thinking := flattenLine(strField(m, "resolvedThinkingLevel", "thinkingLevel"))
+	advisor := flattenLine(strField(m, "advisorModel"))
+	rest := ""
+	if thinking != "" && thinking != "off" {
+		rest += " · " + thinking
+	}
+	if advisor != "" {
+		rest += " + " + unicodeSymbols.iconAdvisor + " " + strings.TrimPrefix(advisor, "Claude ")
+	}
+	return " " + p.fg("accent", model) + p.fg("dim", rest)
+}
+
 func (p palette) renderAgentProgress(pm map[string]any, st *chromeState, indent string, expanded bool) []string {
+	return p.renderAgentProgressDepth(pm, st, indent, expanded, 0, map[string]bool{})
+}
+
+func (p palette) renderAgentProgressDepth(pm map[string]any, st *chromeState, indent string, expanded bool, depth int, seen map[string]bool) []string {
 	status := strField(pm, "status")
+	frozen, _ := boolField(pm, "frozen")
 	iconName := "running"
 	nameColor := "accent"
 	statusBadge := ""
@@ -1116,7 +1142,16 @@ func (p palette) renderAgentProgress(pm map[string]any, st *chromeState, indent 
 	case "pending":
 		iconName = "pending"
 	}
+	if frozen {
+		nameColor = "dim"
+	}
 	rawID := strField(pm, "id")
+	if rawID != "" {
+		if seen[rawID] {
+			return nil
+		}
+		seen[rawID] = true
+	}
 	id := formatTaskID(rawID)
 	desc := flattenLine(strField(pm, "description"))
 	var title string
@@ -1126,6 +1161,9 @@ func (p palette) renderAgentProgress(pm map[string]any, st *chromeState, indent 
 			nameText = p.bold(id)
 		}
 		name := p.agentColored(st, rawID, nameText)
+		if frozen {
+			name = p.fg("dim", nameText)
+		}
 		if desc != "" {
 			title = name + p.fg(nameColor, ":") + " " + p.fg(nameColor, desc)
 		} else {
@@ -1136,7 +1174,7 @@ func (p palette) renderAgentProgress(pm map[string]any, st *chromeState, indent 
 	} else {
 		title = p.fg(nameColor, id)
 	}
-	line := indent + p.statusIcon(iconName) + " " + title + p.taskAgentTypeBadge(strField(pm, "agent")) + statusBadge
+	line := indent + p.statusIcon(iconName) + " " + title + p.taskAgentTypeBadge(strField(pm, "agent")) + p.formatFeedModelBadge(pm) + statusBadge
 	if status == "running" && desc == "" {
 		if preview := previewLine(strField(pm, "assignment", "task"), 40); preview != "" {
 			line += " " + p.fg("muted", preview)
@@ -1149,6 +1187,9 @@ func (p palette) renderAgentProgress(pm map[string]any, st *chromeState, indent 
 	}
 	if status == "running" || status == "completed" || status == "done" {
 		line += p.formatAgentStatRun(pm)
+	}
+	if frozen {
+		line = "\x1b[2m" + line + "\x1b[22m"
 	}
 	continuePrefix := indent + "  "
 	lines := []string{line}
@@ -1179,6 +1220,9 @@ func (p palette) renderAgentProgress(pm map[string]any, st *chromeState, indent 
 			if detail != "" {
 				toolLine += ": " + p.fg("dim", previewLine(detail, 40))
 			}
+			if elapsedMs, ok := int64Field(pm, "currentToolElapsedMs"); ok && elapsedMs >= 5000 {
+				toolLine += unicodeSymbols.sepDot + p.fg("warning", formatDuration(elapsedMs))
+			}
 			lines = append(lines, toolLine)
 		} else if recentTools := asSlice(pm["recentTools"]); len(recentTools) > 0 {
 			if rtm := asMap(recentTools[0]); rtm != nil {
@@ -1193,13 +1237,40 @@ func (p palette) renderAgentProgress(pm map[string]any, st *chromeState, indent 
 				lines = append(lines, toolLine)
 			}
 		}
+		if rs := asMap(pm["retryState"]); rs != nil {
+			attempt, _ := intField(rs, "attempt")
+			maxAttempts, _ := intField(rs, "maxAttempts")
+			delayMs, _ := int64Field(rs, "delayMs")
+			retryErr := flattenLine(strField(rs, "error", "reason"))
+			retryMsg := fmt.Sprintf("retrying %d/%d", attempt, maxAttempts)
+			if delayMs > 0 {
+				retryMsg += " in " + formatDuration(delayMs)
+			}
+			if retryErr != "" {
+				retryMsg += ": " + previewLine(retryErr, 60)
+			}
+			lines = append(lines, continuePrefix+p.fg("warning", retryMsg))
+		}
+		if rf := flattenLine(strField(pm, "retryFailure")); rf != "" {
+			lines = append(lines, continuePrefix+p.fg("error", "retry failed: "+previewLine(rf, 60)))
+		}
 	}
 	// Upstream packages/tui/src/tools/task.ts:943: expanded recentOutput only renders while running.
 	if expanded && status == "running" {
 		if recentOut := stringSliceField(pm, "recentOutput"); len(recentOut) > 0 {
-			start := max(0, len(recentOut)-previewCollapsedLines)
+			start := max(0, len(recentOut)-20)
 			for _, o := range recentOut[start:] {
 				lines = append(lines, continuePrefix+p.fg("dim", previewLine(o, truncateContent)))
+			}
+		}
+	}
+	// Nested child subagent trees up to depth 8 (task.ts `RKe=8`).
+	if depth < 8 {
+		if children := asSlice(pm["children"]); len(children) > 0 {
+			for _, ch := range children {
+				if cm := asMap(ch); cm != nil {
+					lines = append(lines, p.renderAgentProgressDepth(cm, st, indent+"  ", expanded, depth+1, seen)...)
+				}
 			}
 		}
 	}
@@ -1243,15 +1314,18 @@ func (p palette) renderAgentResult(rm map[string]any, st *chromeState, indent st
 	line := indent + p.statusIcon(iconName) + " " + title +
 		p.taskAgentTypeBadge(strField(rm, "agent")) +
 		" " + p.formatBadge(badgeLbl, badgeCol) +
+		p.formatFeedModelBadge(rm) +
 		p.formatAgentStatRun(rm)
 	durMs, _ := int64Field(rm, "durationMs")
 	line += unicodeSymbols.sepDot + p.fg("dim", formatDuration(durMs))
 	if trunc, _ := boolField(rm, "truncated"); trunc {
 		line += " " + p.fg("warning", "[truncated]")
 	}
+	if my, _ := boolField(rm, "missingYield"); my {
+		line += " " + p.fg("warning", "[missing yield]")
+	}
 	continuePrefix := indent + "  "
 	lines := []string{line}
-
 	if expanded {
 		if taskText := strings.TrimSpace(sanitizeDisplayText(strField(rm, "assignment", "task"))); taskText != "" {
 			lines = append(lines, continuePrefix+p.fg("dim", "Task"))
@@ -1274,12 +1348,132 @@ func (p palette) renderAgentResult(rm map[string]any, st *chromeState, indent st
 		lines = append(lines, continuePrefix+p.fg("error", flattenLine(errStr)))
 	}
 
+	if patchPath := flattenLine(strField(rm, "patchPath")); patchPath != "" {
+		lines = append(lines, continuePrefix+p.fg("dim", "Patch: ")+p.fg("muted", shortenPath(patchPath)))
+	}
+	if branch := flattenLine(strField(rm, "branchName", "branch")); branch != "" {
+		lines = append(lines, continuePrefix+p.fg("dim", "Branch: ")+p.fg("muted", branch))
+	}
+	if nestedPatch := flattenLine(strField(rm, "nestedPatchPath")); nestedPatch != "" {
+		lines = append(lines, continuePrefix+p.fg("dim", "Nested patch: ")+p.fg("muted", shortenPath(nestedPatch)))
+	}
+	if stderr := strings.TrimSpace(strField(rm, "stderr")); stderr != "" {
+		sLines := sanitizeDisplayLines(stderr)
+		capN := min(len(sLines), 6)
+		for _, sl := range sLines[:capN] {
+			lines = append(lines, continuePrefix+p.fg("error", sl))
+		}
+		if len(sLines) > capN {
+			lines = append(lines, continuePrefix+p.fg("dim", formatMoreItems(len(sLines)-capN, "line")))
+		}
+	}
+	// Review findings (`$o`) and extracted yield summaries (`To`).
+	if etd := asMap(rm["extractedToolData"]); etd != nil {
+		if rev := asMap(etd["review"]); rev != nil {
+			lines = append(lines, p.renderTaskReviewFindings(rev, continuePrefix, expanded)...)
+		}
+		if yields := asSlice(etd["yield"]); len(yields) > 0 {
+			start := max(0, len(yields)-3)
+			for _, y := range yields[start:] {
+				if ym := asMap(y); ym != nil {
+					if txt := previewLine(strField(ym, "summary", "text", "data"), 80); txt != "" {
+						lines = append(lines, continuePrefix+p.fg("dim", "yield: ")+p.fg("muted", txt))
+					}
+				}
+			}
+		}
+	}
 	// packages/tui/src/tools/task.ts:1258-1260: renderOutputSection(..., 3, 12)
 	// shows 3 lines under `Output` when collapsed and 12 lines when expanded.
 	if out := strField(rm, "output"); out != "" {
 		lines = append(lines, p.renderTaskOutputSection(out, continuePrefix, expanded, 3, 12)...)
 	}
+	// Nested child subagent results up to depth 8.
+	if children := asSlice(rm["children"]); len(children) > 0 {
+		seen := map[string]bool{}
+		if rawID != "" {
+			seen[rawID] = true
+		}
+		for _, ch := range children {
+			if cm := asMap(ch); cm != nil {
+				lines = append(lines, p.renderAgentProgressDepth(cm, st, indent+"  ", expanded, 1, seen)...)
+			}
+		}
+	}
 
+	return lines
+}
+
+// renderTaskReviewFindings ports packages/coding-agent/src/ui/tools/task.tsx `$o`:
+// `Patch is correct/incorrect (N% confidence)`, P0-P3 severity counts, top 3 collapsed / all expanded.
+func (p palette) renderTaskReviewFindings(rev map[string]any, indent string, expanded bool) []string {
+	correct, _ := boolField(rev, "correct")
+	conf, hasConf := intField(rev, "confidence")
+	verdict := "Patch is incorrect"
+	tone := "error"
+	if correct {
+		verdict = "Patch is correct"
+		tone = "success"
+	}
+	head := p.fg(tone, verdict)
+	if hasConf {
+		head += p.fg("dim", fmt.Sprintf(" (%d%% confidence)", conf))
+	}
+	findings := asSlice(rev["findings"])
+	counts := map[string]int{}
+	for _, f := range findings {
+		if fm := asMap(f); fm != nil {
+			sev := strings.ToUpper(strField(fm, "severity", "priority"))
+			if sev != "" {
+				counts[sev]++
+			}
+		}
+	}
+	var sevParts []string
+	for _, sev := range []string{"P0", "P1", "P2", "P3"} {
+		if n := counts[sev]; n > 0 {
+			col := "dim"
+			if sev == "P0" || sev == "P1" {
+				col = "error"
+			} else if sev == "P2" {
+				col = "warning"
+			}
+			sevParts = append(sevParts, p.fg(col, fmt.Sprintf("%s:%d", sev, n)))
+		}
+	}
+	if len(sevParts) > 0 {
+		head += " " + p.fg("dim", "[") + strings.Join(sevParts, " ") + p.fg("dim", "]")
+	}
+	lines := []string{indent + head}
+	limit := len(findings)
+	if !expanded && limit > 3 {
+		limit = 3
+	}
+	for i := range limit {
+		fm := asMap(findings[i])
+		if fm == nil {
+			continue
+		}
+		sev := strings.ToUpper(strField(fm, "severity", "priority"))
+		title := flattenLine(strField(fm, "title", "message", "summary"))
+		if title == "" {
+			continue
+		}
+		col := "muted"
+		if sev == "P0" || sev == "P1" {
+			col = "error"
+		} else if sev == "P2" {
+			col = "warning"
+		}
+		prefix := ""
+		if sev != "" {
+			prefix = p.fg(col, sev) + " "
+		}
+		lines = append(lines, indent+"  "+unicodeSymbols.formatBullet+" "+prefix+p.fg("text", previewLine(title, 90)))
+	}
+	if !expanded && len(findings) > 3 {
+		lines = append(lines, indent+"  "+p.fg("dim", formatMoreItems(len(findings)-3, "finding")))
+	}
 	return lines
 }
 

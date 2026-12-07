@@ -346,8 +346,8 @@ func NewBashTool(cfg Config, rt *Runtime) *BashTool {
 // Runtime returns the Runtime backing this BashTool.
 func (t *BashTool) Runtime() *Runtime { return t.runtime }
 
-// bashParametersSchema returns omp's JSON Schema for the `bash` tool at v19.1.1
-// (bashSchemaWithAsyncAndService / bashSchemaWithAsyncNoPty, upstream bash.ts:477-518).
+// bashParametersSchema returns omp's JSON Schema for the `bash` tool at v19.4.7
+// (bashSchemaWithAsyncAndService / bashSchemaWithAsyncNoPty, upstream tools/bash.ts:620).
 // When includePty is false (headless session without service launch), `pty` is omitted.
 func bashParametersSchema(includePty bool) sdk.Schema {
 	timeoutDesc := fmt.Sprintf(
@@ -363,7 +363,6 @@ func bashParametersSchema(includePty bool) sdk.Schema {
 	props := map[string]any{
 		"command": map[string]any{"type": "string"},
 		"timeout": map[string]any{"type": "number", "description": timeoutDesc},
-		"cwd":     map[string]any{"type": "string"},
 		"async":   map[string]any{"type": "boolean"},
 		"notify":  map[string]any{"type": "string"},
 		"name": map[string]any{

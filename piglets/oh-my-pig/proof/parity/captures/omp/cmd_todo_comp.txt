@@ -1,0 +1,40 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.7
+
+                          Tip: Say `workflowz` in your message to drive the task with parallel
+                                     subagents in eval — watch it glow as you type
+
+
+ π > ◒ Gemini 4 Neon (1M) > 🗑️ omp-parity/work > (sub) ▶─2%─────────────────────────────────────┃────────────────────1M─
+╰─ /todo edit
+❯ edit                            Open todos in $EDITOR (Markdown round-trip)                                          █
+  copy                            Copy todos as Markdown to clipboard                                                  █
+  expand                          Show every phase and task in the HUD                                                 █
+  collapse                        Restore the bounded HUD preview                                                      █
+  export                          Write todos as Markdown to a file (default: TODO.md)                                 █
+  import                          Replace todos from a Markdown file (default: TODO.md)                                █
+  append                          Append a task; phase fuzzy-matched or auto-created                                   █
+  start                           Mark task in_progress (fuzzy-matched)                                                █
+  done                            Mark task/phase/all completed (fuzzy-matched)                                        █
+  drop                            Mark task/phase/all abandoned (fuzzy-matched)                                        │
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

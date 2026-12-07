@@ -520,6 +520,8 @@ func (m *manager) onSessionBeforeCompact(ctx sdk.Context, data map[string]any) (
 		}
 	}
 
+	summaryMaxTokens := resolveIntSetting(ctx, "compaction.summaryMaxTokens", 0)
+	summaryBudgets := ResolveSummaryOutputBudgets(reserveTokens, summaryMaxTokens, 0)
 	variant := resolveShapeSetting(ctx)
 	shape := ResolveShape(target, variant)
 	maxFrames := ComputeMaxFrames(target, shape, reserveTokens, keepRecentTokens)
@@ -598,13 +600,15 @@ func (m *manager) onSessionBeforeCompact(ctx sdk.Context, data map[string]any) (
 	tokensAfter := snapcompactTokensAfter(res)
 	frameCount := len(res.Archive.Frames)
 	details := map[string]any{
-		"readFiles":     nonNilStrings(res.ReadFiles),
-		"modifiedFiles": nonNilStrings(res.ModifiedFiles),
-		"method":        "snapcompact",
-		"shortSummary":  res.ShortSummary,
-		"tokensAfter":   tokensAfter,
-		"frameCount":    frameCount,
-		PreserveKey:     res.Archive,
+		"readFiles":        nonNilStrings(res.ReadFiles),
+		"modifiedFiles":    nonNilStrings(res.ModifiedFiles),
+		"method":           "snapcompact",
+		"shortSummary":     res.ShortSummary,
+		"tokensAfter":      tokensAfter,
+		"frameCount":       frameCount,
+		PreserveKey:        res.Archive,
+		"summaryMaxTokens": summaryBudgets.MainSummary,
+		"handoffMaxTokens": summaryBudgets.Handoff,
 	}
 	if isTopLevelForSurface(ctx) {
 		surface.RecordCompaction(surface.CompactionMeta{

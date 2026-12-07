@@ -1,0 +1,40 @@
+
+                                            ████████████
+                                               ██  ██       ▄▀▀▄ █▀▄▀▄ █▀▀▄
+                                               ██  ██       ▀▄▄▀ █ █ █ █▄▄▀
+                                               ▒▒  ██                  █
+                                                   ██       v19.4.7
+
+                        Tip: Press ←← to drill into a running or finished agent and inspect its
+                                               tool calls and transcript
+
+
+ Reply with exactly the two words: parity ok
+
+
+ parity ok
+
+ π > ◒ Gemini 4 Neon (1M) > 🗑️ omp-parity/work > S0.05 5.21 cr ▶─2%────────────────────────────────┃─────────────────1M─
+╰─
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

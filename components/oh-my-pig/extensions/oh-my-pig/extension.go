@@ -33,12 +33,14 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/memory"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/modes"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/pause"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/prediction"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/prompt"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/providerwire"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ratchet"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/search"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/secrets"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/settings"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/shell"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/slashui"
@@ -58,6 +60,8 @@ import (
 var registrars = []func(*sdk.Extension){
 	settings.Register,
 	ompdropin.Register,
+	secrets.Register,
+	ompsession.Register,
 	urls.RegisterExtension,
 	toolcmd.Register,
 	prompt.Register,
