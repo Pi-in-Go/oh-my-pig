@@ -1947,6 +1947,23 @@ func ClearInlineReportWidget(ctx sdk.Context) {
 	_ = ctx.SetWidgetRenderer(inlineReportWidgetKey, nil)
 }
 
+// HideStatusBand temporarily hides the above-editor `omp-status-band` widget
+// while an inline sheet overlay replaces the editor slot, matching omp.
+func HideStatusBand(ctx sdk.Context) {
+	_ = ctx.SetWidgetRenderer(statusBandWidgetKey, nil)
+}
+
+// RestoreStatusBand re-mounts `omp-status-band` after an inline sheet closes.
+func RestoreStatusBand(ctx sdk.Context) {
+	st := chromeSession(ctx)
+	if st == nil {
+		return
+	}
+	_ = ctx.SetWidgetRenderer(statusBandWidgetKey, func(width int) []string {
+		return RenderStatusBandWidget(ctx.UITheme(), st.snapshot(ctx), width)
+	})
+}
+
 // snapshot returns the cached StatusLineData merged with cheap in-process
 // FooterData reads (no host IPC calls per refresh).
 func (s *chromeState) snapshot(ctx sdk.Context) StatusLineData {

@@ -135,6 +135,38 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 		Description: "Show tools currently visible to the agent",
 		Handler:     m.handleToolsCommand,
 	})
+	e.RegisterCommand("hotkeys", sdk.CommandOptions{
+		Description: "Show keyboard shortcuts",
+		Handler:     m.handleHotkeysCommand,
+	})
+	e.RegisterCommand("debug", sdk.CommandOptions{
+		Description: "Open debug tools menu",
+		Handler:     m.handleDebugCommand,
+	})
+	e.RegisterCommand("changelog", sdk.CommandOptions{
+		Description: "Show recent changelog entries",
+		Handler:     m.handleChangelogCommand,
+	})
+	e.RegisterCommand("stats", sdk.CommandOptions{
+		Description: "Launch the local stats dashboard",
+		Handler:     m.handleStatsCommand,
+	})
+	e.RegisterCommand("model", sdk.CommandOptions{
+		Description: "Select model (opens Model Hub)",
+		Handler:     m.handleModelCommand,
+	})
+	e.RegisterCommand("resume", sdk.CommandOptions{
+		Description: "Resume a previous session",
+		Handler:     m.handleResumeCommand,
+	})
+	e.RegisterCommand("session", sdk.CommandOptions{
+		Description: "Show session info and stats",
+		Handler:     m.handleSessionCommand,
+	})
+	e.RegisterCommand("tree", sdk.CommandOptions{
+		Description: "Navigate session tree (switch to any previous point)",
+		Handler:     m.handleTreeCommand,
+	})
 	e.RegisterCommand("effort", sdk.CommandOptions{
 		Description: "Set reasoning effort (thinking level, intelligence) for this session; shift+tab cycles levels",
 		GetArgumentCompletions: staticSubcommandCompletions([]sdk.AutocompleteItem{

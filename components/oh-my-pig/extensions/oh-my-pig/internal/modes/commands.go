@@ -144,6 +144,12 @@ func (m *manager) handleContextCommand(ctx sdk.Context, _ string) error {
 		}); handled {
 			return nil
 		}
+		if autoBuf == 0 && window > 0 {
+			autoBuf = int(math.Round(float64(window) * 0.34))
+		}
+		ov := newContextOverlay(ctx.UITheme(), modelName, used, window, sysTokens, 0, 0, toolsTokens, 0, msgTokens, 0, 0, 0, 0, autoBuf)
+		_, err := showFullscreenOverlay(ctx, "Context", ov)
+		return err
 	}
 	usedPct := int(math.Round(float64(used) / float64(window) * 100))
 	type ctxItem struct {
@@ -331,6 +337,9 @@ func (m *manager) handleUsageCommand(ctx sdk.Context, args string) error {
 		}); handled {
 			return nil
 		}
+		ov := newUsageOverlay(ctx.UITheme(), provider, modelName, input, output, cacheRead, cacheWrite, turns, cost)
+		_, err := showFullscreenOverlay(ctx, "Usage", ov)
+		return err
 	}
 	lines := []string{
 		"Usage",
@@ -588,11 +597,12 @@ func (m *manager) handleEffortCommand(ctx sdk.Context, args string) error {
 	arg := strings.ToLower(strings.TrimSpace(args))
 	if arg == "" {
 		if ctx.HasUI() {
-			pickedVal, ok, err := ctx.Select("Select reasoning effort", supported)
+			cur, _ := ctx.GetThinkingLevel()
+			picked, ok, err := showThinkingLevelOverlay(ctx, supported, cur)
 			if err != nil || !ok {
 				return err
 			}
-			arg, _ = pickedVal.(string)
+			arg = picked
 		} else {
 			cur, _ := ctx.GetThinkingLevel()
 			if cur == "" {

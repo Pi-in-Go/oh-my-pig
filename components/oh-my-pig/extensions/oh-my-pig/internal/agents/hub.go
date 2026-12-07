@@ -684,6 +684,22 @@ func (rt *Runtime) handleAgentsCommand(ctx sdk.Context, args string) error {
 		return nil
 	}
 
+	if ctx.HasUI() {
+		cwd := ctx.Cwd()
+		res := DiscoverAgents(DiscoverOptions{Cwd: cwd})
+		pct100 := sdk.OverlayPercent(100)
+		_, err := ctx.Custom(newAgentsHubOverlay(ctx.UITheme(), res.Agents), sdk.RemoteOverlayOptions{
+			Overlay:        true,
+			WidthFraction:  1.0,
+			HeightFraction: 1.0,
+			OverlayOptions: &sdk.OverlayOptions{
+				Width:     pct100,
+				MaxHeight: pct100,
+				Anchor:    "center",
+			},
+		})
+		return err
+	}
 	snap := rt.BuildHubSnapshot(sessKey)
 	if snap.InspectableCount == 0 {
 		ctx.Notify("No subagents in this session.", "info")

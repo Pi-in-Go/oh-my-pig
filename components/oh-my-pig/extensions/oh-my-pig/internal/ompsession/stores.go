@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -152,14 +151,6 @@ func parseOwnerPID(raw string) (int, bool) {
 		return 0, false
 	}
 	return pid, true
-}
-
-func processAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // ── Prompt history store ──────────────────────────────────────────────────────

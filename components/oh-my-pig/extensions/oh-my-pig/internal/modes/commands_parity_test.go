@@ -85,8 +85,8 @@ func TestCommandsParity_SamplingAndScheduleAndMarketplace(t *testing.T) {
 
 	// /extensions, /setup, /security, /local, /trace
 	_, _ = h.callCommand("extensions", "")
-	if !strings.Contains(h.lastNotify(), "Extension Control Center") {
-		t.Fatalf("/extensions = %q", h.lastNotify())
+	if len(h.callsTo("ui.custom")) == 0 && !strings.Contains(h.lastNotify(), "Extension Control Center") {
+		t.Fatalf("/extensions did not open overlay or notify: %q", h.lastNotify())
 	}
 	_, _ = h.callCommand("setup", "")
 	if !strings.Contains(h.lastNotify(), "provider") {

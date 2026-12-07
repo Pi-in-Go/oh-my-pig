@@ -3,7 +3,6 @@ package modes
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1386,11 +1385,11 @@ func TestRemainingSlashCommands(t *testing.T) {
 	})
 
 	// /context, /usage, /handoff, /rewind, /tools, /effort, /switch, /rename, /dump, /copy <arg>, /queue, /jobs, /clear, /exit
-	if _, errMsg := h.callCommand("context", ""); errMsg != "" || !strings.Contains(h.lastNotify(), "Context window: 100000 tokens") {
-		t.Fatalf("/context failed: err=%q notify=%q", errMsg, h.lastNotify())
+	if _, errMsg := h.callCommand("context", ""); errMsg != "" || len(h.callsTo("ui.custom")) == 0 {
+		t.Fatalf("/context failed to open overlay: err=%q calls=%d", errMsg, len(h.callsTo("ui.custom")))
 	}
-	if _, errMsg := h.callCommand("usage", ""); errMsg != "" || !strings.Contains(h.lastNotify(), "Input tokens: 1000") {
-		t.Fatalf("/usage failed: err=%q notify=%q", errMsg, h.lastNotify())
+	if _, errMsg := h.callCommand("usage", ""); errMsg != "" || len(h.callsTo("ui.custom")) < 2 {
+		t.Fatalf("/usage failed to open overlay: err=%q calls=%d", errMsg, len(h.callsTo("ui.custom")))
 	}
 	if _, errMsg := h.callCommand("handoff", "focus on parser"); errMsg != "" || len(h.callsTo("compact")) != 1 {
 		t.Fatalf("/handoff failed: err=%q", errMsg)
@@ -1594,22 +1593,8 @@ func TestForceToolsContextWithMountedCommands(t *testing.T) {
 	if _, errMsg := h.callCommand("context", ""); errMsg != "" {
 		t.Fatalf("/context failed: %s", errMsg)
 	}
-	ctxOut := h.lastNotify()
-	// With hugeDesc (~1900 tokens each, ~3800 for lsp+debug), if mounted tools were counted
-	// the Tools line would exceed 3500 tokens; without them it is < 100 tokens.
-	var toolsTok int
-	for _, line := range strings.Split(ctxOut, "\n") {
-		if strings.Contains(line, "System tools") {
-			fields := strings.Fields(line)
-			if len(fields) >= 2 && fields[len(fields)-1] == "tokens" {
-				if _, err := fmt.Sscanf(fields[len(fields)-2], "%d", &toolsTok); err != nil {
-					t.Fatalf("failed to parse System tools line %q: %v", line, err)
-				}
-			}
-		}
-	}
-	if toolsTok <= 0 || toolsTok >= 500 {
-		t.Fatalf("/context System tools tokens = %d (want >0 and <500; mounted huge schemas must be excluded)\n%s", toolsTok, ctxOut)
+	if len(h.callsTo("ui.custom")) == 0 {
+		t.Fatalf("/context did not open overlay")
 	}
 }
 

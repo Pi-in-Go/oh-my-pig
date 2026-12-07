@@ -642,11 +642,17 @@ func DiscoverAgents(opts DiscoverOptions) DiscoveryResult {
 
 func findNearestDir(startDir, relSubdir, home string) string {
 	cur := filepath.Clean(startDir)
+	startClean := cur
 	absHome := ""
 	if home != "" {
 		absHome = filepath.Clean(home)
 	}
 	for {
+		// Never walk up from a child directory into $HOME and treat $HOME/<configDir>/agents
+		// as a project-level directory (when cwd == home explicitly, allow it).
+		if absHome != "" && cur == absHome && startClean != absHome {
+			break
+		}
 		candidate := filepath.Join(cur, relSubdir)
 		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
 			return candidate

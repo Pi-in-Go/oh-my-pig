@@ -261,7 +261,10 @@ func (m *manager) handleExtensionsCommand(ctx sdk.Context, _ string) error {
 	allTools, _ := ctx.GetAllTools()
 	activeTools, _ := ctx.GetActiveTools()
 	mcps, _ := ctx.GetMcpServers()
-
+	if ctx.HasUI() {
+		_, err := showFullscreenOverlay(ctx, "Extension Control Center", newExtensionsOverlay(ctx.UITheme(), cmds, allTools))
+		return err
+	}
 	extCmds := 0
 	skillCmds := 0
 	promptCmds := 0

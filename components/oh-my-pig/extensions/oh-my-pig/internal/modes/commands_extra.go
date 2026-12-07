@@ -200,6 +200,10 @@ func (m *manager) handleHubCommand(ctx sdk.Context, _ string) error {
 		return nil
 	}
 	snap := surface.GetAgentHubSnapshot()
+	if ctx.HasUI() {
+		_, err := showFullscreenOverlay(ctx, "Agent Hub", newAgentHubOverlay(ctx.UITheme(), snap))
+		return err
+	}
 	if len(snap.Agents) == 0 {
 		notifyInfo(ctx, "No subagents in this session.")
 		return nil
@@ -699,19 +703,23 @@ func readMCPConfig(path string) mcpConfigFile {
 func (m *manager) handleMCPCommand(ctx sdk.Context, args string) error {
 	trimmed := strings.TrimSpace(args)
 	fields := strings.Fields(trimmed)
-	verb := "list"
+	verb := ""
 	rest := ""
 	if len(fields) > 0 {
 		verb = strings.ToLower(fields[0])
 		rest = strings.TrimSpace(strings.TrimPrefix(trimmed, fields[0]))
 	}
+	if verb == "" || verb == "help" || verb == "-h" || verb == "--help" {
+		if ctx.HasUI() {
+			_, err := showInlineSheet(ctx, "MCP Server Management", newMCPHelpOverlay(ctx.UITheme()))
+			return err
+		}
+		notifyInfo(ctx, mcpUsage)
+		return nil
+	}
 	projPath, userPath := mcpConfigPaths(ctx)
 
 	switch verb {
-	case "help", "-h", "--help":
-		notifyInfo(ctx, mcpUsage)
-		return nil
-
 	case "list":
 		proj := readMCPConfig(projPath)
 		user := readMCPConfig(userPath)
@@ -908,7 +916,7 @@ func parseMCPAddArgs(rest string) (name, scope, urlStr string, cmdArgs []string,
 func (m *manager) handleGitCommand(ctx sdk.Context, args string) error {
 	rev := strings.TrimSpace(args)
 	if rev == "" && ctx.HasUI() {
-		return m.runGitInteractiveUI(ctx)
+		return m.showGitOverlay(ctx)
 	}
 	var cmdArgs []string
 	if rev != "" {

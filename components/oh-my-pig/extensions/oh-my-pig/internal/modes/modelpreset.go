@@ -133,8 +133,12 @@ func (m *manager) handleModelPresetCommand(ctx sdk.Context, args string) error {
 			notifyInfo(ctx, noPresetsMessage)
 			return nil
 		}
-		pickedVal, ok, err := ctx.Select("Switch to model preset", names)
-		if err != nil || !ok {
+		items := make([]pickerItemSpec, len(names))
+		for i, n := range names {
+			items[i] = pickerItemSpec{id: n, label: n}
+		}
+		pickedVal, err := showInlineSheet(ctx, "Switch to model preset", newSelectSheetOverlay(ctx.UITheme(), "Switch to model preset", items, 0, 32, 10, "⏎ select · ⎋ cancel", true))
+		if err != nil {
 			return nil
 		}
 		if picked, ok := pickedVal.(string); ok && picked != "" {

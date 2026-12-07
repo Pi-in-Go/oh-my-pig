@@ -63,7 +63,7 @@ func WrapProvider(base *sdk.AutocompleteProvider, state *LiveStateProvider) *sdk
 		return nil
 	}
 	triggers := append([]string(nil), base.TriggerCharacters...)
-	for _, ch := range []string{":", "^"} {
+	for _, ch := range []string{":", "^", "#"} {
 		found := false
 		for _, existing := range triggers {
 			if existing == ch {
@@ -120,6 +120,11 @@ func WrapProvider(base *sdk.AutocompleteProvider, state *LiveStateProvider) *sdk
 					if s := modelMentionSuggestions(ctx, q, pfx); s != nil {
 						return s, nil
 					}
+				}
+			}
+			if pfx, query, ok := matchPromptActionPrefix(lines, cursorLine, cursorCol); ok {
+				if s := promptActionSuggestions(query, pfx); s != nil {
+					return s, nil
 				}
 			}
 			return base.GetSuggestions(ctx, lines, cursorLine, cursorCol, force)
@@ -194,6 +199,9 @@ func WrapProvider(base *sdk.AutocompleteProvider, state *LiveStateProvider) *sdk
 				strings.HasPrefix(item.Value, "ssh://") || strings.HasPrefix(item.Value, "@s:") {
 				return applyInlinePrefixCompletion(lines, cursorLine, cursorCol, item.Value, prefix), nil
 			}
+		}
+		if strings.HasPrefix(prefix, "#") {
+			return applyPromptActionCompletion(ctx, lines, cursorLine, cursorCol, item, prefix), nil
 		}
 		if strings.HasPrefix(prefix, ":") || strings.HasPrefix(prefix, "^") {
 			return applyInlinePrefixCompletion(lines, cursorLine, cursorCol, item.Value, prefix), nil

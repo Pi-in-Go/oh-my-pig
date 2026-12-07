@@ -1034,7 +1034,7 @@ func (m *manager) handleGoalCommand(ctx sdk.Context, args string) error {
 		notifyWarn(ctx, "Usage: /goal <objective> | set | show | pause | resume | drop | budget <N|off>")
 		return nil
 	}
-	obj, ok, err := promptGoalEditor(ctx, "Goal objective", "")
+	obj, ok, err := showGoalInputOverlay(ctx, "Goal objective", "")
 	if err != nil || !ok {
 		return err
 	}
