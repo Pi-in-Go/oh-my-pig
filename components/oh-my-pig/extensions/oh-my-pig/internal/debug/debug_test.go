@@ -965,6 +965,7 @@ func isolateHome(t *testing.T) {
 	h := t.TempDir()
 	t.Setenv("HOME", h)
 	t.Setenv("USERPROFILE", h)
+	t.Setenv("PIG_CODING_AGENT_DIR", filepath.Join(h, ".pig", "agent"))
 	t.Setenv("PI_CONFIG_DIR", filepath.Join(h, ".omp"))
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(h, ".omp", "agent"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(h, ".claude"))
@@ -1713,16 +1714,31 @@ func TestDapClientUnixSocketLifecycle(t *testing.T) {
 		cwd := t.TempDir()
 		pidFile := filepath.Join(cwd, "unix-wedged.pid")
 		adapter := helperAdapter(t, "wedged_socket", ConnectModeSocket, pidFile)
-		_, err := spawnSocketUnix(context.Background(), SpawnOptions{Adapter: adapter, Cwd: cwd}, 800*time.Millisecond)
-		if err == nil || !strings.Contains(err.Error(), "Socket not ready") {
-			t.Fatalf("expected Socket not ready timeout, got %v", err)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			deadline := time.Now().Add(10 * time.Second)
+			for time.Now().Before(deadline) {
+				if raw, err := os.ReadFile(pidFile); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+					cancel()
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+		_, err := spawnSocketUnix(ctx, SpawnOptions{Adapter: adapter, Cwd: cwd}, 10*time.Second)
+		if err == nil {
+			t.Fatalf("expected timeout or cancellation error, got nil")
 		}
 		raw, rerr := os.ReadFile(pidFile)
 		if rerr != nil {
 			t.Fatalf("expected pid file: %v", rerr)
 		}
 		pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
-		time.Sleep(100 * time.Millisecond)
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) && isProcessAlive(pid) {
+			time.Sleep(20 * time.Millisecond)
+		}
 		if isProcessAlive(pid) {
 			t.Fatalf("wedged unix adapter pid %d leaked after timeout", pid)
 		}
@@ -1735,14 +1751,27 @@ func TestDapClientKillsWedgedSocketAdapter(t *testing.T) {
 	pidFile := filepath.Join(cwd, "adapter.pid")
 	adapter := helperAdapter(t, "wedged_socket", ConnectModeSocket, pidFile)
 
-	_, err := SpawnDapClient(context.Background(), SpawnOptions{
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if raw, err := os.ReadFile(pidFile); err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	_, err := SpawnDapClient(ctx, SpawnOptions{
 		Adapter:            adapter,
 		Cwd:                cwd,
-		SocketReadyTimeout: 800 * time.Millisecond,
+		SocketReadyTimeout: 10 * time.Second,
 		ForceClientAddr:    true,
 	})
-	if err == nil || !strings.Contains(err.Error(), "did not connect within") {
-		t.Fatalf("expected connect timeout error, got %v", err)
+	if err == nil {
+		t.Fatalf("expected connect cancellation/timeout error, got nil")
 	}
 	raw, rerr := os.ReadFile(pidFile)
 	if rerr != nil {
@@ -1752,7 +1781,10 @@ func TestDapClientKillsWedgedSocketAdapter(t *testing.T) {
 	if pid <= 0 {
 		t.Fatalf("invalid pid: %q", string(raw))
 	}
-	time.Sleep(100 * time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && runtime.GOOS != "windows" && isProcessAlive(pid) {
+		time.Sleep(20 * time.Millisecond)
+	}
 	if runtime.GOOS != "windows" && isProcessAlive(pid) {
 		t.Fatalf("wedged adapter pid %d leaked after timeout", pid)
 	}

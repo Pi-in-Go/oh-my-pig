@@ -36,6 +36,7 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/pause"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/prediction"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/prompt"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/providerwire"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ratchet"
@@ -58,6 +59,7 @@ import (
 
 // registrars are the areas of the extension, in registration order.
 var registrars = []func(*sdk.Extension){
+	projecttrust.Register,
 	settings.Register,
 	ompdropin.Register,
 	secrets.Register,

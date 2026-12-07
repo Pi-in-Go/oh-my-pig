@@ -168,7 +168,7 @@ func (rt *Runtime) refreshTaskToolIfChanged(ctx sdk.Context, sessKey string, cfg
 	rt.taskToolSigs[sessKey] = sig
 	rt.mu.Unlock()
 
-	disc := rt.discover(ctx.Cwd())
+	disc := rt.discover(ctx, ctx.Cwd())
 	if len(disc.Agents) > 0 {
 		ctx.RegisterTool(intent.ToolForContext(ctx, schemaorder.Apply(taskToolDef(rt, cfg, disc.Agents, spawns))))
 	}

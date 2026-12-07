@@ -39,6 +39,7 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/pause"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/prediction"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/prompt"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/providerwire"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ratchet"
@@ -208,8 +209,8 @@ func wireSettings() {
 	prompt.Skillful = func(ctx sdk.Context) bool {
 		return settings.Enabled(ctx, "skillful", true)
 	}
-	prompt.ExtraSkills = func(_ sdk.Context, cwd string) []prompt.SkillEntry {
-		res := ompdropin.Discover(ompdropin.DiscoverOptions{Cwd: cwd})
+	prompt.ExtraSkills = func(ctx sdk.Context, cwd string) []prompt.SkillEntry {
+		res := ompdropin.Discover(ompdropin.DiscoverOptions{Cwd: cwd, ProjectTrusted: projecttrust.IsTrusted(ctx)})
 		if res.Disabled || len(res.Skills) == 0 {
 			return nil
 		}
@@ -229,7 +230,7 @@ func wireSettings() {
 			defer func() { _ = recover() }()
 			cwd = ctx.Cwd()
 		}()
-		res := ompdropin.Discover(ompdropin.DiscoverOptions{Cwd: cwd})
+		res := ompdropin.Discover(ompdropin.DiscoverOptions{Cwd: cwd, ProjectTrusted: projecttrust.IsTrusted(ctx)})
 		if res.Disabled || len(res.Skills) == 0 {
 			return nil
 		}
@@ -412,19 +413,7 @@ func wireSettings() {
 		agents.DefaultRuntime().Registry.UnregisterChildSession(childSessionID)
 	}
 	advisor.AgentDirForContext = settings.AgentDirForContext
-	advisor.IsProjectTrusted = func(ctx sdk.Context) (trusted bool) {
-		var zero sdk.Context
-		if ctx == zero {
-			return false
-		}
-		defer func() {
-			if recover() != nil {
-				trusted = false
-			}
-		}()
-		v, err := ctx.IsProjectTrusted()
-		return err == nil && v
-	}
+	advisor.IsProjectTrusted = projecttrust.IsTrusted
 	agents.ClassifyAutoThinking = func(goCtx context.Context, sdkCtx sdk.Context, targetModel map[string]any, solutionSpace, assignment, maxEffort string) (string, bool) {
 		lvl, err := autothinking.ClassifyDifficulty(goCtx, sdkCtx, autothinking.Input{
 			Request:       assignment,
@@ -789,7 +778,7 @@ func wireSlashUI() {
 				defer func() { _ = recover() }()
 				cwd = ctx.Cwd()
 			}()
-			if res := ompdropin.Discover(ompdropin.DiscoverOptions{Cwd: cwd}); !res.Disabled {
+			if res := ompdropin.Discover(ompdropin.DiscoverOptions{Cwd: cwd, ProjectTrusted: projecttrust.IsTrusted(ctx)}); !res.Disabled {
 				for _, sk := range res.Skills {
 					if sk.Name != "" {
 						seenByName[sk.Name] = true

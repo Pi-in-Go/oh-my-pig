@@ -353,7 +353,7 @@ func TestAutoloadSkillsParsedAndPassedToChildSession(t *testing.T) {
 	if err := os.WriteFile(agentFile, []byte(agentContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	disc := DiscoverAgents(DiscoverOptions{Cwd: cwd, ConfigDirName: ".omp", Home: cwd})
+	disc := DiscoverAgents(DiscoverOptions{Cwd: cwd, ConfigDirName: ".omp", Home: cwd, ProjectTrusted: true})
 	ag, ok := GetAgent(disc.Agents, "specialist")
 	if !ok {
 		t.Fatalf("expected discovered agent 'specialist'")

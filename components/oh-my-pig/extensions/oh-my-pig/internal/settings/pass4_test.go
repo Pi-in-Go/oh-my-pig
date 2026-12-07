@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -172,6 +173,13 @@ func TestSessionReloadAndResumeReuseSameSessionID(t *testing.T) {
 	cwd := filepath.Join(tmp, "proj")
 	_ = os.MkdirAll(filepath.Join(cwd, ".pig"), 0o755)
 	_ = os.WriteFile(filepath.Join(cwd, ".pig", "config.yml"), []byte("theme:\n  dark: fromproject\n"), 0o600)
+	realCwd := cwd
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		realCwd = resolved
+	}
+	_ = os.MkdirAll(filepath.Join(tmp, "agent"), 0o755)
+	trustRaw, _ := json.Marshal(map[string]bool{realCwd: true})
+	_ = os.WriteFile(filepath.Join(tmp, "agent", "trust.json"), trustRaw, 0o600)
 
 	var (
 		mu     sync.Mutex

@@ -549,6 +549,7 @@ func TestDiscoverOpenSSHConfigAndShadowing(t *testing.T) {
 		Cwd:                 cwd,
 		Home:                home,
 		DisableSystemConfig: true,
+		ProjectTrusted:      true,
 	})
 	byName := map[string]Host{}
 	for _, h := range merged {
@@ -634,7 +635,7 @@ func TestProtocolAuthorityAndHostIndex(t *testing.T) {
 
 	mgr := NewManager()
 	mgr.DisableDiskCache = true
-	mgr.ConfigOpts = &ConfigOptions{Home: home, Cwd: cwd, DisableSystemConfig: true}
+	mgr.ConfigOpts = &ConfigOptions{Home: home, Cwd: cwd, DisableSystemConfig: true, ProjectTrusted: true}
 	h := &Handler{Manager: mgr}
 
 	// Bare ssh:// lists configured hosts.
@@ -679,41 +680,42 @@ func TestProtocolAuthorityAndHostIndex(t *testing.T) {
 	}
 
 	// Target resolution cases.
-	if _, err := h.resolveTarget(mustParseURL(t, "ssh://user@icaro:22/x"), cwd); err == nil || !strings.Contains(err.Error(), "user/port overrides") {
+	uc := urls.Context{Cwd: cwd}
+	if _, err := h.resolveTarget(mustParseURL(t, "ssh://user@icaro:22/x"), uc); err == nil || !strings.Contains(err.Error(), "user/port overrides") {
 		t.Errorf("expected override rejection on pinned host, got %v", err)
 	}
-	if _, err := h.resolveTarget(mustParseURL(t, "ssh://bob@alice%40prod/tmp/x"), cwd); err == nil || !strings.Contains(err.Error(), "user/port overrides") {
+	if _, err := h.resolveTarget(mustParseURL(t, "ssh://bob@alice%40prod/tmp/x"), uc); err == nil || !strings.Contains(err.Error(), "user/port overrides") {
 		t.Errorf("expected override rejection on encoded pinned alias, got %v", err)
 	}
-	if _, err := h.resolveTarget(mustParseURL(t, "ssh://alice%40prod:22/tmp/x"), cwd); err == nil || !strings.Contains(err.Error(), "user/port overrides") {
+	if _, err := h.resolveTarget(mustParseURL(t, "ssh://alice%40prod:22/tmp/x"), uc); err == nil || !strings.Contains(err.Error(), "user/port overrides") {
 		t.Errorf("expected port override rejection on encoded pinned alias, got %v", err)
 	}
 
 	// Plain ~/.ssh/config alias passes user/port overrides through.
-	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://root@plainalias:2222/x"), cwd); err != nil || tgt.Host != "plainalias" || tgt.Username != "root" || tgt.Port != 2222 || tgt.Name != "root@plainalias:2222" {
+	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://root@plainalias:2222/x"), uc); err != nil || tgt.Host != "plainalias" || tgt.Username != "root" || tgt.Port != 2222 || tgt.Name != "root@plainalias:2222" {
 		t.Errorf("plain alias override = (%+v, %v)", tgt, err)
 	}
 
 	// Encoded reserved-char aliases resolve to their configured target.
-	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://alice%40prod/etc/hostname"), cwd); err != nil || tgt.Host != "10.0.0.9" || tgt.Username != "alice" || tgt.Name != "alice@prod" {
+	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://alice%40prod/etc/hostname"), uc); err != nil || tgt.Host != "10.0.0.9" || tgt.Username != "alice" || tgt.Name != "alice@prod" {
 		t.Errorf("encoded alice@prod = (%+v, %v)", tgt, err)
 	}
 	// Literal alice@prod is opaque user=alice host=prod (not the encoded alias).
-	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://alice@prod/etc/hostname"), cwd); err != nil || tgt.Host != "prod" || tgt.Username != "alice" {
+	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://alice@prod/etc/hostname"), uc); err != nil || tgt.Host != "prod" || tgt.Username != "alice" {
 		t.Errorf("literal alice@prod = (%+v, %v)", tgt, err)
 	}
-	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://%5Bprod%3A2222%5D/etc/hostname"), cwd); err != nil || tgt.Host != "prod.internal" {
+	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://%5Bprod%3A2222%5D/etc/hostname"), uc); err != nil || tgt.Host != "prod.internal" {
 		t.Errorf("encoded bracketed alias = (%+v, %v)", tgt, err)
 	}
-	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://prod%3A/etc/hostname"), cwd); err != nil || tgt.Host != "prod.internal" {
+	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://prod%3A/etc/hostname"), uc); err != nil || tgt.Host != "prod.internal" {
 		t.Errorf("encoded colon alias = (%+v, %v)", tgt, err)
 	}
 	// IPv6 literal brackets stripped.
-	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://[::1]/etc/hostname"), cwd); err != nil || tgt.Host != "::1" {
+	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://[::1]/etc/hostname"), uc); err != nil || tgt.Host != "::1" {
 		t.Errorf("IPv6 literal = (%+v, %v)", tgt, err)
 	}
 	// Percent-encoded user and host on opaque override.
-	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://user%40corp@prod%2Dblue/etc/hostname"), cwd); err != nil || tgt.Username != "user@corp" || tgt.Host != "prod-blue" || tgt.Name != "user@corp@prod-blue" {
+	if tgt, err := h.resolveTarget(mustParseURL(t, "ssh://user%40corp@prod%2Dblue/etc/hostname"), uc); err != nil || tgt.Username != "user@corp" || tgt.Host != "prod-blue" || tgt.Name != "user@corp@prod-blue" {
 		t.Errorf("encoded override = (%+v, %v)", tgt, err)
 	}
 
@@ -740,7 +742,7 @@ func TestProtocolAuthorityAndHostIndex(t *testing.T) {
 		{"ssh://user%ZZ@prod/etc/hosts", "percent-escape"},
 	}
 	for _, tc := range badAuths {
-		_, err := h.resolveTarget(mustParseURL(t, tc.raw), cwd)
+		_, err := h.resolveTarget(mustParseURL(t, tc.raw), uc)
 		if err == nil || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.want)) {
 			t.Errorf("resolveTarget(%q) err = %v, want substring %q", tc.raw, err, tc.want)
 		}
@@ -1266,7 +1268,7 @@ func TestEdgeCases_HomePathsContentTypeBOMAndJSONOrder(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cwd, "ssh.json"), []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	hosts, warns := DiscoverHosts(ConfigOptions{Cwd: cwd, Home: home, DisableSystemConfig: true, Providers: []string{"ssh-json"}})
+	hosts, warns := DiscoverHosts(ConfigOptions{Cwd: cwd, Home: home, DisableSystemConfig: true, Providers: []string{"ssh-json"}, ProjectTrusted: true})
 	if len(hosts) != 2 || hosts[0].Name != "zeta" || hosts[1].Name != "alpha" {
 		t.Errorf("expected preserved order [zeta alpha] skipping bad entry, got %+v (warns=%v)", hosts, warns)
 	}

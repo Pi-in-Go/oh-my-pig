@@ -54,6 +54,13 @@ func PreviewSkillDescription(description string) string {
 // expands @-imports, and deduplicates contained files.
 // upstream: packages/coding-agent/src/discovery/helpers.ts:721-777, builtin.ts:942-973, system-prompt.ts:349-383
 func DiscoverContextFiles(cwd, agentDir, home string) []ContextFile {
+	return DiscoverContextFilesWithTrust(cwd, agentDir, home, false)
+}
+
+// DiscoverContextFilesWithTrust behaves like DiscoverContextFiles, restricting
+// project instruction file @path imports to the project root unless
+// projectTrusted is true.
+func DiscoverContextFilesWithTrust(cwd, agentDir, home string, projectTrusted bool) []ContextFile {
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
@@ -65,11 +72,19 @@ func DiscoverContextFiles(cwd, agentDir, home string) []ContextFile {
 	if cwd != "" {
 		absCwd, _ = filepath.Abs(cwd)
 	}
+	projectRoot := ""
+	if absCwd != "" {
+		if repoRoot := findGitRoot(absCwd); repoRoot != "" {
+			projectRoot = repoRoot
+		} else {
+			projectRoot = absCwd
+		}
+	}
 
 	var files []ContextFile
 	seenPaths := map[string]bool{}
 
-	addFile := func(path string, depth int, hasDepth bool) {
+	addFile := func(path string, depth int, hasDepth bool, containRoot string) {
 		key := pathKey(path)
 		if seenPaths[key] {
 			return
@@ -87,7 +102,7 @@ func DiscoverContextFiles(cwd, agentDir, home string) []ContextFile {
 			return
 		}
 		seenPaths[key] = true
-		expanded := ExpandAtImports(content, path, absHome)
+		expanded := ExpandAtImportsWithRoot(content, path, absHome, containRoot)
 		files = append(files, ContextFile{
 			Path:     path,
 			Content:  expanded,
@@ -101,12 +116,11 @@ func DiscoverContextFiles(cwd, agentDir, home string) []ContextFile {
 		for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
 			candidate := filepath.Join(agentDir, name)
 			if isRegularNonEmpty(candidate) {
-				addFile(candidate, 0, false)
+				addFile(candidate, 0, false, "")
 				break
 			}
 		}
 	}
-
 	if absCwd == "" {
 		return DedupeContainedContextFiles(files)
 	}
@@ -150,7 +164,11 @@ func DiscoverContextFiles(cwd, agentDir, home string) []ContextFile {
 				for _, name := range []string{"AGENTS.override.md", "AGENTS.md", "CLAUDE.md"} {
 					candidate := filepath.Join(cur, name)
 					if isRegularNonEmpty(candidate) {
-						addFile(candidate, depth, true)
+						containRoot := ""
+						if !projectTrusted {
+							containRoot = projectRoot
+						}
+						addFile(candidate, depth, true, containRoot)
 						break
 					}
 				}

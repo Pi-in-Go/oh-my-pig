@@ -16,6 +16,7 @@ import (
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/gate"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/jobs"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/settings"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
 )
@@ -681,12 +682,12 @@ func (rt *Runtime) sessionContextFor(sessionID string, fallback sdk.Context) sdk
 	return fallback
 }
 
-func (rt *Runtime) discover(cwd string) DiscoveryResult {
+func (rt *Runtime) discover(ctx sdk.Context, cwd string) DiscoveryResult {
 	fn := rt.DiscoverFn
 	if fn == nil {
 		fn = DiscoverAgents
 	}
-	return fn(DiscoverOptions{Cwd: cwd})
+	return fn(DiscoverOptions{Cwd: cwd, ProjectTrusted: projecttrust.IsTrusted(ctx)})
 }
 
 // resolveSessionID extracts the PiG session ID from ctx, returning "" if unavailable.
@@ -1582,7 +1583,7 @@ func (rt *Runtime) ExecuteTask(ctx sdk.Context, rawParams map[string]any) (sdk.T
 	sessKey := rt.sessionKey(ctx)
 	longLivedCtx := rt.sessionContextFor(sessKey, ctx)
 	jobs.BindSessionIfMissing(sessKey, longLivedCtx)
-	disc := rt.discover(cwd)
+	disc := rt.discover(ctx, cwd)
 	planMode := gate.PlanActive(ctx)
 	taskDepth := rt.Registry.TaskDepthFor(sessKey)
 	effMaxDepth := EffectiveMaxRecursionDepth(cfg.MaxRecursionDepth)
@@ -2501,7 +2502,7 @@ func SpawnDetached(ctx sdk.Context, req DetachedSpawnRequest) (jobID, agentID st
 	if agentType == "" {
 		agentType = DefaultSpawnAgent
 	}
-	disc := rt.discover(cwd)
+	disc := rt.discover(ctx, cwd)
 	ag, ok := GetAgent(disc.Agents, agentType)
 	if !ok {
 		return "", "", fmt.Errorf("unknown agent %q", agentType)
@@ -2678,7 +2679,7 @@ func RunInWorktree(goCtx context.Context, sdkCtx sdk.Context, req WorktreeRunReq
 	if cwd == "" {
 		return WorktreeRunResult{}, fmt.Errorf("worktree directory is required")
 	}
-	disc := rt.discover(cwd)
+	disc := rt.discover(sdkCtx, cwd)
 	ag, ok := GetAgent(disc.Agents, DefaultSpawnAgent)
 	if !ok {
 		return WorktreeRunResult{}, fmt.Errorf("default task agent unavailable")

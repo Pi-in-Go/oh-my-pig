@@ -26,6 +26,7 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/intent"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/jobs"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lifecycle"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/schemaorder"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
 )
@@ -2195,17 +2196,7 @@ func sessionKeyFromContext(ctx sdk.Context) string {
 	return "default"
 }
 
-// shellProjectTrusted checks ctx.IsProjectTrusted fail-closed (matches lsp/debug trust gating).
-func shellProjectTrusted(ctx sdk.Context) (trusted bool) {
-	var zero sdk.Context
-	if ctx == zero {
-		return false
-	}
-	defer func() {
-		if recover() != nil {
-			trusted = false
-		}
-	}()
-	ok, err := ctx.IsProjectTrusted()
-	return err == nil && ok
+// shellProjectTrusted checks explicit project trust fail-closed (matches lsp/debug trust gating).
+func shellProjectTrusted(ctx sdk.Context) bool {
+	return projecttrust.IsTrusted(ctx)
 }

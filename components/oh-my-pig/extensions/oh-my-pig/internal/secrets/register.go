@@ -5,6 +5,7 @@ import (
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ansi"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lifecycle"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -168,6 +169,7 @@ func (m *manager) cleanupSession(sessionID string) {
 func (m *manager) ensureSession(ctx sdk.Context) *sessionState {
 	sid := sessionIDOf(ctx)
 	mode := resolveMode(ctx)
+	trusted := projecttrust.IsTrusted(ctx)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -175,12 +177,12 @@ func (m *manager) ensureSession(ctx sdk.Context) *sessionState {
 	if ok && st.mode == mode {
 		return st
 	}
-	st = buildSessionState(cwdOf(ctx), AgentDir(), mode, st)
+	st = buildSessionState(cwdOf(ctx), AgentDir(), mode, trusted, st)
 	m.sessions[sid] = st
 	return st
 }
 
-func buildSessionState(cwd, agentDir string, mode SecretsMode, prev *sessionState) *sessionState {
+func buildSessionState(cwd, agentDir string, mode SecretsMode, projectTrusted bool, prev *sessionState) *sessionState {
 	st := &sessionState{mode: mode}
 	fallbackDir := ompFallbackAgentDir()
 	if filepath.Clean(fallbackDir) == filepath.Clean(agentDir) {
@@ -201,7 +203,7 @@ func buildSessionState(cwd, agentDir string, mode SecretsMode, prev *sessionStat
 		if fallbackDir != "" {
 			rules = append(rules, parseSecretsYMLFile(filepath.Join(fallbackDir, "secrets.yml"))...)
 		}
-		rules = append(rules, LoadSecretsYML(cwd, agentDir)...)
+		rules = append(rules, LoadSecretsYMLWithTrust(cwd, agentDir, projectTrusted)...)
 		rules = append(rules, ScanEnvSecrets(nil)...)
 		useBuiltins = true
 	}

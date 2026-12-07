@@ -11,6 +11,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/jobs"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/surface"
 )
 
@@ -686,7 +687,7 @@ func (rt *Runtime) handleAgentsCommand(ctx sdk.Context, args string) error {
 
 	if ctx.HasUI() {
 		cwd := ctx.Cwd()
-		res := DiscoverAgents(DiscoverOptions{Cwd: cwd})
+		res := DiscoverAgents(DiscoverOptions{Cwd: cwd, ProjectTrusted: projecttrust.IsTrusted(ctx)})
 		ov := newAgentsHubOverlay(ctx.UITheme(), res.Agents)
 		ov.heightFn = func() int { return ctx.Height() }
 		pct100 := sdk.OverlayPercent(100)

@@ -138,10 +138,11 @@ func TestDiscoverAgentsPrecedenceAndSkipsClaude(t *testing.T) {
 	}
 
 	res := DiscoverAgents(DiscoverOptions{
-		Cwd:           sub,
-		Home:          home,
-		AgentDir:      filepath.Join(home, ".pig", "agent"),
-		ConfigDirName: ".pig",
+		Cwd:            sub,
+		Home:           home,
+		AgentDir:       filepath.Join(home, ".pig", "agent"),
+		ConfigDirName:  ".pig",
+		ProjectTrusted: true,
 	})
 
 	if res.ProjectAgentsDir != pigProjDir {

@@ -851,6 +851,7 @@ func TestSDKHostRegistrationAndShutdownHook(t *testing.T) {
 
 	stateJSON, _ := json.Marshal(map[string]any{"hasUI": false})
 	settingsJSON, _ := json.Marshal(map[string]any{"lsp": map[string]any{"enabled": true, "lazy": true}})
+	trustTestProject(t, dir)
 	writeFrame(map[string]any{
 		"type": "ready",
 		"ready": map[string]any{
@@ -1101,6 +1102,7 @@ func TestMountedCodemodeExposureAndSessionHashlineStore(t *testing.T) {
 		return active[toolName]
 	}
 
+	trustTestProject(t, dir)
 	stateJSON, _ := json.Marshal(map[string]any{"hasUI": false, "session": map[string]any{"sessionId": sessID}})
 	settingsJSON, _ := json.Marshal(map[string]any{"lsp": map[string]any{"enabled": true, "lazy": true}})
 	writeFrame(map[string]any{
@@ -1390,6 +1392,7 @@ func TestServerApplyEditGatedWithLiveContextAndRefusedWithoutContext(t *testing.
 	}
 	_ = readFrame() // register
 
+	trustTestProject(t, dir)
 	stateJSON, _ := json.Marshal(map[string]any{"hasUI": false, "session": map[string]any{"sessionId": sessID}})
 	settingsJSON, _ := json.Marshal(map[string]any{"lsp": map[string]any{"enabled": true, "lazy": true}})
 	writeFrame(map[string]any{
@@ -1559,6 +1562,7 @@ func TestFusedMutationQueueRunsExactlyOnce(t *testing.T) {
 	}
 	_ = readFrame() // register
 
+	trustTestProject(t, dir)
 	stateJSON, _ := json.Marshal(map[string]any{"hasUI": false, "session": map[string]any{"sessionId": sessID}})
 	settingsJSON, _ := json.Marshal(map[string]any{"lsp": map[string]any{"enabled": true, "lazy": true}})
 	writeFrame(map[string]any{
@@ -1951,5 +1955,23 @@ func TestUnresolvedSessionOwnsServerAndBoundedSessionShutdown(t *testing.T) {
 	pid3, _ := strconv.Atoi(strings.TrimSpace(string(pidBytes3)))
 	if pid3 > 0 && isProcessAlive(pid3) {
 		t.Fatalf("wedged server PID %d still alive after ReleaseSession", pid3)
+	}
+}
+
+func trustTestProject(t *testing.T, cwd string) {
+	t.Helper()
+	agentDir := t.TempDir()
+	t.Setenv("PIG_CODING_AGENT_DIR", agentDir)
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	realCwd := cwd
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		realCwd = resolved
+	}
+	raw, err := json.Marshal(map[string]bool{realCwd: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "trust.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

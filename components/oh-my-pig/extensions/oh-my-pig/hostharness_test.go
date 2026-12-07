@@ -118,6 +118,7 @@ func startFakeHost(t *testing.T, ext *sdk.Extension, opts fakeHostOptions) *fake
 		t.Setenv("USERPROFILE", fakeHome)
 		t.Setenv("PIG_HOME", filepath.Join(fakeHome, ".pig"))
 		t.Setenv("PIG_CODING_AGENT_DIR", filepath.Join(fakeHome, ".pig", "agent"))
+		t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(fakeHome, ".pig", "agent"))
 	}
 	cwd := opts.Cwd
 	if cwd == "" {

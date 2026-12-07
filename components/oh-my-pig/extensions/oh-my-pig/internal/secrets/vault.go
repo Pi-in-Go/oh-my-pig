@@ -371,11 +371,22 @@ func (v *Vault) Rename(oldID, newID string) error {
 
 // LoadSecretsYML merges `<agentDir>/secrets.yml` and `<cwd>/.omp/secrets.yml`,
 // with project entries overriding user entries by `content`.
+// Callers with a session context should use LoadSecretsYMLWithTrust so untrusted
+// projects cannot load `<cwd>/.omp/secrets.yml`.
 // Supports minimal YAML sequence-of-mappings format used by omp's secrets.yml.
 // upstream: packages/coding-agent/src/secrets/index.ts:95-122 (`xXe`)
 func LoadSecretsYML(cwd, agentDir string) []Rule {
+	return LoadSecretsYMLWithTrust(cwd, agentDir, true)
+}
+
+// LoadSecretsYMLWithTrust loads `<agentDir>/secrets.yml` and, only when
+// projectTrusted is true, merges `<cwd>/.omp/secrets.yml` on top.
+func LoadSecretsYMLWithTrust(cwd, agentDir string, projectTrusted bool) []Rule {
 	userRules := parseSecretsYMLFile(filepath.Join(agentDir, "secrets.yml"))
-	projRules := parseSecretsYMLFile(filepath.Join(cwd, ".omp", "secrets.yml"))
+	var projRules []Rule
+	if projectTrusted && cwd != "" {
+		projRules = parseSecretsYMLFile(filepath.Join(cwd, ".omp", "secrets.yml"))
+	}
 	if len(userRules) == 0 {
 		return projRules
 	}

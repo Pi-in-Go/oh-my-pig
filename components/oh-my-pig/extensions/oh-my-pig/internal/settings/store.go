@@ -31,6 +31,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 )
 
 // Provenance identifies the settings layer supplying an effective value.
@@ -2648,19 +2649,7 @@ func refreshSessionTrust(ctx sdk.Context) {
 	}
 }
 func safeIsProjectTrustedWithErr(ctx sdk.Context) (bool, error) {
-	var (
-		trusted bool
-		err     error
-	)
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				err = fmt.Errorf("context inactive: %v", r)
-			}
-		}()
-		trusted, err = ctx.IsProjectTrusted()
-	}()
-	return trusted, err
+	return projecttrust.Refresh(ctx)
 }
 func notifySessionOnce(ctx sdk.Context, entry *sessionState, msg string) {
 	if msg == "" {
@@ -2759,14 +2748,7 @@ func safeSessionID(ctx sdk.Context) string {
 }
 
 func safeIsProjectTrusted(ctx sdk.Context) bool {
-	var trusted bool
-	func() {
-		defer func() { _ = recover() }()
-		if v, err := ctx.IsProjectTrusted(); err == nil {
-			trusted = v
-		}
-	}()
-	return trusted
+	return projecttrust.IsTrusted(ctx)
 }
 
 func safeNotify(ctx sdk.Context, message, level string) {

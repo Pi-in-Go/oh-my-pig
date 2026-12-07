@@ -17,6 +17,7 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/gate"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/intent"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lifecycle"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/schemaorder"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/toolcmd"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
@@ -559,8 +560,7 @@ func toolErr(err error) error {
 // isProjectTrusted queries PiG's project trust gate. Any error or false result
 // is treated as untrusted (fail closed).
 func isProjectTrusted(ctx sdk.Context) bool {
-	trusted, err := ctx.IsProjectTrusted()
-	return err == nil && trusted
+	return projecttrust.IsTrusted(ctx)
 }
 
 // Execute dispatches one `debug` tool call across all 28 DAP actions.

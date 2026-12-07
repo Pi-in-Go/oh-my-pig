@@ -52,6 +52,9 @@ type ConfigOptions struct {
 	// Providers restricts discovery to named providers ("ssh-json", "ssh-config").
 	// Empty loads both with ssh-json taking priority over ssh-config.
 	Providers []string
+	// ProjectTrusted gates loading project-level ssh.json files
+	// (<cwd>/.omp/ssh.json, <cwd>/ssh.json, <cwd>/.ssh.json).
+	ProjectTrusted bool
 }
 
 const (
@@ -147,7 +150,7 @@ func DiscoverHosts(opts ConfigOptions) ([]Host, []string) {
 
 	// Priority 5: ssh-json (project managed, user managed, cwd ssh.json, cwd .ssh.json).
 	if wantJSON {
-		jsonHosts, jsonWarns := discoverSSHJSON(home, opts.Cwd)
+		jsonHosts, jsonWarns := discoverSSHJSON(home, opts.Cwd, opts.ProjectTrusted)
 		warnings = append(warnings, jsonWarns...)
 		for _, h := range jsonHosts {
 			if seen[h.Name] {
@@ -214,13 +217,13 @@ func sshJSONUserAgentDir(home string) string {
 	return filepath.Join(home, ".pig", "agent")
 }
 
-func discoverSSHJSON(home, cwd string) ([]Host, []string) {
+func discoverSSHJSON(home, cwd string, projectTrusted bool) ([]Host, []string) {
 	type source struct {
 		path  string
 		level string
 	}
 	var candidates []source
-	if cwd != "" {
+	if projectTrusted && cwd != "" {
 		candidates = append(candidates, source{path: filepath.Join(cwd, ".omp", "ssh.json"), level: "project"})
 	}
 	if userAgentDir := sshJSONUserAgentDir(home); userAgentDir != "" {
@@ -230,13 +233,12 @@ func discoverSSHJSON(home, cwd string) ([]Host, []string) {
 	if home != "" {
 		candidates = append(candidates, source{path: filepath.Join(home, ".omp", "agent", "ssh.json"), level: "user"})
 	}
-	if cwd != "" {
+	if projectTrusted && cwd != "" {
 		candidates = append(candidates,
 			source{path: filepath.Join(cwd, "ssh.json"), level: "project"},
 			source{path: filepath.Join(cwd, ".ssh.json"), level: "project"},
 		)
 	}
-
 	seenPaths := make(map[string]bool, len(candidates))
 	var out []Host
 	var warnings []string

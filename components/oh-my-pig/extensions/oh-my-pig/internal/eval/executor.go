@@ -17,6 +17,7 @@ import (
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/gate"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/intent"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/jobs"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
 )
 
@@ -579,7 +580,7 @@ func (m *Manager) Execute(ctx sdk.Context, params map[string]any) (sdk.ToolResul
 		if cellTimeout > 0 {
 			probeCtx, probeCancel = context.WithTimeout(reqCtx, cellTimeout)
 		}
-		avail := checkPythonAvailability(probeCtx, cwd, settings.PythonInterpreter)
+		avail := checkPythonAvailability(probeCtx, cwd, settings.PythonInterpreter, projecttrust.IsTrusted(ctx))
 		if probeCancel != nil {
 			probeCancel()
 		}
@@ -1290,7 +1291,7 @@ func (m *Manager) runPythonCell(
 			runCtx, disarm = armTimeout(runCtx)
 			defer disarm()
 		}
-		k, err := startPythonKernelWithPassthrough(runCtx, cwd, settings.PythonInterpreter, strEnv, EnvPassthrough{Names: settings.EnvPassthroughNames, Prefixes: settings.EnvPassthroughPrefixes})
+		k, err := startPythonKernelWithPassthrough(runCtx, cwd, settings.PythonInterpreter, strEnv, EnvPassthrough{Names: settings.EnvPassthroughNames, Prefixes: settings.EnvPassthroughPrefixes}, projecttrust.IsTrusted(sdkCtx))
 		if err != nil {
 			return kernelResult{}, "", err
 		}
@@ -1345,7 +1346,7 @@ func (m *Manager) runPythonCell(
 	}
 
 	if slot.liveKernel() == nil {
-		k, err := startPythonKernelWithPassthrough(runCtx, cwd, settings.PythonInterpreter, strEnv, EnvPassthrough{Names: settings.EnvPassthroughNames, Prefixes: settings.EnvPassthroughPrefixes})
+		k, err := startPythonKernelWithPassthrough(runCtx, cwd, settings.PythonInterpreter, strEnv, EnvPassthrough{Names: settings.EnvPassthroughNames, Prefixes: settings.EnvPassthroughPrefixes}, projecttrust.IsTrusted(sdkCtx))
 		if err != nil {
 			return kernelResult{}, "", err
 		}

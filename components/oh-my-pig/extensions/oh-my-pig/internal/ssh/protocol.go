@@ -14,6 +14,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lifecycle"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
 )
 
@@ -254,12 +255,18 @@ func strictPercentDecode(s string) (string, error) {
 	return url.PathUnescape(s)
 }
 
-func (h *Handler) loadConfiguredHosts(cwd string) []Host {
-	opts := ConfigOptions{Cwd: cwd}
+func (h *Handler) loadConfiguredHosts(c urls.Context) []Host {
+	opts := ConfigOptions{
+		Cwd:            c.Cwd,
+		ProjectTrusted: projecttrust.IsTrusted(c.SDK),
+	}
 	if m := h.mgr(); m.ConfigOpts != nil {
 		opts = *m.ConfigOpts
 		if opts.Cwd == "" {
-			opts.Cwd = cwd
+			opts.Cwd = c.Cwd
+		}
+		if !opts.ProjectTrusted {
+			opts.ProjectTrusted = projecttrust.IsTrusted(c.SDK)
 		}
 	}
 	hosts, _ := DiscoverHosts(opts)
@@ -268,7 +275,7 @@ func (h *Handler) loadConfiguredHosts(cwd string) []Host {
 
 // resolveTarget maps the `ssh://` URL authority to a ConnectionTarget.
 // upstream: ssh-protocol.ts:132-261
-func (h *Handler) resolveTarget(u urls.URL, cwd string) (ConnectionTarget, error) {
+func (h *Handler) resolveTarget(u urls.URL, c urls.Context) (ConnectionTarget, error) {
 	href := u.RawHref
 	if href == "" {
 		href = u.Href
@@ -306,7 +313,7 @@ func (h *Handler) resolveTarget(u urls.URL, cwd string) (ConnectionTarget, error
 		sshHost = pa.hostname[1 : len(pa.hostname)-1]
 	}
 
-	items := h.loadConfiguredHosts(cwd)
+	items := h.loadConfiguredHosts(c)
 
 	// Explicit literal user/port override in the URL.
 	if pa.hasUser || pa.hasPort {
@@ -536,7 +543,7 @@ func (h *Handler) Resolve(c urls.Context, u urls.URL) (*urls.Resource, error) {
 		if u.Path != "" && u.Path != "/" {
 			return nil, fmt.Errorf("ssh:// requires a host before the path: ssh://<host>%s (host-less ssh://%s is not valid)", u.Path, u.Path)
 		}
-		content := formatHostIndex(h.loadConfiguredHosts(c.Cwd))
+		content := formatHostIndex(h.loadConfiguredHosts(c))
 		imm := true
 		return &urls.Resource{
 			URL:         u.Href,
@@ -548,7 +555,7 @@ func (h *Handler) Resolve(c urls.Context, u urls.URL) (*urls.Resource, error) {
 
 	ctx, cancel, sid := contextForCall(c)
 	defer cancel()
-	target, err := h.resolveTarget(u, c.Cwd)
+	target, err := h.resolveTarget(u, c)
 	if err != nil {
 		return nil, err
 	}
@@ -628,7 +635,7 @@ func (h *Handler) resolveDirectory(ctx context.Context, target ConnectionTarget,
 func (h *Handler) ReadDirectory(c urls.Context, u urls.URL) ([]urls.DirEntry, error) {
 	ctx, cancel, sid := contextForCall(c)
 	defer cancel()
-	target, err := h.resolveTarget(u, c.Cwd)
+	target, err := h.resolveTarget(u, c)
 	if err != nil {
 		return nil, err
 	}
@@ -656,7 +663,7 @@ func (h *Handler) ReadDirectory(c urls.Context, u urls.URL) ([]urls.DirEntry, er
 // Complete implements urls.Completer for host name autocompletion.
 // upstream: ssh-protocol.ts:388-396
 func (h *Handler) Complete(c urls.Context, _ string) ([]urls.Completion, error) {
-	hosts := h.loadConfiguredHosts(c.Cwd)
+	hosts := h.loadConfiguredHosts(c)
 	out := make([]urls.Completion, len(hosts))
 	for i, host := range hosts {
 		desc := host.Description
@@ -677,7 +684,7 @@ func (h *Handler) Complete(c urls.Context, _ string) ([]urls.Completion, error) 
 func (h *Handler) Write(c urls.Context, u urls.URL, content string) (*urls.WriteResult, error) {
 	ctx, cancel, sid := contextForCall(c)
 	defer cancel()
-	target, err := h.resolveTarget(u, c.Cwd)
+	target, err := h.resolveTarget(u, c)
 	if err != nil {
 		return nil, err
 	}

@@ -241,7 +241,7 @@ func resolveExplicitPythonRuntime(interpreter, cwd string, baseEnv map[string]st
 	return pythonRuntime{PythonPath: pythonPath, Env: cloneEnvMap(baseEnv)}
 }
 
-func enumeratePythonRuntimes(cwd string, baseEnv map[string]string) []pythonRuntime {
+func enumeratePythonRuntimes(cwd string, baseEnv map[string]string, projectTrusted bool) []pythonRuntime {
 	var out []pythonRuntime
 	seen := map[string]bool{}
 	push := func(rt pythonRuntime) {
@@ -256,7 +256,7 @@ func enumeratePythonRuntimes(cwd string, baseEnv map[string]string) []pythonRunt
 	if venvPath == "" {
 		venvPath = baseEnv["CONDA_PREFIX"]
 	}
-	if venvPath == "" {
+	if venvPath == "" && projectTrusted {
 		for _, cand := range []string{filepath.Join(cwd, ".venv"), filepath.Join(cwd, "venv")} {
 			if st, err := os.Stat(cand); err == nil && st.IsDir() {
 				venvPath = cand
@@ -337,11 +337,16 @@ func lookPathAll(name, pathEnv string) []string {
 	return found
 }
 
-func pyAvailabilityKey(cwd, interpreter string) string {
+func pyAvailabilityKey(cwd, interpreter string, projectTrusted bool) string {
 	absCwd, _ := filepath.Abs(cwd)
+	trustFlag := "0"
+	if projectTrusted {
+		trustFlag = "1"
+	}
 	return strings.Join([]string{
 		absCwd,
 		interpreter,
+		trustFlag,
 		os.Getenv("PATH"),
 		os.Getenv("VIRTUAL_ENV"),
 		os.Getenv("CONDA_PREFIX"),
@@ -351,8 +356,8 @@ func pyAvailabilityKey(cwd, interpreter string) string {
 	}, "\x00")
 }
 
-func checkPythonAvailability(ctx context.Context, cwd, interpreter string) pythonAvailability {
-	key := pyAvailabilityKey(cwd, interpreter)
+func checkPythonAvailability(ctx context.Context, cwd, interpreter string, projectTrusted bool) pythonAvailability {
+	key := pyAvailabilityKey(cwd, interpreter, projectTrusted)
 	pyAvailMu.Lock()
 	if cached, ok := pyAvailCache[key]; ok && cached.OK {
 		pyAvailMu.Unlock()
@@ -365,7 +370,7 @@ func checkPythonAvailability(ctx context.Context, cwd, interpreter string) pytho
 	if strings.TrimSpace(interpreter) != "" {
 		runtimes = []pythonRuntime{resolveExplicitPythonRuntime(interpreter, cwd, baseEnv)}
 	} else {
-		runtimes = enumeratePythonRuntimes(cwd, baseEnv)
+		runtimes = enumeratePythonRuntimes(cwd, baseEnv, projectTrusted)
 	}
 	if len(runtimes) == 0 {
 		res := pythonAvailability{OK: false, Reason: "Python executable not found on PATH"}
@@ -595,11 +600,11 @@ type pythonKernel struct {
 }
 
 func startPythonKernel(ctx context.Context, cwd, interpreter string, env map[string]string) (*pythonKernel, error) {
-	return startPythonKernelWithPassthrough(ctx, cwd, interpreter, env, EnvPassthrough{})
+	return startPythonKernelWithPassthrough(ctx, cwd, interpreter, env, EnvPassthrough{}, false)
 }
 
-func startPythonKernelWithPassthrough(ctx context.Context, cwd, interpreter string, env map[string]string, pt EnvPassthrough) (*pythonKernel, error) {
-	avail := checkPythonAvailability(ctx, cwd, interpreter)
+func startPythonKernelWithPassthrough(ctx context.Context, cwd, interpreter string, env map[string]string, pt EnvPassthrough, projectTrusted bool) (*pythonKernel, error) {
+	avail := checkPythonAvailability(ctx, cwd, interpreter, projectTrusted)
 	if !avail.OK {
 		return nil, errors.New(avail.Reason)
 	}
@@ -610,7 +615,7 @@ func startPythonKernelWithPassthrough(ctx context.Context, cwd, interpreter stri
 			r := resolveExplicitPythonRuntime(interpreter, cwd, baseEnv)
 			rt = &r
 		} else {
-			rts := enumeratePythonRuntimes(cwd, baseEnv)
+			rts := enumeratePythonRuntimes(cwd, baseEnv, projectTrusted)
 			if len(rts) == 0 {
 				return nil, errors.New("Python executable not found on PATH")
 			}

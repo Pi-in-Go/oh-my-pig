@@ -517,10 +517,11 @@ func GetBundledAgent(name string) (AgentDefinition, bool) {
 
 // DiscoverOptions overrides paths used by DiscoverAgents (primarily for tests).
 type DiscoverOptions struct {
-	Cwd           string
-	Home          string
-	AgentDir      string
-	ConfigDirName string
+	Cwd            string
+	Home           string
+	AgentDir       string
+	ConfigDirName  string
+	ProjectTrusted bool
 }
 
 // DiscoverAgents loads project, user, and bundled agents in omp precedence order
@@ -586,8 +587,10 @@ func DiscoverAgents(opts DiscoverOptions) DiscoveryResult {
 	ompDisabled := ompdropin.HarnessDiscoveryDisabled(nil)
 
 	// Project agents: nearest ancestor <configDirName>/agents, then nearest .omp/agents.
+	// Loaded only when the project is explicitly trusted so untrusted repositories
+	// cannot shadow bundled or user agent definitions.
 	var projectAgentsDir string
-	if cwd != "" {
+	if opts.ProjectTrusted && cwd != "" {
 		if d := findNearestDir(cwd, filepath.Join(configDirName, "agents"), home); d != "" {
 			projectAgentsDir = d
 			addDir(d, SourceProject)

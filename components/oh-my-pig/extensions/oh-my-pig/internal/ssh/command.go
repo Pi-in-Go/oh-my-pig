@@ -13,6 +13,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/filelock"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 )
 
 // HostConfigEntry is one entry in an omp `ssh.json` file.
@@ -319,6 +320,7 @@ func resolveSSHDirs(ctx sdk.Context) (cwd, home string) {
 
 func handleSSHList(ctx sdk.Context) {
 	cwd, home := resolveSSHDirs(ctx)
+	trusted := projecttrust.IsTrusted(ctx)
 
 	userPath := sshConfigPath("user", cwd, home)
 	projectPath := sshConfigPath("project", cwd, home)
@@ -328,10 +330,15 @@ func handleSSHList(ctx sdk.Context) {
 		ctx.Notify(fmt.Sprintf("Failed to list hosts: %v", err), "error")
 		return
 	}
-	projectCfg, err := ReadConfigFile(projectPath)
-	if err != nil {
-		ctx.Notify(fmt.Sprintf("Failed to list hosts: %v", err), "error")
-		return
+	var projectCfg *ConfigFile
+	if trusted {
+		projectCfg, err = ReadConfigFile(projectPath)
+		if err != nil {
+			ctx.Notify(fmt.Sprintf("Failed to list hosts: %v", err), "error")
+			return
+		}
+	} else {
+		projectCfg = &ConfigFile{Hosts: map[string]HostConfigEntry{}}
 	}
 
 	seen := map[string]bool{}
@@ -345,8 +352,9 @@ func handleSSHList(ctx sdk.Context) {
 	}
 
 	opts := ConfigOptions{
-		Cwd:  cwd,
-		Home: home,
+		Cwd:            cwd,
+		Home:           home,
+		ProjectTrusted: trusted,
 	}
 	if defaultManager != nil && defaultManager.ConfigOpts != nil && defaultManager.ConfigOpts.DisableSystemConfig {
 		opts.DisableSystemConfig = true

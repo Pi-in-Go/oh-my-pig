@@ -20,6 +20,7 @@ import (
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/eval"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lifecycle"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/toolcmd"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
 )
@@ -181,6 +182,10 @@ type BuildOptions struct {
 	// Context is the session sdk.Context passed to session-aware hooks such as
 	// eval.Prelude.GuidanceText(ctx).
 	Context sdk.Context
+	// ProjectTrusted reports whether the project workspace is explicitly trusted.
+	// When false, @path imports in project instruction files are confined to the
+	// project root.
+	ProjectTrusted bool
 	// Model is the provider-qualified model identifier (e.g. "anthropic/claude-opus-4").
 	Model string
 	// Personality selects the personality block ("default", "friendly", "pragmatic", "none").
@@ -333,7 +338,11 @@ func RenderTemplate(tmpl string, opts BuildOptions) string {
 	if opts.ContextFiles != nil {
 		contextFiles = DedupeContainedContextFiles(opts.ContextFiles)
 	} else if opts.Cwd != "" || opts.AgentDir != "" {
-		contextFiles = DiscoverContextFiles(opts.Cwd, opts.AgentDir, opts.Home)
+		trusted := opts.ProjectTrusted
+		if !trusted && opts.Context != (sdk.Context{}) {
+			trusted = projecttrust.IsTrusted(opts.Context)
+		}
+		contextFiles = DiscoverContextFilesWithTrust(opts.Cwd, opts.AgentDir, opts.Home, trusted)
 	}
 
 	sources := make([]string, 0, len(contextFiles)+1)
@@ -1089,7 +1098,8 @@ func registerWithClock(e *sdk.Extension, now func() time.Time, envOverride []Env
 		}
 
 		activeTools := activeToolsFromSession(ctx, options)
-		contextFiles := contextFilesFromOptions(options, cwd)
+		trusted := projecttrust.IsTrusted(ctx)
+		contextFiles := contextFilesFromOptions(options, cwd, agentDir, trusted)
 		var skills []SkillEntry
 		if Skillful == nil || Skillful(ctx) {
 			skills = skillsFromOptions(options)
@@ -1186,6 +1196,7 @@ func registerWithClock(e *sdk.Extension, now func() time.Time, envOverride []Env
 			AlwaysApplyRules:     alwaysApply,
 			EvalPreludes:         eval.EnabledPreludes(ctx),
 			Context:              ctx,
+			ProjectTrusted:       trusted,
 			Model:                ctx.ModelQualified(),
 			Personality:          personality,
 			Subagent:             isSubagent,
@@ -1255,10 +1266,30 @@ func activeToolsFromSession(ctx sdk.Context, options map[string]any) []string {
 // contextFilesFromOptions extracts PiG's already-discovered AGENTS.md/CLAUDE.md files
 // (so they are never discovered or injected twice), expands omp-style @-imports,
 // and assigns directory depth relative to cwd for omp's containment deduplication.
-func contextFilesFromOptions(options map[string]any, cwd string) []ContextFile {
+func contextFilesFromOptions(options map[string]any, cwd, agentDir string, projectTrusted bool) []ContextFile {
 	raw, ok := options["contextFiles"].([]any)
 	if !ok {
 		return nil
+	}
+	projectRoot := ""
+	if cwd != "" {
+		absCwd, err := filepath.Abs(cwd)
+		if err != nil {
+			absCwd = cwd
+		}
+		if repoRoot := findGitRoot(absCwd); repoRoot != "" {
+			projectRoot = repoRoot
+		} else {
+			projectRoot = absCwd
+		}
+	}
+	absAgentDir := ""
+	if agentDir != "" {
+		if a, err := filepath.Abs(agentDir); err == nil {
+			absAgentDir = a
+		} else {
+			absAgentDir = agentDir
+		}
 	}
 	files := make([]ContextFile, 0, len(raw))
 	for _, entry := range raw {
@@ -1273,7 +1304,15 @@ func contextFilesFromOptions(options map[string]any, cwd string) []ContextFile {
 		}
 		expanded := content
 		if path != "" {
-			expanded = ExpandAtImports(content, path, "")
+			containRoot := ""
+			if !projectTrusted {
+				absPath, _ := filepath.Abs(path)
+				isUserAgent := absAgentDir != "" && absPath != "" && isWithinDir(absAgentDir, absPath)
+				if !isUserAgent && projectRoot != "" {
+					containRoot = projectRoot
+				}
+			}
+			expanded = ExpandAtImportsWithRoot(content, path, "", containRoot)
 		}
 		depth, hasDepth := contextDepth(cwd, path)
 		files = append(files, ContextFile{

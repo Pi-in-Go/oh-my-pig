@@ -20,6 +20,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lifecycle"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 )
 
 const (
@@ -56,10 +57,11 @@ func HarnessDiscoveryDisabled(getenv func(string) string) bool {
 // Precedence:
 //  1. Env vars (PIG_DISABLE_HARNESS_DISCOVERY, OMP_DISABLE_DROPIN):
 //     truthy ("1"/"true"/"yes") -> disabled; falsy ("0"/"false"/"no") -> enabled.
-//  2. Project <cwd>/.pig/settings.json "harnessDiscovery" (if present as bool):
-//     false -> disabled, true -> enabled.
-//  3. Global <agentDir>/settings.json "harnessDiscovery" (if present as bool):
-//     false -> disabled, true -> enabled.
+//  2. Global <agentDir>/settings.json "harnessDiscovery" (if present as bool):
+//     false -> disabled (a project can NEVER re-enable over the user's opt-out).
+//  3. Project <cwd>/.pig/settings.json "harnessDiscovery" (only when false, to
+//     tighten/disable discovery for a project; a project true never overrides a
+//     global false).
 //  4. Default -> enabled (returns false).
 func HarnessDiscoveryDisabledFor(cwd, agentDir string, getenv func(string) string) bool {
 	return resolveDiscoveryDecision(cwd, agentDir, getenv).disabled
@@ -88,29 +90,43 @@ func resolveDiscoveryDecision(cwd, agentDir string, getenv func(string) string) 
 		return discoveryDecision{disabled: false, source: "env (" + envFalsyName + ")"}
 	}
 
-	// 2. Project <cwd>/.pig/settings.json.
+	// 2. Global <agentDir>/settings.json. A global opt-out (false) is final:
+	// a project <cwd>/.pig/settings.json must NEVER re-enable discovery over
+	// the user's global opt-out.
+	resolvedAgentDir := agentDir
+	if strings.TrimSpace(resolvedAgentDir) == "" {
+		resolvedAgentDir = resolveDefaultAgentDir(getenv)
+	}
+	globalExplicitlyEnabled := false
+	var globalPath string
+	if resolvedAgentDir != "" {
+		globalPath = filepath.Join(resolvedAgentDir, "settings.json")
+		if enabled, ok := readHarnessDiscoverySetting(globalPath); ok {
+			if !enabled {
+				return discoveryDecision{
+					disabled: true,
+					source:   "global settings.json (" + globalPath + ")",
+				}
+			}
+			globalExplicitlyEnabled = true
+		}
+	}
+
+	// 3. Project <cwd>/.pig/settings.json may only tighten (disable) discovery.
 	if cwd != "" {
 		projPath := filepath.Join(cwd, ".pig", "settings.json")
-		if enabled, ok := readHarnessDiscoverySetting(projPath); ok {
+		if enabled, ok := readHarnessDiscoverySetting(projPath); ok && !enabled {
 			return discoveryDecision{
-				disabled: !enabled,
+				disabled: true,
 				source:   "project settings.json (" + projPath + ")",
 			}
 		}
 	}
 
-	// 3. Global <agentDir>/settings.json.
-	resolvedAgentDir := agentDir
-	if strings.TrimSpace(resolvedAgentDir) == "" {
-		resolvedAgentDir = resolveDefaultAgentDir(getenv)
-	}
-	if resolvedAgentDir != "" {
-		globalPath := filepath.Join(resolvedAgentDir, "settings.json")
-		if enabled, ok := readHarnessDiscoverySetting(globalPath); ok {
-			return discoveryDecision{
-				disabled: !enabled,
-				source:   "global settings.json (" + globalPath + ")",
-			}
+	if globalExplicitlyEnabled {
+		return discoveryDecision{
+			disabled: false,
+			source:   "global settings.json (" + globalPath + ")",
 		}
 	}
 
@@ -272,15 +288,18 @@ type DiscoveryResult struct {
 
 // DiscoverOptions overrides paths and environment for Discover.
 type DiscoverOptions struct {
-	Home     string
-	Cwd      string
-	AgentDir string
-	Getenv   func(string) string
+	Home           string
+	Cwd            string
+	AgentDir       string
+	Getenv         func(string) string
+	ProjectTrusted bool
 }
 
 // Discover scans native omp MCP config files, plugin manifests, and skill
 // directories. If HarnessDiscoveryDisabledFor is true, it returns an empty
 // result with Disabled: true without touching the filesystem.
+// Project MCP servers (<cwd>/.omp/mcp.json, <cwd>/.mcp.json) and project
+// plugins (<cwd>/.omp/plugins/*) are only loaded when ProjectTrusted is true.
 func Discover(opts DiscoverOptions) DiscoveryResult {
 	home := opts.Home
 	if home == "" {
@@ -299,12 +318,11 @@ func Discover(opts DiscoverOptions) DiscoveryResult {
 	if HarnessDiscoveryDisabledFor(cwd, agentDir, opts.Getenv) {
 		return DiscoveryResult{Disabled: true}
 	}
-	return discoverUnchecked(home, cwd)
+	return discoverUnchecked(home, cwd, opts.ProjectTrusted)
 }
 
-func discoverUnchecked(home, cwd string) DiscoveryResult {
-	plugins := discoverPlugins(home, cwd)
-
+func discoverUnchecked(home, cwd string, projectTrusted bool) DiscoveryResult {
+	plugins := discoverPlugins(home, cwd, projectTrusted)
 	// MCP server precedence (higher wins on name collision):
 	//   1. <cwd>/.omp/mcp.json
 	//   2. <cwd>/.mcp.json
@@ -351,24 +369,26 @@ func discoverUnchecked(home, cwd string) DiscoveryResult {
 			putMCP(srv.Name, srv.Config, srv.Source)
 		}
 	}
-	// 3. Project plugins' MCP servers
-	for _, p := range projectPlugins {
-		for _, srv := range loadPluginMCPServers(p) {
-			putMCP(srv.Name, srv.Config, srv.Source)
+	if projectTrusted {
+		// 3. Project plugins' MCP servers
+		for _, p := range projectPlugins {
+			for _, srv := range loadPluginMCPServers(p) {
+				putMCP(srv.Name, srv.Config, srv.Source)
+			}
 		}
-	}
-	// 2. <cwd>/.mcp.json
-	if cwd != "" {
-		p := filepath.Join(cwd, ".mcp.json")
-		for _, srv := range loadMCPJSONFile(p, "") {
-			putMCP(srv.Name, srv.Config, srv.Source)
+		// 2. <cwd>/.mcp.json
+		if cwd != "" {
+			p := filepath.Join(cwd, ".mcp.json")
+			for _, srv := range loadMCPJSONFile(p, "") {
+				putMCP(srv.Name, srv.Config, srv.Source)
+			}
 		}
-	}
-	// 1. <cwd>/.omp/mcp.json
-	if cwd != "" {
-		p := filepath.Join(cwd, ".omp", "mcp.json")
-		for _, srv := range loadMCPJSONFile(p, "") {
-			putMCP(srv.Name, srv.Config, srv.Source)
+		// 1. <cwd>/.omp/mcp.json
+		if cwd != "" {
+			p := filepath.Join(cwd, ".omp", "mcp.json")
+			for _, srv := range loadMCPJSONFile(p, "") {
+				putMCP(srv.Name, srv.Config, srv.Source)
+			}
 		}
 	}
 
@@ -467,9 +487,11 @@ func discoverUnchecked(home, cwd string) DiscoveryResult {
 			}
 		}
 	}
-	for _, p := range projectPlugins {
-		for _, s := range loadPluginSkills(p) {
-			addSkill(s)
+	if projectTrusted {
+		for _, p := range projectPlugins {
+			for _, s := range loadPluginSkills(p) {
+				addSkill(s)
+			}
 		}
 	}
 	if home != "" {
@@ -538,7 +560,7 @@ func Register(e *sdk.Extension) {
 	})
 	e.OnEvent(sdk.EventResourcesDiscover, func(ctx sdk.Context, _ map[string]any) (any, error) {
 		cwd := contextCwd(ctx)
-		res := Discover(DiscoverOptions{Cwd: cwd})
+		res := Discover(DiscoverOptions{Cwd: cwd, ProjectTrusted: projecttrust.IsTrusted(ctx)})
 		if res.Disabled || len(res.Skills) == 0 {
 			return nil, nil
 		}
@@ -620,7 +642,7 @@ func handleDropInCommand(ctx sdk.Context, args string) error {
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "Native omp drop-in discovery: %s (source: %s)", state, decision.source)
-		res := discoverUnchecked(home, cwd)
+		res := discoverUnchecked(home, cwd, projecttrust.IsTrusted(ctx))
 		fmt.Fprintf(&b, "\nMCP servers (%d):", len(res.MCPServers))
 		if len(res.MCPServers) == 0 {
 			b.WriteString(" none")
@@ -695,11 +717,14 @@ func contextCwd(ctx sdk.Context) string {
 func BridgeSessionMCP(ctx sdk.Context) ([]string, error) {
 	home, _ := os.UserHomeDir()
 	cwd := contextCwd(ctx)
-	agentDir := resolveDefaultAgentDir(nil)
+	agentDir := projecttrust.AgentDir(ctx)
+	if agentDir == "" {
+		agentDir = resolveDefaultAgentDir(nil)
+	}
 	if HarnessDiscoveryDisabledFor(cwd, agentDir, nil) {
 		return nil, nil
 	}
-	res := Discover(DiscoverOptions{Home: home, Cwd: cwd, AgentDir: agentDir})
+	res := Discover(DiscoverOptions{Home: home, Cwd: cwd, AgentDir: agentDir, ProjectTrusted: projecttrust.IsTrusted(ctx)})
 	if res.Disabled || len(res.MCPServers) == 0 {
 		return nil, nil
 	}
@@ -751,7 +776,7 @@ func BridgeSessionMCP(ctx sdk.Context) ([]string, error) {
 
 // ── Plugin discovery ────────────────────────────────────────────────────────
 
-func discoverPlugins(home, cwd string) []DiscoveredPlugin {
+func discoverPlugins(home, cwd string, projectTrusted bool) []DiscoveredPlugin {
 	seenRoots := map[string]bool{}
 	var out []DiscoveredPlugin
 
@@ -779,8 +804,8 @@ func discoverPlugins(home, cwd string) []DiscoveredPlugin {
 		})
 	}
 
-	// Project plugins: <cwd>/.omp/plugins/*
-	if cwd != "" {
+	// Project plugins: <cwd>/.omp/plugins/* (requires explicit project trust)
+	if projectTrusted && cwd != "" {
 		for _, dir := range readSubdirsSorted(filepath.Join(cwd, ".omp", "plugins")) {
 			addPlugin(dir)
 		}

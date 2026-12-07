@@ -214,6 +214,15 @@ var (
 // skipping fenced code blocks and inline code spans and breaking cycles.
 // upstream: packages/coding-agent/src/discovery/at-imports.ts:75-199
 func ExpandAtImports(content, filePath, home string) string {
+	return ExpandAtImportsWithRoot(content, filePath, home, "")
+}
+
+// ExpandAtImportsWithRoot behaves like ExpandAtImports, except when containRoot
+// is non-empty: every resolved import target (after symlink resolution) must
+// stay within containRoot (after symlink resolution). Any import escaping
+// containRoot — via @~/..., an absolute path, `..`, or a symlink leading out —
+// is refused and left unexpanded.
+func ExpandAtImportsWithRoot(content, filePath, home, containRoot string) string {
 	if !strings.Contains(content, "@") {
 		return content
 	}
@@ -224,12 +233,24 @@ func ExpandAtImports(content, filePath, home string) string {
 	if err != nil {
 		absSource = filePath
 	}
+	resolvedRoot := ""
+	if strings.TrimSpace(containRoot) != "" {
+		if absRoot, err := filepath.Abs(containRoot); err == nil {
+			resolvedRoot = absRoot
+		} else {
+			resolvedRoot = filepath.Clean(containRoot)
+		}
+		if realRoot, err := filepath.EvalSymlinks(resolvedRoot); err == nil && realRoot != "" {
+			resolvedRoot = realRoot
+		}
+		resolvedRoot = filepath.Clean(resolvedRoot)
+	}
 	chain := []string{absSource}
 	remaining := MaxAtImportExpansions
-	return expandAtImportsRec(content, filepath.Dir(absSource), 0, MaxAtImportDepth, home, chain, &remaining)
+	return expandAtImportsRec(content, filepath.Dir(absSource), 0, MaxAtImportDepth, home, resolvedRoot, chain, &remaining)
 }
 
-func expandAtImportsRec(content, baseDir string, depth, maxDepth int, home string, chain []string, remaining *int) string {
+func expandAtImportsRec(content, baseDir string, depth, maxDepth int, home, containRoot string, chain []string, remaining *int) string {
 	if depth >= maxDepth {
 		return content
 	}
@@ -241,19 +262,19 @@ func expandAtImportsRec(content, baseDir string, depth, maxDepth int, home strin
 			out.WriteString(seg.text)
 			continue
 		}
-		out.WriteString(expandAtTextSegment(seg.text, baseDir, depth, maxDepth, home, chain, remaining))
+		out.WriteString(expandAtTextSegment(seg.text, baseDir, depth, maxDepth, home, containRoot, chain, remaining))
 	}
 	return out.String()
 }
 
-func expandAtTextSegment(text, baseDir string, depth, maxDepth int, home string, chain []string, remaining *int) string {
+func expandAtTextSegment(text, baseDir string, depth, maxDepth int, home, containRoot string, chain []string, remaining *int) string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
-		lines[i] = expandAtLine(line, baseDir, depth, maxDepth, home, chain, remaining)
+		lines[i] = expandAtLine(line, baseDir, depth, maxDepth, home, containRoot, chain, remaining)
 	}
 	return strings.Join(lines, "\n")
 }
-func expandAtLine(line, baseDir string, depth, maxDepth int, home string, chain []string, remaining *int) string {
+func expandAtLine(line, baseDir string, depth, maxDepth int, home, containRoot string, chain []string, remaining *int) string {
 	if !strings.Contains(line, "@") {
 		return line
 	}
@@ -293,7 +314,7 @@ func expandAtLine(line, baseDir string, depth, maxDepth int, home string, chain 
 	cursor := 0
 	for _, m := range matches {
 		out.WriteString(line[cursor:m.start])
-		if expanded, ok := resolveAndExpandAt(m.importPath, baseDir, depth, maxDepth, home, chain, remaining); ok {
+		if expanded, ok := resolveAndExpandAt(m.importPath, baseDir, depth, maxDepth, home, containRoot, chain, remaining); ok {
 			out.WriteString(expanded)
 		} else {
 			out.WriteString(line[m.start:m.end])
@@ -304,11 +325,22 @@ func expandAtLine(line, baseDir string, depth, maxDepth int, home string, chain 
 	return out.String()
 }
 
-func resolveAndExpandAt(importPath, baseDir string, depth, maxDepth int, home string, chain []string, remaining *int) (string, bool) {
+func resolveAndExpandAt(importPath, baseDir string, depth, maxDepth int, home, containRoot string, chain []string, remaining *int) (string, bool) {
 	if *remaining <= 0 {
 		return "", false
 	}
 	resolved := resolveImportPath(importPath, baseDir, home)
+	if containRoot != "" {
+		realTarget, err := filepath.EvalSymlinks(resolved)
+		if err != nil {
+			return "", false
+		}
+		realTarget = filepath.Clean(realTarget)
+		if !isWithinDir(containRoot, realTarget) {
+			return "", false
+		}
+		resolved = realTarget
+	}
 	// Only an ancestor in the current import chain counts as a cycle; a file
 	// imported multiple times from unrelated places is expanded at each occurrence.
 	// upstream: packages/coding-agent/src/discovery/at-imports.ts:184-189
@@ -329,7 +361,7 @@ func resolveAndExpandAt(importPath, baseDir string, depth, maxDepth int, home st
 	nextChain := make([]string, len(chain)+1)
 	copy(nextChain, chain)
 	nextChain[len(chain)] = resolved
-	return expandAtImportsRec(string(data), filepath.Dir(resolved), depth+1, maxDepth, home, nextChain, remaining), true
+	return expandAtImportsRec(string(data), filepath.Dir(resolved), depth+1, maxDepth, home, containRoot, nextChain, remaining), true
 }
 func resolveImportPath(importPath, baseDir, home string) string {
 	switch {

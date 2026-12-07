@@ -193,6 +193,7 @@ func ompApprDiffStart(t *testing.T, s ompApprDiffSettings, ui bool, sid string) 
 	t.Setenv("USERPROFILE", fakeHome)
 	t.Setenv("PIG_HOME", filepath.Join(fakeHome, ".pig"))
 	t.Setenv("PIG_CODING_AGENT_DIR", filepath.Join(fakeHome, ".pig", "agent"))
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(fakeHome, ".pig", "agent"))
 	agentDir := filepath.Join(fakeHome, ".pig", "agent")
 	if err := os.MkdirAll(agentDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -214,6 +215,10 @@ func ompApprDiffStart(t *testing.T, s ompApprDiffSettings, ui bool, sid string) 
 		if err := os.WriteFile(filepath.Join(cwd, ".pig", "config.yml"), []byte(project), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if s.Trusted {
+		tr := true
+		setTrustDecision(t, agentDir, cwd, &tr)
 	}
 	z := &ompApprDiffHost{cwd: cwd}
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {

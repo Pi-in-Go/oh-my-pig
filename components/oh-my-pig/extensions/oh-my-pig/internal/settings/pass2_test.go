@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -425,6 +426,13 @@ func TestTrustCheckedOnceAndRefreshedAtTurnStart(t *testing.T) {
 
 	// User trusts the project, then before_agent_start runs on the next turn:
 	// project layer appears AND session override survives!
+	realCwd := cwd
+	if resolved, err := filepath.EvalSymlinks(cwd); err == nil {
+		realCwd = resolved
+	}
+	_ = os.MkdirAll(filepath.Join(tmp, "agent"), 0o755)
+	trustRaw, _ := json.Marshal(map[string]bool{realCwd: true})
+	_ = os.WriteFile(filepath.Join(tmp, "agent", "trust.json"), trustRaw, 0o600)
 	trustedMu.Lock()
 	isTrusted = true
 	trustedMu.Unlock()

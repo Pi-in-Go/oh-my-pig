@@ -726,7 +726,7 @@ func (rt *Runtime) invokeAgentSpawn(call eval.PreludeCall, sessKey string, args 
 			return nil, err
 		}
 	}
-	disc := rt.discover(cwd)
+	disc := rt.discover(call.SDK, cwd)
 	ag, ok := GetAgent(disc.Agents, agentName)
 	if !ok {
 		return nil, fmt.Errorf("Unknown agent %q", agentName)
@@ -1178,7 +1178,7 @@ func (rt *Runtime) invokeWorkpoolPrelude(call eval.PreludeCall, raw json.RawMess
 		if cwd == "" {
 			cwd, _ = os.Getwd()
 		}
-		disc := rt.discover(cwd)
+		disc := rt.discover(call.SDK, cwd)
 		ag, ok := GetAgent(disc.Agents, agentName)
 		if !ok {
 			return nil, fmt.Errorf("Unknown agent %q", agentName)

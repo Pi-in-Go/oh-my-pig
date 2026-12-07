@@ -62,7 +62,7 @@ func decodeToolResult(t *testing.T, raw json.RawMessage) (text string, images []
 
 func hasPython3(t *testing.T) bool {
 	t.Helper()
-	return checkPythonAvailability(context.Background(), t.TempDir(), "").OK
+	return checkPythonAvailability(context.Background(), t.TempDir(), "", false).OK
 }
 
 func hasJSRuntime(t *testing.T) bool {

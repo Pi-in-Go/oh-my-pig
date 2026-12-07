@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
 )
 
 // upstream: packages/coding-agent/src/lsp/settings.ts, packages/coding-agent/src/tools/tool-timeouts.ts
@@ -155,18 +156,7 @@ func isProjectTrusted(ctx sdk.Context) bool {
 		trusted, err := checker(ctx)
 		return err == nil && trusted
 	}
-	trusted, err := safeIsProjectTrusted(ctx)
-	return err == nil && trusted
-}
-
-func safeIsProjectTrusted(ctx sdk.Context) (trusted bool, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			trusted = false
-			err = fmt.Errorf("no host trust state")
-		}
-	}()
-	return ctx.IsProjectTrusted()
+	return projecttrust.IsTrusted(ctx)
 }
 
 // resolveSessionID returns the host session id, or "" if unavailable.

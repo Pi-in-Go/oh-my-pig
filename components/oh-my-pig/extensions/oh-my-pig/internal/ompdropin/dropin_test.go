@@ -212,7 +212,8 @@ func TestEndToEndDropInDiscoveryDefaultON(t *testing.T) {
 	f := buildNativeOmpFixture(t)
 	t.Setenv("HOME", f.home)
 	t.Setenv("USERPROFILE", f.home)
-
+	t.Setenv("PIG_CODING_AGENT_DIR", f.pigDir)
+	t.Setenv("PI_CODING_AGENT_DIR", f.ompDir)
 	// 1. Settings: ~/.omp/agent/config.yml + .omp/config.yml are merged under ~/.pig + .pig.
 	store, err := settings.NewStore(settings.StoreOptions{
 		AgentDir:       f.pigDir,
@@ -239,10 +240,11 @@ func TestEndToEndDropInDiscoveryDefaultON(t *testing.T) {
 
 	// 2. Agents: .omp/agents/scout.md overrides bundled scout; ~/.omp/agent/agents/omp-user.md and ~/.pig/agent/agents/pig-user.md found.
 	agRes := agents.DiscoverAgents(agents.DiscoverOptions{
-		Cwd:           f.cwd,
-		Home:          f.home,
-		AgentDir:      f.pigDir,
-		ConfigDirName: ".pig",
+		Cwd:            f.cwd,
+		Home:           f.home,
+		AgentDir:       f.pigDir,
+		ConfigDirName:  ".pig",
+		ProjectTrusted: true,
 	})
 	byName := map[string]agents.AgentDefinition{}
 	for _, a := range agRes.Agents {
@@ -276,7 +278,7 @@ func TestEndToEndDropInDiscoveryDefaultON(t *testing.T) {
 	}
 
 	// 4. Native omp MCP servers, plugins, and skills.
-	dropRes := ompdropin.Discover(ompdropin.DiscoverOptions{Home: f.home, Cwd: f.cwd})
+	dropRes := ompdropin.Discover(ompdropin.DiscoverOptions{Home: f.home, Cwd: f.cwd, ProjectTrusted: true})
 	if dropRes.Disabled {
 		t.Fatal("expected drop-in discovery to be enabled by default")
 	}
@@ -319,6 +321,7 @@ func TestEndToEndDropInDiscoveryDefaultON(t *testing.T) {
 	}
 
 	// 5. BridgeSessionMCP via live sdk.Extension session_start registers all discovered MCP servers.
+	writeStoredTrust(t, f.pigDir, f.cwd, true)
 	registered := runMCPBridgeOverFakeHost(t, f.cwd, nil)
 	for _, want := range []string{"demo-plugin-mcp", "global-http", "global-stdio", "root-mcp"} {
 		if !slices.Contains(registered, want) {
@@ -423,7 +426,10 @@ func TestBridgeSessionMCPSkipsExistingServers(t *testing.T) {
 	f := buildNativeOmpFixture(t)
 	t.Setenv("HOME", f.home)
 	t.Setenv("USERPROFILE", f.home)
+	t.Setenv("PIG_CODING_AGENT_DIR", f.pigDir)
+	t.Setenv("PI_CODING_AGENT_DIR", f.ompDir)
 
+	writeStoredTrust(t, f.pigDir, f.cwd, true)
 	registered := runMCPBridgeOverFakeHost(t, f.cwd, []string{"global-stdio"})
 	if slices.Contains(registered, "global-stdio") {
 		t.Errorf("expected already-registered global-stdio to be skipped, got %v", registered)
@@ -568,6 +574,8 @@ func runMCPBridgeOverFakeHost(t *testing.T, cwd string, preExisting []string) []
 					_ = json.Unmarshal(f.Call.Args, &args)
 					var res any = map[string]any{}
 					switch f.Call.Method {
+					case "isProjectTrusted":
+						res = map[string]any{"trusted": true}
 					case "sessionRead":
 						m, _ := args["method"].(string)
 						switch m {
@@ -658,15 +666,14 @@ func TestHarnessDiscoveryDisabledForPrecedence(t *testing.T) {
 		t.Fatal("expected global harnessDiscovery=false to disable discovery")
 	}
 
-	// Project settings.json harnessDiscovery=true overrides global false.
+	// Project settings.json harnessDiscovery=true must NEVER override a global false opt-out.
 	projPath := filepath.Join(cwd, ".pig", "settings.json")
 	if err := os.WriteFile(projPath, []byte(`{"harnessDiscovery": true}`), 0o600); err != nil {
 		t.Fatalf("write project settings: %v", err)
 	}
-	if ompdropin.HarnessDiscoveryDisabledFor(cwd, agentDir, emptyEnv) {
-		t.Fatal("expected project harnessDiscovery=true to override global false")
+	if !ompdropin.HarnessDiscoveryDisabledFor(cwd, agentDir, emptyEnv) {
+		t.Fatal("expected global harnessDiscovery=false to stay disabled despite project true")
 	}
-
 	// Env var truthy overrides project settings.json true.
 	if !ompdropin.HarnessDiscoveryDisabledFor(cwd, agentDir, func(k string) string {
 		if k == "PIG_DISABLE_HARNESS_DISCOVERY" {
@@ -1053,9 +1060,33 @@ func TestDropInSlashCommand(t *testing.T) {
 		t.Errorf("project harnessDiscovery = %#v, want true", projObj["harnessDiscovery"])
 	}
 
-	// 5. /dropin status now reports enabled via project settings.json.
+	// 5. /dropin status still reports disabled via global settings.json because
+	// a project harnessDiscovery=true must never override a global opt-out.
 	status4 := notes[4][0].Message
-	if !strings.Contains(status4, "enabled") || !strings.Contains(status4, "project settings.json") {
+	if !strings.Contains(status4, "disabled") || !strings.Contains(status4, "global settings.json") {
 		t.Errorf("status after /dropin on --project = %s", status4)
+	}
+}
+
+func writeStoredTrust(t *testing.T, agentDir, cwd string, trusted bool) {
+	t.Helper()
+	t.Setenv("PIG_CODING_AGENT_DIR", agentDir)
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	realCwd := cwd
+	if abs, err := filepath.Abs(cwd); err == nil {
+		realCwd = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(realCwd); err == nil {
+		realCwd = resolved
+	}
+	if err := os.MkdirAll(agentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]bool{realCwd: trusted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentDir, "trust.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
