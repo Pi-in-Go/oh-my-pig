@@ -1,0 +1,9 @@
+.pig-src/
+.pig-bin/
+dist/
+*.key
+# go test -c output
+*.test
+# Python bytecode from the generator and proof scripts
+__pycache__/
+*.pyc

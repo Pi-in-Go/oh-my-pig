@@ -5,7 +5,7 @@
 It is not affiliated with them and they have not reviewed it.
 
 - The composition and its frontend member are by Michael Kinsy (MIT, see the repository [LICENSE](../../LICENSE)).
-  The member is pig-tern's with omp's look on: see [pig-tern's credits](../pig-tern/CREDITS.md) for Stencil's
+  The member is pig-tern's with omp's look on: see [pig-tern's credits](https://github.com/Pi-in-Go/pigpen/blob/main/piglets/pig-tern/CREDITS.md) for Stencil's
   Go SDK for Tern, which a Binary redistributes.
 - The node roles and shapes the member draws in omp's look follow omp's Tern-native renderer
   (`packages/tui/src` at release tag `v19.1.1`, commit `31ffee513f27a01bba7d4dfbe12bae239cdc646a`), so that Tern's built-in styles

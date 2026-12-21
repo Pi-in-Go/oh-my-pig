@@ -14,12 +14,12 @@
   "author": "Michael Kinsy",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MichaelKinsy/pigpen.git",
+    "url": "git+https://github.com/Pi-in-Go/oh-my-pig.git",
     "directory": "components/oh-my-pig"
   },
-  "homepage": "https://github.com/MichaelKinsy/pigpen/tree/main/components/oh-my-pig#readme",
+  "homepage": "https://github.com/Pi-in-Go/oh-my-pig/tree/main/components/oh-my-pig#readme",
   "bugs": {
-    "url": "https://github.com/MichaelKinsy/pigpen/issues"
+    "url": "https://github.com/Pi-in-Go/oh-my-pig/issues"
   },
   "publishConfig": {
     "access": "public"

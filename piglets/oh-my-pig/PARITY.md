@@ -9,6 +9,7 @@ States used in this document:
 - **expected**: compared against real `omp`; every difference matched a narrow, cited allowlist entry (`ON_PURPOSE`, `HOST`, `LISTED`, `PORT_EXTRA`, `NO_CONSUMER_AT_TAG`, or `OMP_ARTIFACT`).
 - **tests**: the port has its own Go tests, not compared against live `omp` output.
 - **listed**: a documented omission or difference in an area `UPSTREAM.md` or `piglets/pig-tern/frontend/OMP-UPSTREAM.md`.
+  Paths under `piglets/pig-tern/` are in [pigpen](https://github.com/Pi-in-Go/pigpen), where this Piglet was developed; `npm` and `scripts/` commands in the records below were run there.
 - **host**: requires a change in PiG's host or SDK.
 - **absent**: not ported.
 

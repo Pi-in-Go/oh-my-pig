@@ -20,6 +20,7 @@ The extension replaces PiG's built-in tools of the same names, so use it through
 none of the built-ins:
 
 ```sh
-npm run stage
 pig --piglet dist/staged/piglets/oh-my-pig/piglet.yaml
 ```
+
+The [repository README](../../README.md) has the commands that stage the Piglet under `dist/staged`.

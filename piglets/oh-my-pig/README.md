@@ -13,8 +13,8 @@ beyond it.
 
 ## What it is
 
-- **A derivative of [pig-tern](../pig-tern/README.md).** The manifest extends pig-tern, and the frontend
-  member is pig-tern's with omp's look fixed on: the same roles and node shapes omp sends to Tern, so Tern's
+- **A derivative of [pig-tern](https://github.com/Pi-in-Go/pigpen/tree/main/piglets/pig-tern).** The frontend
+  member is pig-tern's frontend package, pinned in `frontend/go.mod`, with omp's look fixed on: the same roles and node shapes omp sends to Tern, so Tern's
   built-in styles for omp apply. It keeps PiG's own names towards Tern and does not present itself as omp.
   Its mark pairs PiG's active sprite pig head with omp's π on the welcome banner (in Tern and plain terminals)
   and uses the same animated pig head for Tern's working spinner. Outside Tern, PiG draws as usual.
@@ -24,15 +24,25 @@ beyond it.
 
 ## Build and run
 
+From the repository root:
+
 ```sh
-npm run stage
+rm -rf dist/staged
+mkdir -p dist/staged/piglets/oh-my-pig/packages
+cp -R piglets/oh-my-pig/. dist/staged/piglets/oh-my-pig/
+cp -R components/oh-my-pig dist/staged/piglets/oh-my-pig/packages/oh-my-pig
+sed 's|local:\.\./\.\./components/oh-my-pig|local:./packages/oh-my-pig|g' \
+  piglets/oh-my-pig/piglet.yaml > dist/staged/piglets/oh-my-pig/piglet.yaml
+sed 's|=> \.\./\.\./\.\./components/oh-my-pig/|=> ../packages/oh-my-pig/|' \
+  piglets/oh-my-pig/frontend/go.mod > dist/staged/piglets/oh-my-pig/frontend/go.mod
+
 pig piglet validate dist/staged/piglets/oh-my-pig/piglet.yaml
 PIG_SOURCE_ROOT=/path/to/pig-git-checkout \
   pig piglet build dist/staged/piglets/oh-my-pig/piglet.yaml --format binary --out ./oh-my-pig
 ./oh-my-pig          # in a Tern pane
 ```
 
-Building needs a Go toolchain and, for pig-tern's member, Stencil's Go SDK for Tern from the Go module proxy.
+Building needs a Go toolchain and, from the Go module proxy, pig-tern's frontend package and Stencil's Go SDK for Tern.
 
 ## Browser relay (Chrome extension)
 
