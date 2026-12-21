@@ -3,7 +3,7 @@ package search
 import (
 	"os"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/hashline"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 )
 
 // maxSnapshotFileBytes mirrors MAX_SNAPSHOT_FILE_BYTES in crates/pi-edit/src/store.rs:23.

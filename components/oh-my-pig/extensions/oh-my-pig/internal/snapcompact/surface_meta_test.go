@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/surface"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/surface"
 )
 
 func TestSurfaceCompactionMeta_SnapcompactBeforeCompact(t *testing.T) {

@@ -13,8 +13,8 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/browser"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ternwire"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/browser"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ternwire"
 )
 
 // Helper types & functions ported from tern-tab.ts, dialogs.ts, storage-state.ts, select-options.ts.

@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/hashline"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 )
 
 // Formatting helpers mirroring omp's grouped-file-output.ts, match-line-format.ts,

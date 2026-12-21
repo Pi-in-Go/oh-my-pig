@@ -13,13 +13,13 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/github"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/intent"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/modes"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/schemaorder"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/settings"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/toolcmd"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/surface"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/github"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/modes"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/schemaorder"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/settings"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/toolcmd"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/surface"
 )
 
 // Expected default top-level registered tool set for Extension() matching omp

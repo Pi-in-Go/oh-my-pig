@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/hashline"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 )
 
 // Finding N8: End-to-end integration replay of all 20 edit calls (plus their reads)

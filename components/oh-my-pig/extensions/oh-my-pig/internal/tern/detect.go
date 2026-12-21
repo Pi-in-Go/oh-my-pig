@@ -12,7 +12,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ternwire"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ternwire"
 )
 
 // TerminalID mirrors omp's `TerminalId` from `packages/tui/src/terminal-capabilities.ts`.

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/relay"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/relay"
 )
 
 // upstream: packages/coding-agent/src/tools/browser/registry.ts:308-356,

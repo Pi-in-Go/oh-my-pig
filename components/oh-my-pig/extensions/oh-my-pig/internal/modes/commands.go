@@ -14,12 +14,12 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/commit"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/eval"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/jobs"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/toolcmd"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/surface"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/commit"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/eval"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ompsession"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/toolcmd"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/surface"
 )
 
 // upstream: packages/coding-agent/src/slash-commands/helpers/context-report.ts

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/dirs"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
 )
 
 // upstream: packages/tui/test/terminal-capabilities.test.ts: "recognizes tern via TERM_PROGRAM despite its plain xterm TERM"

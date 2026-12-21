@@ -40,7 +40,7 @@ import (
 	"testing"
 	"time"
 
-	ohmypig "github.com/MichaelKinsy/pigpen/oh-my-pig"
+	ohmypig "github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig"
 )
 
 // ompDiffHostValidate is PiG's host validator when the test is built with -tags pighost, else nil.

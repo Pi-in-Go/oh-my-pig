@@ -21,8 +21,8 @@ import (
 	"unicode/utf8"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/dirs"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
 )
 
 // Semantic grep (`find` / jfind) ported from omp v19.1.1:

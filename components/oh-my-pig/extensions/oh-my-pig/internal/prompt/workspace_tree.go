@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/search"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/search"
 )
 
 // upstream: packages/coding-agent/src/workspace-tree.ts:1-353

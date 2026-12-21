@@ -6,7 +6,7 @@ import (
 	"sync"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/projecttrust"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/projecttrust"
 )
 
 // upstream: packages/coding-agent/src/lsp/settings.ts, packages/coding-agent/src/tools/tool-timeouts.ts

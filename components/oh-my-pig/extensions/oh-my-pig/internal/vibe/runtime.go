@@ -18,11 +18,11 @@ import (
 	"unicode/utf16"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/agents"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/jobs"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lifecycle"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/prompt"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/settings"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/agents"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/prompt"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/settings"
 )
 
 // upstream: packages/coding-agent/src/vibe/runtime.ts:1-1577

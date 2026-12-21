@@ -12,8 +12,8 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/autolearn"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/settings"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/autolearn"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/settings"
 )
 
 // upstream: packages/coding-agent/src/memory-backend/settings.ts:12-40

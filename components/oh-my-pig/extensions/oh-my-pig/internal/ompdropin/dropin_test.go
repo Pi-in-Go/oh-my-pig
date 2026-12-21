@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/agents"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/prompt"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/settings"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/agents"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ompdropin"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/prompt"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/settings"
 )
 
 func TestHarnessDiscoveryDisabledToggle(t *testing.T) {

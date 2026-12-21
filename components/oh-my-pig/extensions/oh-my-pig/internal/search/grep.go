@@ -18,9 +18,9 @@ import (
 	"unicode/utf8"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/dirs"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/hashline"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
 )
 
 // upstream: packages/coding-agent/src/tools/grep.ts:90-115,

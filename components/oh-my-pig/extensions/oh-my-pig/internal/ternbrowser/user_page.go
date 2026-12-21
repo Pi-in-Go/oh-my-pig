@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ternwire"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ternwire"
 )
 
 // PagePlacement is where OpenUserPage docks a page relative to the current pane.

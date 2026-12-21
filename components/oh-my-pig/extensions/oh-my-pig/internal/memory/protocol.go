@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
 )
 
 // upstream: packages/coding-agent/src/internal-urls/memory-protocol.ts:1-491

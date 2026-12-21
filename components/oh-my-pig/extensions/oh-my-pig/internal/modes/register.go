@@ -6,11 +6,11 @@ import (
 	"strings"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/gate"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/intent"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lifecycle"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/schemaorder"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/toolcmd"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/schemaorder"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/toolcmd"
 )
 
 // Register wires omp's modes (plan, goal, loop, btw), magic keywords, hidden

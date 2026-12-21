@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/gate"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
 )
 
 // Tests for CheckStagedGate including plan-mode refusals, atomic multi-file blocking,

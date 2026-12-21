@@ -6,8 +6,8 @@ import (
 	"errors"
 
 	fe "github.com/MichaelKinsy/PiG/extensions/sdk/frontend"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/surface"
 	ternfe "github.com/MichaelKinsy/pigpen/piglets/pig-tern/frontend"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/surface"
 )
 
 // Frontend is the member's factory, the symbol the Piglet build registers.

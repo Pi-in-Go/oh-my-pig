@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/commit"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/commit"
 )
 
 // upstream: packages/coding-agent/src/slash-commands/builtin-commit.ts:1-42

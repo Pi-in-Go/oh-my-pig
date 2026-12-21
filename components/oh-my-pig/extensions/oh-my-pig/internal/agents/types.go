@@ -11,7 +11,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/jobs"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
 )
 
 // AgentSource identifies where an agent definition was loaded from.

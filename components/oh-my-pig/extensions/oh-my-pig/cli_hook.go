@@ -10,9 +10,9 @@ import (
 
 	"github.com/MichaelKinsy/PiG/extensions/sdk/clihook"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/relay"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ompdropin"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ompsession"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/relay"
 )
 
 // The Binary resumes omp's sessions as its own. PiG chooses the session to resume (--resume's picker,

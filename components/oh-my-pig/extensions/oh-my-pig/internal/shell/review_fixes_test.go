@@ -14,10 +14,10 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/approval"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/jobs"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lifecycle"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/approval"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
 )
 
 // Tests covering every blocking and non-blocking review finding and upstream

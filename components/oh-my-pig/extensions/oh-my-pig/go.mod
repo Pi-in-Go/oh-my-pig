@@ -1,4 +1,4 @@
-module github.com/MichaelKinsy/pigpen/oh-my-pig
+module github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig
 
 go 1.26
 

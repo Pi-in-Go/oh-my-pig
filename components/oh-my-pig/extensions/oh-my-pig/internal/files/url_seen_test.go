@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/hashline"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/web"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/web"
 )
 
 // Covers URL reads with reader output, :raw, line selectors, host:port/, and head truncation.

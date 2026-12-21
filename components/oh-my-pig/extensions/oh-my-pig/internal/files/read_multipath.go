@@ -13,9 +13,9 @@ import (
 	"unicode"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/hashline"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/search"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/search"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
 )
 
 // SuffixResolution records a unique workspace-suffix fallback match on a missing path.

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/filelock"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/filelock"
 )
 
 // A Mirror keeps translations of omp sessions in one PiG session directory, where PiG's own `--resume`,

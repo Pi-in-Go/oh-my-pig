@@ -7,7 +7,7 @@ import (
 	"unicode"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/tern"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/tern"
 )
 
 // Port of wolfiesch/omp-side (agent-side): `/side <question>` forks the current

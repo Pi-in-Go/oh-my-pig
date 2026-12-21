@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ternwire"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ternwire"
 )
 
 // BlockEntry is one browser block of a Tern window.

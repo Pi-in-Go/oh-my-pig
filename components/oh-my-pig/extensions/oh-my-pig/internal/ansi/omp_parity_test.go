@@ -9,9 +9,9 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/brand"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/files"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/surface"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/brand"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/files"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/surface"
 )
 
 // Tests in this file assert against real omp v19.1.1 outputs captured in

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ternwire"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ternwire"
 )
 
 // fakeAnswer mirrors packages/coding-agent/test/tools/tern-fake-daemon.ts:12.

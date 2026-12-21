@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/jobs"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
 )
 
 // upstream: packages/coding-agent/src/async/job-manager.ts, packages/coding-agent/src/async/auto-background.ts

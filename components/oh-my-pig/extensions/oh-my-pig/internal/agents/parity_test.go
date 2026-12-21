@@ -16,12 +16,12 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/intent"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/jobs"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/lifecycle"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/schemaorder"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/settings"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/urls"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/schemaorder"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/settings"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
 )
 
 var durationAttrRE = regexp.MustCompile(`duration="[0-9.]+(?:ms|s|m|h)"`)

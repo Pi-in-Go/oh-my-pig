@@ -1,12 +1,15 @@
-module github.com/MichaelKinsy/pigpen/piglets/oh-my-pig/frontend
+module github.com/Pi-in-Go/oh-my-pig/piglets/oh-my-pig/frontend
 
 go 1.26.0
 
+// PiG resolves this requirement to the version-matched staged SDK at build time.
 require github.com/MichaelKinsy/PiG/extensions/sdk v0.9.0
 
 require (
-	github.com/MichaelKinsy/pigpen/oh-my-pig v0.0.0
-	github.com/MichaelKinsy/pigpen/piglets/pig-tern/frontend v0.0.0
+	// pig-tern's frontend package, which holds the Tern drawing and omp's look (Options.Omp).
+	// The pin is the last commit on pigpen's feat/oh-my-pig branch that touches it.
+	github.com/MichaelKinsy/pigpen/piglets/pig-tern/frontend v0.0.0-20261207131459-4613f950066d
+	github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig v0.0.0
 )
 
 require (
@@ -16,7 +19,6 @@ require (
 	golang.org/x/text v0.35.0 // indirect
 )
 
-replace (
-	github.com/MichaelKinsy/pigpen/oh-my-pig => ../../../components/oh-my-pig/extensions/oh-my-pig
-	github.com/MichaelKinsy/pigpen/piglets/pig-tern/frontend => ../../pig-tern/frontend
-)
+// The extension lives in this repository. A staged build copies it to ./packages/oh-my-pig and
+// rewrites this path (see the README).
+replace github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig => ../../../components/oh-my-pig/extensions/oh-my-pig

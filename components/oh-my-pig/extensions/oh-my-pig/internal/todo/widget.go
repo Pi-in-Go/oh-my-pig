@@ -11,7 +11,7 @@ import (
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/PiG/extensions/sdk/kit"
 	sdktui "github.com/MichaelKinsy/PiG/extensions/sdk/tui"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ansi"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ansi"
 )
 
 const (

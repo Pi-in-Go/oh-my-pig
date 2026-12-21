@@ -46,8 +46,8 @@ import (
 	"testing"
 	"time"
 
-	ohmypig "github.com/MichaelKinsy/pigpen/oh-my-pig"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/intent"
+	ohmypig "github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
 )
 
 const ompDiffBaseCases = 15922

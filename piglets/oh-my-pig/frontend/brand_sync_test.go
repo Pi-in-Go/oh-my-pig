@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	fe "github.com/MichaelKinsy/PiG/extensions/sdk/frontend"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/brand"
 	ternfe "github.com/MichaelKinsy/pigpen/piglets/pig-tern/frontend"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/brand"
 )
 
 // TestBrandCompositionMatchesExtension verifies that the frontend member's

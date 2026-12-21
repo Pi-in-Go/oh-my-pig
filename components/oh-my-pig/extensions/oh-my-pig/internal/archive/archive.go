@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompsession"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ompsession"
 	"math"
 	"os"
 	"path/filepath"

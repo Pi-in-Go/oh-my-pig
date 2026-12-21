@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/hashline"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 )
 
 // upstream: packages/coding-agent/src/internal-urls/conflict-protocol.ts,

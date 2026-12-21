@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/surface"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/surface"
 )
 
 // relayRecheckPath is the HTTP POST path on a running relay asking connected extensions to reload.

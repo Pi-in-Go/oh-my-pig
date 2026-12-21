@@ -8,8 +8,8 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ansi"
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/settings"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ansi"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/settings"
 )
 
 // Live omp-style `/settings` overlay backed strictly by PiG's sdk.SettingsManager

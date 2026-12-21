@@ -16,7 +16,7 @@ import (
 
 	"github.com/MichaelKinsy/PiG/extensions/sdk/clihook"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/relay"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/relay"
 )
 
 // browserRelayCLIOptions holds parsed arguments for `oh-my-pig browser-relay`.

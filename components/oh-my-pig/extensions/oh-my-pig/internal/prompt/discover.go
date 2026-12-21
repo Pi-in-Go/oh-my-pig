@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/MichaelKinsy/pigpen/oh-my-pig/internal/ompdropin"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ompdropin"
 )
 
 // SkillEntry is one skill surfaced in the <skills> section of the system prompt.
