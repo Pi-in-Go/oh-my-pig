@@ -3,7 +3,8 @@
 
 Every allowlist entry replaces brittle `file:LINE` references with:
   - `ref_file`: relative path under the repo root, the extension root
-    (`components/oh-my-pig/extensions/oh-my-pig/`), or `PiG <path>` under the
+    (`components/oh-my-pig/extensions/oh-my-pig/`), a `piglets/pig-tern/frontend/` path
+    (pigpen's pig-tern frontend package, found through `pig_tern_frontend_dir`), or `PiG <path>` under the
     external PiG checkout (`$PIG_SRC`, or alias `$PIG_CHECKOUT_DIR`; when
     neither is set, `PiG <path>` refs skip resolution with a visible note).
   - `ref_term`: a distinctive phrase (string) or non-empty list of phrases that
@@ -35,6 +36,45 @@ from typing import Any, Callable
 PROOF_DIR = Path(__file__).resolve().parent
 REPO_ROOT = PROOF_DIR.parent.parent.parent
 EXT_ROOT = REPO_ROOT / "components" / "oh-my-pig" / "extensions" / "oh-my-pig"
+
+# pig-tern's frontend package holds the omp look (`omp_*.go`, `OMP-UPSTREAM.md`). It lives in pigpen, and this
+# repository pins it as a Go module in `frontend/go.mod`. Allowlists keep naming its files by their pigpen path.
+PIG_TERN_FRONTEND_MODULE = "github.com/MichaelKinsy/pigpen/piglets/pig-tern/frontend"
+PIG_TERN_FRONTEND_PREFIX = "piglets/pig-tern/frontend/"
+_PIG_TERN_FRONTEND_DIR: list[Path | None] = []
+
+
+def pig_tern_frontend_dir() -> Path | None:
+    """Locate the source of pig-tern's frontend package.
+
+    Order: `PIG_TERN_FRONTEND` (a directory), a sibling `piglets/pig-tern/frontend` (the pigpen layout), then
+    the copy in the Go module cache for the version pinned in `frontend/go.mod`.
+    """
+    env = (os.environ.get("PIG_TERN_FRONTEND") or "").strip()
+    if env:
+        return Path(env)
+    sibling = REPO_ROOT / "piglets" / "pig-tern" / "frontend"
+    if sibling.is_dir():
+        return sibling
+    if not _PIG_TERN_FRONTEND_DIR:
+        import subprocess
+
+        found = ""
+        try:
+            out = subprocess.run(
+                ["go", "list", "-m", "-f", "{{.Dir}}", PIG_TERN_FRONTEND_MODULE],
+                cwd=PROOF_DIR.parent / "frontend",
+                env={**os.environ, "GOWORK": "off", "GOFLAGS": "-mod=mod"},
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+            if out.returncode == 0:
+                found = out.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            found = ""
+        _PIG_TERN_FRONTEND_DIR.append(Path(found) if found else None)
+    return _PIG_TERN_FRONTEND_DIR[0]
 
 
 def default_pig_root() -> Path | None:
@@ -78,6 +118,12 @@ def _locate_ref_file(
     p_ext = ext_root / ref_file
     if p_ext.is_file():
         return p_ext, False
+    if ref_file.startswith(PIG_TERN_FRONTEND_PREFIX):
+        tern_dir = pig_tern_frontend_dir()
+        if tern_dir is not None:
+            p_tern = tern_dir / ref_file[len(PIG_TERN_FRONTEND_PREFIX):]
+            if p_tern.is_file():
+                return p_tern, False
     return p_repo, False
 
 def _normalize_subject_candidates(subject: Any, ctx: str) -> list[str]:

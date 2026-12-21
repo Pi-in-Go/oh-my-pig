@@ -39,7 +39,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 import sys
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
-from allowlist_refs import resolve_allowlist_entries  # noqa: E402
+from allowlist_refs import pig_tern_frontend_dir, resolve_allowlist_entries  # noqa: E402
 DEFAULT_DRAWING_ALLOWLIST_PATH = SCRIPT_DIR / "drawing_allowlist.json"
 
 # Tern DOM classes that correspond directly to TSP node kinds (sf-<kind>).
@@ -246,8 +246,9 @@ def _expand_tip_variants_tsp(raw_tips: list[str]) -> set[str]:
 
 
 def _load_pig_tern_tips() -> set[str]:
-    """Read `ompWelcomeTips` from `piglets/pig-tern/frontend/omp_transcript.go`."""
-    go_path = SCRIPT_DIR.parent.parent / "pig-tern" / "frontend" / "omp_transcript.go"
+    """Read `ompWelcomeTips` from `omp_transcript.go` in pig-tern's frontend package."""
+    frontend_dir = pig_tern_frontend_dir()
+    go_path = (frontend_dir or SCRIPT_DIR) / "omp_transcript.go"
     raw: list[str] = []
     if go_path.is_file():
         txt = go_path.read_text(encoding="utf-8")

@@ -1,12 +1,13 @@
-# oh-my-pig: an homage to omp, on PiG. It derives from pig-tern (the frontend slot is inherited through extends and
-# then replaced by this Piglet's own member, which is pig-tern's member with omp's look fixed on), keeps none of PiG's
-# built-in tools, and takes omp's tools, prompt and commands from the oh-my-pig extension. PARITY.md lists what is
-# ported. Not affiliated with omp's authors.
+# oh-my-pig: an homage to omp, on PiG. The frontend member is pig-tern's frontend package with omp's look fixed on
+# (pinned in frontend/go.mod). The Piglet keeps none of PiG's built-in tools and takes omp's tools, prompt and
+# commands from the oh-my-pig extension. PARITY.md lists what is ported. Not affiliated with omp's authors.
+#
+# In pigpen this manifest extended pig-tern's (local:../pig-tern/piglet.yaml). PiG resolves extends only from a
+# relative local file or a contributed source scheme, so a repository outside pigpen cannot name pig-tern's
+# manifest. Everything pig-tern's manifest set (the frontend slot, skills: [], user and workspace discovery) is
+# set here directly, so the effective Piglet is the same.
 name: oh-my-pig
 description: "An homage to omp (oh-my-pi) on PiG: omp's tools, prompt and commands as a Go extension, drawn natively in Tern with omp's look. Unofficial; parity with omp is a goal, not a promise."
-extends:
-  source: local:../pig-tern/piglet.yaml
-  version: "^0.1.0"
 release:
   version: 0.1.0
   changelog: ./CHANGELOG.md
@@ -231,7 +232,7 @@ strip:
 slots:
   frontend:
     member: ./frontend
-# A user's own extensions and skills stay available, as in pig-tern.
+# A user's own extensions and skills stay available.
 discovery:
   extensions: [user, workspace]
   skills: [user, workspace]

@@ -2759,7 +2759,7 @@ class TestDrawingHarnessFixes(unittest.TestCase):
           + `normalizeIconSpans` rules (`welcome.ts:110-145,258`, `key-hint-format.ts:106-137`,
           `icons.ts:40-70,117-120`), asserting every single one validates on `side="omp"` for both
           Tern (`compare.validate_welcome_tip_node`) and terminal (`ansi_capture.find_welcome_tip_line_indices`).
-        - Renders EVERY tip of the port's `ompWelcomeTips` (`piglets/pig-tern/frontend/omp_transcript.go`)
+        - Renders EVERY tip of the port's `ompWelcomeTips` (pig-tern's `frontend/omp_transcript.go`)
           through the port's `ompExpandTipKey` + `ompTipTextProps` rule, asserting every single one
           validates on `side="pig"` in `compare.validate_welcome_tip_node`.
         - Renders EVERY tip of the port's `welcomeTips` (`internal/ansi/chrome.go`) on both darwin and
@@ -2940,8 +2940,10 @@ class TestDrawingHarnessFixes(unittest.TestCase):
                             f"omp ANSI tip failed ({preset}, mac={mac}): {tip!r} -> {linked!r}",
                         )
 
-        # 2. Port Tern tips (`piglets/pig-tern/frontend/omp_transcript.go` -> ompWelcomeTips + ompTipTextProps)
-        tern_go = Path(__file__).resolve().parent.parent.parent / "pig-tern" / "frontend" / "omp_transcript.go"
+        # 2. Port Tern tips (pig-tern's `frontend/omp_transcript.go` -> ompWelcomeTips + ompTipTextProps)
+        tern_dir = compare.pig_tern_frontend_dir()
+        self.assertIsNotNone(tern_dir, "pig-tern's frontend source not found; set PIG_TERN_FRONTEND")
+        tern_go = tern_dir / "omp_transcript.go"
         self.assertTrue(tern_go.is_file(), f"missing {tern_go}")
         m_tern = re.search(r"var\s+ompWelcomeTips\s*=\s*\[\]string\{(.*?)\n\}", tern_go.read_text(encoding="utf-8"), re.S)
         self.assertIsNotNone(m_tern)
