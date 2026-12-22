@@ -73,7 +73,7 @@ func newFakeSSH(t *testing.T, opts ...func(*fakeSSHOpts)) *fakeSSHFixture {
 		}
 	}
 
-	// Fake ssh script parses OpenSSH flags (-G, -O check|exit, -M, -N, -f, -n, -o, -p, -i, --),
+	// Fake ssh script parses OpenSSH flags (-G, -O check|exit|stop, -M, -N, -f, -n, -o, -p, -i, --),
 	// logs the exact argv, simulates ControlMaster state files, and runs the remote command
 	// via /bin/sh -c with isolated HOME.
 	script := fmt.Sprintf(`#!/bin/sh
@@ -182,6 +182,10 @@ case "$MODE" in
 		elif [ "$OP" = "exit" ]; then
 			rm -f "$MARK"
 			printf 'EXIT: %%s\n' "$TARGET" >> "$LOG_FILE"
+			exit 0
+		elif [ "$OP" = "stop" ]; then
+			rm -f "$MARK"
+			printf 'STOP: %%s\n' "$TARGET" >> "$LOG_FILE"
 			exit 0
 		fi
 		exit 1
@@ -1386,14 +1390,18 @@ func TestFakeSSH_ControlMasterLifecycleAndSessionEndTeardown(t *testing.T) {
 		t.Fatalf("EnsureConnection(sess-2): %v", err)
 	}
 	lifecycle.End("sess-1")
-	if strings.Contains(fx.logText(t), "EXIT: prod") {
+	if strings.Contains(fx.logText(t), "STOP: prod") || strings.Contains(fx.logText(t), "EXIT: prod") {
 		t.Errorf("master closed prematurely while sess-2 still active:\n%s", fx.logText(t))
 	}
 
-	// Ending sess-2 tears down the ControlMaster socket.
+	// Ending sess-2 stops the ControlMaster: `-O stop` lets sessions another
+	// process still has on the socket finish, `-O exit` would cut them off.
 	lifecycle.End("sess-2")
-	if !strings.Contains(fx.logText(t), "EXIT: prod") {
-		t.Errorf("expected ControlMaster -O exit on last session end:\n%s", fx.logText(t))
+	if !strings.Contains(fx.logText(t), "STOP: prod") {
+		t.Errorf("expected ControlMaster -O stop on last session end:\n%s", fx.logText(t))
+	}
+	if strings.Contains(fx.logText(t), "EXIT: prod") {
+		t.Errorf("ControlMaster was told to exit, which ends other processes' sessions on it:\n%s", fx.logText(t))
 	}
 }
 

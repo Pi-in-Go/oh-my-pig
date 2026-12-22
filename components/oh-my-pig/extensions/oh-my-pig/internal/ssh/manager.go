@@ -1117,7 +1117,11 @@ func (m *Manager) closeConnectionInternal(ctx context.Context, host ConnectionTa
 	if err != nil || owner == controlOwnerConfig {
 		return
 	}
-	args := append([]string{"-O", "exit"}, m.buildCommonArgs(host, owner, ArgsOptions{})...)
+	// "stop", not "exit": the master stops taking new sessions and goes away once
+	// the ones it carries finish. Another process sharing this socket may still
+	// have a command or a transfer on it, and "exit" would cut that off.
+	// upstream: ssh/connection-manager.ts closeConnectionInternal (373c929d06)
+	args := append([]string{"-O", "stop"}, m.buildCommonArgs(host, owner, ArgsOptions{})...)
 	args = append(args, "--", target)
 	_, _ = m.execSSH(ctx, args, nil, 5*time.Second)
 }
