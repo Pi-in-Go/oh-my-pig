@@ -1112,12 +1112,10 @@ func RenderTaskDescription(cfg Config, discovered []AgentDefinition, parentSpawn
 	b.WriteString("  - Prefer one agent to investigate + edit.\n")
 	if cfg.BatchEnabled {
 		b.WriteString("- `context`: shared (`# Goal`, `# Contract` interfaces); NEVER repeat per task.\n")
-		if cfg.AsyncEnabled {
-			b.WriteString("- `wake`: `\"each\"` (default) delivers results as they land; `\"all\"` holds each briefly for its siblings (a slow one never holds the rest), then delivers them as one follow-up, and `wait` returns the batch.\n")
-			b.WriteString("  - `\"each\"`: each result actionable alone (integrate a slice while others run; act on the first finisher).\n")
-			b.WriteString("  - `\"all\"`: you act only on the set (merge scout or reviewer findings, compare designs, verify slices at the join). One result alone would get only \"noted, waiting on the others\" → `\"all\"`.\n")
-			b.WriteString("  - Top level: call default; a `tasks[]` item's `wake` overrides it (e.g. `\"each\"` for the result that unblocks you).\n")
-		}
+		// No `wake` guidance: omp v19.8.8's template guards those lines with
+		// `asyncEnabled`, which `task/index.ts` never passes, so the model
+		// never sees them (confirmed against the task description the 19.8.8
+		// binary sends). The field is in the schema either way.
 	}
 	if cfg.StepsEnabled {
 		b.WriteString("- `steps`: ordered stages for one agent; each is sent only after it finishes the previous one. Earlier stages' reports arrive as progress messages; the last stage's result is returned.\n")

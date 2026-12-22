@@ -67,14 +67,11 @@ func TestTaskRejectsAnUnknownWakeValue(t *testing.T) {
 	}
 }
 
-func TestTaskDescriptionExplainsWakeOnlyForBackgroundBatches(t *testing.T) {
-	cfg := DefaultConfig()
-	if desc := RenderTaskDescription(cfg, LoadBundledAgents(), "*"); !strings.Contains(desc, "- `wake`: `\"each\"` (default) delivers results as they land") {
-		t.Fatalf("no wake guidance:\n%s", desc)
-	}
-	cfg.BatchEnabled = false
-	if desc := RenderTaskDescription(cfg, LoadBundledAgents(), "*"); strings.Contains(desc, "`wake`") {
-		t.Fatalf("wake guidance without a batch:\n%s", desc)
+// omp v19.8.8 offers `wake` in the schema but never describes it (its
+// template's guard is never set); the port matches what the model really sees.
+func TestTaskDescriptionDoesNotDescribeWake(t *testing.T) {
+	if desc := RenderTaskDescription(DefaultConfig(), LoadBundledAgents(), "*"); strings.Contains(desc, "wake") {
+		t.Fatalf("task description mentions wake:\n%s", desc)
 	}
 }
 
