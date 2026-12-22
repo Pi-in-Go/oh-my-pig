@@ -53,3 +53,10 @@ See `ssh_test.go`:
 | `ssh://` remote-mirror hashline `edit` (`remote-mirror.ts`) | `packages/coding-agent/src/edit/remote-mirror.ts` | Owned by `internal/files` edit pipeline (`ssh://` declares `Write.Via = "handler"` for whole-file `write`, matching `ssh-protocol.ts:270`). |
 | `InternalUrlFilesystem` native Rust VFS callback | `packages/coding-agent/src/internal-urls/url-filesystem.ts` | PiG has no embedded Rust shell VFS; Go `internal/search` traverses `ssh://` directories via `urls.DirectoryReader` (`Handler.ReadDirectory`). |
 | Windows `compatShell` execution dispatch (`executeSSH`) | `packages/coding-agent/src/ssh/connection-manager.ts:620-645` (probing IS ported; command execution wrapper is part of `SshTool`) | `ssh://` explicitly refuses Windows hosts (`file-transfer.ts:39-43`); `HostInfo.CompatShell`/`CompatEnabled` probing is preserved for parity. |
+
+## Re-checked at omp `v19.8.8` (`70577af357`)
+
+- `ssh/`, `internal-urls/ssh-protocol.ts`, `discovery/ssh*.ts`, `capability/ssh.ts`, `utils/shell-quote.ts`, `utils/owner-private-dir.ts`: no change in `v19.6.0..v19.8.8`.
+- `ssh/connection-manager.ts` `closeConnectionInternal` (`373c929d06`, before `v19.6.0`): ported. Closing sends `ssh -O stop`, not `-O exit`, so sessions another process has on the shared master finish.
+- Paths that moved upstream: `ssh/sshfs-mount.ts` and `tools/ssh.ts` are gone at `v19.8.8`; what remains of them is in `ssh/connection-manager.ts` and `ssh/file-transfer.ts`. The "Not Ported" rows above that name them describe `v19.1.1`.
+- Not ported, from before `v19.6.0`: `file-transfer.ts` edit transfers (`readRemoteFileForEdit`, `updateRemoteFileIfUnchanged`, `sshTargetKey`), which belong to the `ssh://` edit mirror in `internal/files`; and the `ssh-protocol.ts` changes of that range, not compared here.

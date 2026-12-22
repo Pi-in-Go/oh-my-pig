@@ -198,3 +198,22 @@ Wiring notes:
 | `extract` Readability scoring (`@mozilla/readability`) | Uses DOM `article, main, [role=main]` / `document.body` + `htmlToMarkdown` conversion rather than Mozilla Readability's full DOM scorer. |
 | Picker-input probe validation in `fill` (`interactions.ts:935-997`) | `fill` enforces editable/enabled/read-only checks and native prototype value setter, without the synthetic `<input>` probe for date/color/range pickers. |
 | Auto-reload of a crashed renderer tab (`RENDERER_RELOADED_NOTE`, `tab-supervisor.ts:329, 1541-1554`) | On `Inspector.targetCrashed`, oh-my-pig fails the call with an explicit error (including a reminder to re-pass `allowed_domains` if the tab had an allowlist) and closes/removes the dead tab so the caller reopens it cleanly with `browser.open()`, rather than reattaching a new worker process and auto-reloading the crashed page. Whole-call timeouts DO reattach a fresh CDP session without reloading the page (enabling `Fetch.enable` on the new session before detaching the old one so 0 requests escape), restore all open-time settings via `configureSession`, preserve JS state, and append omp's `RECYCLE_RESETS` + `longerBudgetHint` + stalled-op clause. |
+
+## Re-checked at omp `v19.8.8` (`70577af357`)
+
+The pin above stays `v19.1.1` for everything not listed here. Read at `v19.8.8`, against the `v19.6.0..v19.8.8` diff:
+
+| Upstream path | Local file(s) | State at `v19.8.8` |
+|---|---|---|
+| `tools/browser/prelude.js`, `prelude.py` (`__omp_lit`) | `assets/prelude.js`, `assets/prelude.py`, `patterns.go` (`UnwrapPreludeLiterals`), `chromium_capture.go`, `chromium_handles.go`, `tab_call.go`, `internal/ternbrowser/call.go` | Ported. An object or dict whose only key is `__omp_fn`, `__omp_re` or `__omp_lit` is page data that looks like a marker; the prelude wraps it in `__omp_lit` and the Go side sends the inner value to the page as data. Tests: `prelude_literal_test.go` here and in `internal/ternbrowser`. |
+| `tools/browser/prelude.js` (missing member hints, handle printing) | `assets/prelude.js` | Ported, with the difference below. |
+| `tools/browser/prelude.py` (`_arguments` keeps a trailing `None` before keyword options) | `assets/prelude.py`, `chromium_capture.go` (`ariaSnapshotArgs`) | Ported for `ariaSnapshot(None, {...})`. Other helpers taking a leading `null` were not audited. |
+| `tools/browser/attach.ts` (`namesExactly`) | `resolve.go` (`pickNamedPage`), `chromium.go`, `relay_backend.go` | Ported: a page whose id or whole URL equals `target` is taken before any substring match. |
+| `tools/browser/network.ts`, `local-html-charset.ts`, `downloads.ts`, `tab-worker.ts`, `tab-supervisor.ts`, `tab-protocol.ts`, `actions.ts`, `launch.ts`, `page-shot.ts`, `native-windows.ts` | - | Read, not ported: UTF-8 for local HTML that names no charset, relay download disarm, agent cursor appearance, the managed Chrome for Testing download and its updates (the port downloads no browser). No change to which sites, files or tabs a call may reach. |
+
+### Deliberate differences kept at `v19.8.8`
+
+- **The Go side never decodes `__omp_lit` as a marker.** Upstream unwraps it in one decoder shared by every argument. Here `DecodePreludeFn` / `DecodePreludeRegExp` see the wrapper as an ordinary object, and only the code that sends arguments to the page as data unwraps it. A wrapper reaching a place that expects a function or pattern is refused, not run.
+- **`$` / `$$` hints** drop upstream's "or use page.$ inside tab.run": the port has no `tab.run`.
+- **The prelude re-sync is selective.** Not taken, because the port lacks the feature behind them: the `PRELUDE_ARGUMENTS` placeholder, `pageDialogs`, `form`, `fetchFile`, `act` / `expect`, `chromeDialogs` / `answerChromeDialog`, `allowDownloads`, the `observe` filter summary.
+- **`prompts/tools/browser*.md` stay at `v19.1.1`.** The `v19.8.8` text is a rewrite that describes those same helpers, and a model must not be told of a feature the port lacks.

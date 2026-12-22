@@ -78,3 +78,17 @@ Plan-mode write restrictions are enforced by `internal/gate` inside each tool af
 | Persistent SQLite grant store across sessions (`approval-cache.db`) | `tools/approval-cache.ts:1-148` | `always-ask-cached` target/folder grants (including `Approve File`, `Approve Directory`, and `Always Approve ...` choices and folder listings) are fully ported in-memory per session and released on `lifecycle.End`, without adding a SQLite driver/DB file across sessions. |
 | Custom approval dialog (`ui.approve` compact/expandable preview) & `tool_approval_requested` / `tool_approval_resolved` events | `tools/approval.ts:876-899`, `wrapper.ts:427-464` | PiG SDK `sdk.Context` exposes `Select` (omp's own RPC/extension-host fallback at `tools/approval.ts:900-938`) and has no `ui.approve` dialog or approval-audit events. |
 | Provider computer-use safety checks (`pendingSafetyChecks`) & ACP `acpApprovedArgs` bypass | `wrapper.ts:391-406,472-476` | Computer-use tool and ACP bridge are not ported. |
+
+## Re-checked at omp `v19.8.8` (`70577af357`)
+
+Only the `v19.6.0..v19.8.8` diff of `tools/approval.ts`, `tools/learn.ts`, `tools/bash-approval-policy.ts`, `tools/bash-access.ts`, `tools/bash-interceptor.ts` and `tools/bash-interactive.ts` was read. The tier table above is still the `v19.1.1` one: `approval.ts` changed between `v19.1.1` and `v19.6.0` and that range was not re-ported here.
+
+| Upstream change | Local | State |
+|---|---|---|
+| `tools/learn.ts`: a `skill` whose `name`, `description` and `body` are all blank strings is a placeholder, so the call is a lesson (`read` tier) | `learnRequestsSkill` in `approval.go` | Ported. A missing, null or non-string field still counts as a skill request (`write` tier): the stricter reading is kept where upstream's schema would have refused the call. Only the tier is decided here: the `learn` tool itself, in `internal/memory`, must also treat the placeholder as no skill. |
+| `tools/approval.ts`: the prompt carries the shell command and the tool call ids for the client | `PromptInfo`, `OnPrompt` in `approval.go` | Ported as a hook: PiG's `ctx.Select` has no field for them. Nothing sets `OnPrompt` yet. |
+| `tools/bash-*.ts` | - | `bash-approval-policy`, `bash-access`, `bash-interceptor`: no change. `bash-interactive`: UI only. |
+
+### Port additions
+
+- **`VisibleControls`**: text taken from tool arguments is shown in approval prompts, grant labels and the folder block with C0/C1 controls, DEL, U+2028/U+2029, bidirectional controls and invalid UTF-8 written as escapes (`\x1b`, `\r`, `\u202e`). A command could otherwise repaint or reorder the prompt the user approves. omp passes the text through; ours is stricter and stays.
