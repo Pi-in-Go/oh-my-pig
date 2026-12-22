@@ -133,3 +133,16 @@ Only the files below were re-checked; everything else in this file is as of `v19
 - Tool previews (`ui/tools/*`): the renderer entry sanitizes arguments, details and content before any painter runs; map keys are now sanitized too. Tests cover 20 tools.
 - Not ported: rich Markdown blocks, commit chips, fleet mention chips and the `/copy` hint for SVG figures on text-only terminals (`ui/transcript/messages/assistant-message.tsx`). The host draws assistant replies in the terminal, so there is no painter here to change. In Tern these are drawn by Tern itself.
 
+
+### Second pass against `v19.8.8`
+
+| Drawn part | `v19.8.8` source | What changed here |
+|---|---|---|
+| Bash notices | `tools/bash.ts`, `ui/tools/bash.tsx` | `term_bash.go` and `native_run.go` read `[exit code N]`, `[took N.NNs]`, `[timed out after Ns]`, `[cancelled]`, `[aborted]` and `[backgrounded as <id> ...]`, and still read the earlier texts that old sessions hold. The native card strips the timeout notice too. |
+| Edit card, sloppy form | `ui/tools/edit.tsx`, `edit/modes/sloppy.ts` | The call reads `@@:open` headers for its paths and draws the payload rows while pending. omp draws a computed diff there; nothing passes one to the renderer yet. |
+| Edit card, partly rejected | `ui/tools/edit.tsx` (`fileParts`) | `details.rejected` (and a file's `rejected`) with `IsError` draws the diff, then the rejection in the error tone. Only an error without `rejected` is a failed edit. |
+| Find card | `ui/tools/find.tsx` | `stats.failed` and `stats.expired` are named in the head as warnings. |
+| Title card codes | `session/session-title.ts` | Up to 8 characters; longer ones are fitted as omp fits them. |
+| `write` to `out://` | removed upstream | No longer drawn as reply prose; an old call draws as a write card with its content. |
+
+Checked and left as they were: the read card (it draws `details.displayContent`, never the `N|text` rows), the tagless `[path]` header (already read), the ask card's notes (`unchosen` is not drawn upstream either), `details.toolCommands` (already drawn).
