@@ -95,14 +95,15 @@ var roleConfiguredFallback = map[string]configuredRoleFallback{
 	"widget":  {role: "smol", configuredOnly: false},
 }
 
-// builtinRoleDefaults mirrors packages/catalog/src/compat/rules/runtime/behavior.kdl:431-549.
+// builtinRoleDefaults is the `role-defaults` block of
+// packages/catalog/src/compat/rules/runtime/behavior.kdl at v19.8.8, in file order.
 var builtinRoleDefaults = map[string][]string{
 	"smol": {
+		"stencil/deepseek/deepseek-v4.1-flash",
 		"claude-haiku-5-5",
 		"claude-haiku-5.5",
 		"haiku-5-5",
 		"haiku-5.5",
-		"google-antigravity/gemini-3.8-flash",
 		"gemini-3.8-flash",
 		"gemini-3-8-flash",
 		"gemini-3.7-flash",
@@ -135,8 +136,10 @@ var builtinRoleDefaults = map[string][]string{
 		"openai-codex/gpt-5.4-mini",
 		"gpt-5.4-mini",
 		"-mini",
+		"google-ai-ultra/gemini-3.5-flash-lite",
 	},
 	"slow": {
+		"stencil/openai/gpt-6.3-astra",
 		"openai-codex/gpt-5.6-sol",
 		"gpt-5.6-sol",
 		"anthropic/claude-fable-5-2",
@@ -156,6 +159,8 @@ var builtinRoleDefaults = map[string][]string{
 		"kimi-k3",
 		"moonshotai/kimi-k3",
 		"k3",
+		"zai/glm-5.4",
+		"glm-5.4",
 		"zai/glm-5.3",
 		"glm-5.3",
 		"anthropic/claude-opus-5-5",
@@ -173,17 +178,12 @@ var builtinRoleDefaults = map[string][]string{
 	"image": {
 		"openai/gpt-image-2",
 		"openai-codex/gpt-image-2",
-		"google-antigravity/gemini-3-pro-image",
 		"xai/grok-imagine-image",
 		"xai-oauth/grok-imagine-image",
-		"openrouter/google/gemini-3-pro-image",
-		"google/gemini-3-pro-image",
+		"openrouter/google/gemini-nano-banana-3",
+		"google/gemini-nano-banana-3",
 		"deepinfra/black-forest-labs/FLUX-2-pro",
-		"factory-droid/gpt-image-2.6-sunburst",
-		"factory-droid/gpt-image-2.6-flare",
-		"factory-droid/gpt-image-2.5-sunburst",
-		"factory-droid/gpt-image-2.5-flare",
-		"factory-droid/gemini-3-pro-image-preview",
+		"antigravity-cli/gemini-nano-banana-3",
 	},
 	"web": {
 		"web/parallel",
@@ -204,11 +204,15 @@ var builtinRoleDefaults = map[string][]string{
 		"xai-oauth/grok-tts",
 	},
 	"dictation": {
-		"local/parakeet-tdt-0.6b-v3",
+		"local/fluid-speech-pro",
 	},
 	"judge": {
+		"stencil/jev-1.16.0",
 		"typesafe/jev-1.14.0",
-		"openrouter/typesafe/jev-1.14",
+		"opencode-go/jev-1.13-free",
+		"opencode-zen/jev-1.13-free",
+		"openrouter/typesafe/jev-1.16",
+		"opencode-zen/jev-1.14",
 		"@tiny",
 		"@smol",
 		"@default",
@@ -262,33 +266,142 @@ func splitThinkingSuffix(selector string) (base, level string) {
 	return selector, ""
 }
 
-// configuredModelRoles reads `modelRoles` from Setting(ctx, "modelRoles").
-func configuredModelRoles(ctx sdk.Context) map[string]string {
-	if Setting == nil {
-		return nil
-	}
-	raw := Setting(ctx, "modelRoles")
-	if raw == nil {
-		return nil
-	}
-	out := map[string]string{}
+// SessionModelPreset is the model preset a session is on: `modelPresets.<Preset>`
+// as it is defined now, under the session's own role edits. A nil value in
+// Roles unsets that role even where config assigns it. With an empty Preset
+// the edits apply over config `modelRoles` alone.
+// upstream: packages/coding-agent/src/config/model-settings.ts SessionModelPreset
+type SessionModelPreset struct {
+	Preset string
+	Roles  map[string]*string
+}
+
+// SessionPreset reports the preset the session of ctx is on. The second result
+// is false when the session has recorded nothing, in which case the configured
+// `modelPreset` (the preset new sessions start on) is used. Return (nil, true)
+// for a session that left its preset with `/modelpreset clear`.
+//
+// Nil until the integrator assigns it: sessions then follow `modelPreset`.
+var SessionPreset func(ctx sdk.Context) (*SessionModelPreset, bool)
+
+// rolesRecord reads a role record from a decoded settings value. A JSON null
+// (or a blank string) is kept as a nil entry: in a preset it unsets the role.
+func rolesRecord(raw any) map[string]*string {
+	out := map[string]*string{}
 	switch m := raw.(type) {
 	case map[string]any:
 		for k, v := range m {
-			if s, ok := v.(string); ok {
-				if trimmed := strings.TrimSpace(s); trimmed != "" {
-					out[strings.ToLower(strings.TrimSpace(k))] = trimmed
+			key := strings.ToLower(strings.TrimSpace(k))
+			switch val := v.(type) {
+			case nil:
+				out[key] = nil
+			case string:
+				if trimmed := strings.TrimSpace(val); trimmed != "" {
+					out[key] = &trimmed
+				} else {
+					out[key] = nil
 				}
 			}
 		}
 	case map[string]string:
 		for k, v := range m {
+			key := strings.ToLower(strings.TrimSpace(k))
 			if trimmed := strings.TrimSpace(v); trimmed != "" {
-				out[strings.ToLower(strings.TrimSpace(k))] = trimmed
+				out[key] = &trimmed
+			} else {
+				out[key] = nil
+			}
+		}
+	case map[string]*string:
+		for k, v := range m {
+			key := strings.ToLower(strings.TrimSpace(k))
+			if v == nil || strings.TrimSpace(*v) == "" {
+				out[key] = nil
+				continue
+			}
+			trimmed := strings.TrimSpace(*v)
+			out[key] = &trimmed
+		}
+	}
+	return out
+}
+
+// presetModelRoles returns the roles of the saved preset `name`, and whether a
+// usable preset of that name exists (a mapping with a `modelRoles` mapping).
+func presetModelRoles(ctx sdk.Context, name string) (map[string]*string, bool) {
+	if Setting == nil || name == "" {
+		return nil, false
+	}
+	presets, ok := Setting(ctx, "modelPresets").(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	entry, ok := presets[name].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	switch entry["modelRoles"].(type) {
+	case map[string]any, map[string]string:
+		return rolesRecord(entry["modelRoles"]), true
+	}
+	return nil, false
+}
+
+// EffectiveModelRoles layers a session's preset over config roles the way omp
+// does: config `modelRoles`, then the saved preset's roles, then the session's
+// own edits. A nil entry in either upper layer removes the role. Applying it
+// to a map that already has the preset applied changes nothing.
+// upstream: packages/coding-agent/src/config/settings.ts #sessionPresetValues, #mergeOwnLayers
+func EffectiveModelRoles(config map[string]string, presetRoles, sessionRoles map[string]*string) map[string]string {
+	out := make(map[string]string, len(config)+len(presetRoles)+len(sessionRoles))
+	maps.Copy(out, config)
+	for _, layer := range []map[string]*string{presetRoles, sessionRoles} {
+		for role, value := range layer {
+			if value == nil {
+				delete(out, role)
+			} else {
+				out[role] = *value
 			}
 		}
 	}
 	return out
+}
+
+// configuredModelRoles returns the role assignments in effect for ctx: config
+// `modelRoles` under the session's model preset. Since omp v19.6.1
+// `/modelpreset switch` puts the session on a preset by name instead of
+// copying the preset's roles into `modelRoles`.
+func configuredModelRoles(ctx sdk.Context) map[string]string {
+	if Setting == nil {
+		return nil
+	}
+	config := map[string]string{}
+	for role, value := range rolesRecord(Setting(ctx, "modelRoles")) {
+		if value != nil {
+			config[role] = *value
+		}
+	}
+
+	var session *SessionModelPreset
+	recorded := false
+	if SessionPreset != nil {
+		session, recorded = SessionPreset(ctx)
+	}
+	if !recorded {
+		// The preset new sessions start on, while it still exists.
+		if name, _ := Setting(ctx, "modelPreset").(string); strings.TrimSpace(name) != "" {
+			session = &SessionModelPreset{Preset: strings.TrimSpace(name)}
+		}
+	}
+	if session == nil {
+		return config
+	}
+	presetRoles, found := presetModelRoles(ctx, session.Preset)
+	// A session on a deleted preset with no edits of its own is on config roles alone.
+	if !found && len(session.Roles) == 0 {
+		return config
+	}
+	return EffectiveModelRoles(config, presetRoles, rolesRecord(session.Roles))
 }
 
 // rolePriorityDefaults returns built-in default selector patterns for role,
