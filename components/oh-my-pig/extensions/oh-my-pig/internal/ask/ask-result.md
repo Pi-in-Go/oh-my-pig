@@ -3,6 +3,6 @@
 {{#if notes}}
 Option notes:
 {{#each notes}}
-- {{question}}: {{option}} [{{name}}={{jsonStringify value}}] — {{text}}
+- {{question}}: {{option}} [{{name}}{{#if hasValue}}={{jsonStringify value}}{{/if}}]{{#if unchosen}} (not chosen){{/if}} — {{text}}
 {{/each}}
 {{/if}}

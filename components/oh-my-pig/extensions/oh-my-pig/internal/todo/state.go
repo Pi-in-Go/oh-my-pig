@@ -1,14 +1,18 @@
 package todo
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf16"
 )
 
 // defaultInitPhase is the phase name for `init` given a flat `items` list with no explicit `phase`.
@@ -16,9 +20,9 @@ import (
 const defaultInitPhase = "Tasks"
 
 var (
-	taskIDPattern       = regexp.MustCompile(`^task-\d+$`)
+	taskIDPattern       = regexp.MustCompile(`^(?:task-)?\d+$`)
 	mdHeadingRe         = regexp.MustCompile(`^#{1,6}\s+(.+?)\s*$`)
-	mdTaskRe            = regexp.MustCompile(`^[-*+]\s*\\?\[(.?)\\?\]\s+(.+?)\s*$`)
+	mdTaskRe            = regexp.MustCompile(`(?s)^[-*+]\s*\\?\[(.?)\\?\](?:\s(.*))?$`)
 	internalURLSchemeRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*://`)
 	taskListDelimiters  = []struct {
 		pattern *regexp.Regexp
@@ -184,31 +188,74 @@ func normalizeInProgressTask(phases []TodoPhase) {
 	}
 }
 
-func resolveTaskOrError(phases []TodoPhase, content string, errs *[]string) (taskRef, bool) {
-	if content == "" {
-		*errs = append(*errs, "Missing task content")
-		return taskRef{}, false
-	}
-	ref, ok := findTaskByContent(phases, content)
-	if !ok {
-		if taskIDPattern.MatchString(content) {
-			*errs = append(*errs, fmt.Sprintf(
-				`Task "%s" not found. Tasks are referenced by content, not by IDs — pass the task's full text from the previous result.`,
-				content,
-			))
-		} else {
-			total := 0
-			for _, p := range phases {
-				total += len(p.Tasks)
+// notFoundLabelLimit caps the open-task labels quoted in a not-found hint.
+// upstream: packages/coding-agent/src/tools/todo.ts NOT_FOUND_LABEL_LIMIT
+const notFoundLabelLimit = 5
+
+// taskNotFoundHint is one hint per failed lookup batch: it says `task` takes
+// exact task text (never an index or ID) and quotes the first few open labels
+// so the model can retry without a `view` round trip.
+// upstream: packages/coding-agent/src/tools/todo.ts taskNotFoundHint
+func taskNotFoundHint(phases []TodoPhase, missing []string) string {
+	total := 0
+	var open []string
+	for _, phase := range phases {
+		for _, task := range phase.Tasks {
+			total++
+			if task.Status == StatusPending || task.Status == StatusInProgress {
+				open = append(open, task.Content)
 			}
-			hint := ""
-			if total == 0 {
-				hint = " (todo list is empty — was it replaced or not yet created?)"
-			}
-			*errs = append(*errs, fmt.Sprintf(`Task "%s" not found%s`, content, hint))
 		}
 	}
-	return ref, ok
+	if total == 0 {
+		return "The todo list is empty — was it replaced or not yet created?"
+	}
+	lead := "`task` must be a task's exact text."
+	for _, content := range missing {
+		if taskIDPattern.MatchString(content) {
+			lead = "Tasks are referenced by their exact text, not by index or ID (task-1)."
+			break
+		}
+	}
+	if len(open) == 0 {
+		return lead + " No open tasks remain; use view to list all tasks."
+	}
+	shown := open
+	if len(shown) > notFoundLabelLimit {
+		shown = shown[:notFoundLabelLimit]
+	}
+	quoted := make([]string, len(shown))
+	for i, content := range shown {
+		quoted[i] = jsonQuote(content)
+	}
+	more := ""
+	if len(open) > notFoundLabelLimit {
+		more = fmt.Sprintf(" (+%d more; use view)", len(open)-notFoundLabelLimit)
+	}
+	return lead + " Open tasks: " + strings.Join(quoted, ", ") + more
+}
+
+// jsonQuote is JSON.stringify for a string: no HTML escaping.
+func jsonQuote(s string) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		return strconv.Quote(s)
+	}
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+func resolveTaskOrError(phases []TodoPhase, content string, errs *[]string) (taskRef, bool) {
+	var contents []string
+	if content != "" {
+		contents = []string{content}
+	}
+	hits := resolveTasksOrError(phases, contents, errs)
+	if len(hits) == 0 {
+		return taskRef{}, false
+	}
+	return hits[0], true
 }
 
 func resolvePhaseOrError(phases []TodoPhase, name string, errs *[]string) (int, bool) {
@@ -223,15 +270,79 @@ func resolvePhaseOrError(phases []TodoPhase, name string, errs *[]string) (int, 
 	return idx, ok
 }
 
+// resolveTasksOrError resolves every targeted task, recording one error per
+// missing content and one shared hint for the batch.
+// upstream: packages/coding-agent/src/tools/todo.ts resolveTasksOrError
 func resolveTasksOrError(phases []TodoPhase, contents []string, errs *[]string) []taskRef {
+	if len(contents) == 0 {
+		*errs = append(*errs, "Missing task content")
+		return nil
+	}
 	hits := make([]taskRef, 0, len(contents))
+	var missing []string
 	for _, c := range contents {
-		if ref, ok := resolveTaskOrError(phases, c, errs); ok {
+		if ref, ok := findTaskByContent(phases, c); ok {
 			hits = append(hits, ref)
+		} else {
+			missing = append(missing, c)
+			*errs = append(*errs, fmt.Sprintf(`Task "%s" not found`, c))
 		}
+	}
+	if len(missing) > 0 {
+		*errs = append(*errs, taskNotFoundHint(phases, missing))
 	}
 	return hits
 }
+
+// isEncodedContainer reports whether a task entry is a JSON object or array
+// rather than task text. A phase object passed in `items` reaches the tool as
+// JSON text; storing that as a task label makes the task unaddressable.
+// upstream: packages/coding-agent/src/tools/todo.ts isEncodedContainer
+func isEncodedContainer(content string) bool {
+	trimmed := strings.TrimSpace(content)
+	if !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
+		return false
+	}
+	var parsed any
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+		return false
+	}
+	switch parsed.(type) {
+	case map[string]any, []any:
+		return true
+	}
+	return false
+}
+
+// rejectNonTextTasks rejects task entries that are not plain text and reports
+// whether any were found.
+// upstream: packages/coding-agent/src/tools/todo.ts rejectNonTextTasks
+func rejectNonTextTasks(items []string, errs *[]string) bool {
+	rejected := false
+	for _, content := range items {
+		if !isEncodedContainer(content) {
+			continue
+		}
+		preview := content
+		if units := utf16.Encode([]rune(content)); len(units) > 80 {
+			preview = string(utf16.Decode(units[:80])) + "…"
+		}
+		*errs = append(*errs, fmt.Sprintf(
+			"Task entries must be plain strings, got %s; group tasks into phases with list: [{phase, items: [...]}]",
+			preview,
+		))
+		rejected = true
+	}
+	return rejected
+}
+
+// initShapeHint names the two accepted `init` shapes.
+// upstream: packages/coding-agent/src/tools/todo.ts INIT_SHAPE_HINT
+const initShapeHint = `init wants list: [{"phase": "Name", "items": ["task", ...]}] or flat items: ["task", ...] (JSON arrays, not strings)`
+
+// todoFields are the declared tool parameters.
+// upstream: packages/coding-agent/src/tools/todo.ts TODO_FIELDS
+var todoFields = map[string]struct{}{"op": {}, "list": {}, "task": {}, "phase": {}, "items": {}}
 
 func namedTaskContents(phases []TodoPhase, entry TodoParams) []string {
 	contents := TodoTaskTargets(phases, entry)
@@ -284,13 +395,16 @@ func initPhases(entry TodoParams, errs *[]string) []TodoPhase {
 		hasList = true
 	}
 	if !hasList {
-		*errs = append(*errs, "Missing list for init operation")
+		*errs = append(*errs, "Missing list for init operation; "+initShapeHint)
 		return []TodoPhase{}
 	}
 	seenPhases := make(map[string]struct{}, len(list))
 	seenTasks := make(map[string]struct{})
-	phases := make([]TodoPhase, len(list))
-	for i, le := range list {
+	phases := make([]TodoPhase, 0, len(list))
+	for _, le := range list {
+		if rejectNonTextTasks(le.Items, errs) {
+			continue
+		}
 		name := le.Phase
 		if name == "" {
 			name = defaultInitPhase
@@ -307,18 +421,17 @@ func initPhases(entry TodoParams, errs *[]string) []TodoPhase {
 			seenTasks[content] = struct{}{}
 			tasks[j] = TodoItem{Content: content, Status: StatusPending}
 		}
-		phases[i] = TodoPhase{Name: name, Tasks: tasks}
+		phases = append(phases, TodoPhase{Name: name, Tasks: tasks})
 	}
 	return phases
 }
 
 func appendItems(phases []TodoPhase, entry TodoParams, errs *[]string) []TodoPhase {
-	if entry.PhaseSet && entry.Phase == "" {
-		*errs = append(*errs, "Missing phase name for append operation")
-		return phases
-	}
 	if len(entry.Items) == 0 {
 		*errs = append(*errs, "Missing items for append operation")
+		return phases
+	}
+	if rejectNonTextTasks(entry.Items, errs) {
 		return phases
 	}
 	seen := make(map[string]struct{}, len(entry.Items))
@@ -335,8 +448,10 @@ func appendItems(phases []TodoPhase, entry TodoParams, errs *[]string) []TodoPha
 	if hasDup {
 		return phases
 	}
+	// A blank `phase` is how schema-filling models spell "omitted"; both pick the default phase.
 	name := entry.Phase
-	if !entry.PhaseSet && name == "" {
+	if strings.TrimSpace(name) == "" {
+		name = ""
 		if active := NextActionableTask(phases); active != nil {
 			if ref, ok := findTaskByContent(phases, active.Content); ok {
 				name = phases[ref.phaseIdx].Name
@@ -538,9 +653,73 @@ func formatTodoActual(v any, domain bool) string {
 	}
 }
 
-// ResolveTodoParams validates raw tool arguments, repairing an omitted `op` for unambiguous shapes.
-// upstream: packages/coding-agent/src/tools/todo.ts:498-509
+// maxEncodedOpDepth bounds how many nested encodings UnwrapEncodedOp peels.
+// upstream: packages/coding-agent/src/tools/todo.ts MAX_ENCODED_OP_DEPTH
+const maxEncodedOpDepth = 3
+
+// UnwrapEncodedOp handles a model that JSON-encoded the whole operation into
+// `op` (`{"op": "{\"op\":\"init\",\"list\":[...]}"}`) instead of sending its
+// fields at the top level: the encoded object's fields replace `op` and win
+// over the outer ones. The input map is never modified.
+// upstream: packages/coding-agent/src/tools/todo.ts unwrapEncodedOp
+func UnwrapEncodedOp(raw map[string]any) map[string]any {
+	args := raw
+	for depth := 0; depth < maxEncodedOpDepth; depth++ {
+		if args == nil {
+			break
+		}
+		op, ok := args["op"].(string)
+		if !ok {
+			break
+		}
+		trimmed := strings.TrimSpace(op)
+		if !strings.HasPrefix(trimmed, "{") {
+			break
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil || parsed == nil {
+			break
+		}
+		next := make(map[string]any, len(args)+len(parsed))
+		for k, v := range args {
+			if k != "op" {
+				next[k] = v
+			}
+		}
+		for k, v := range parsed {
+			next[k] = v
+		}
+		args = next
+	}
+	return args
+}
+
+// ResolveTodoParams validates raw tool arguments, repairing the shapes models
+// routinely send: an omitted `op` beside an unambiguous payload, or the whole
+// operation JSON-encoded into `op`.
+// upstream: packages/coding-agent/src/tools/todo.ts resolveTodoParams
 func ResolveTodoParams(raw map[string]any, hasExistingPhases bool) (TodoParams, string) {
+	raw = UnwrapEncodedOp(raw)
+	// Undeclared keys are otherwise dropped silently, so `{op:"init", tasks:[...]}`
+	// would fail as "missing list" without telling the model which key was wrong.
+	// omp lists them in the order the model sent them; a Go map has lost that
+	// order, so they are sorted.
+	if op, _ := raw["op"].(string); op == string(OpInit) || op == string(OpAppend) {
+		var unknown []string
+		for key := range raw {
+			if _, ok := todoFields[key]; !ok {
+				unknown = append(unknown, `"`+key+`"`)
+			}
+		}
+		if len(unknown) > 0 {
+			sort.Strings(unknown)
+			hint := `append wants items: ["task", ...] and optional phase`
+			if op == string(OpInit) {
+				hint = initShapeHint
+			}
+			return TodoParams{}, "Invalid todo arguments: unknown field " + strings.Join(unknown, ", ") + "; " + hint
+		}
+	}
 	if raw == nil {
 		return TodoParams{}, `Invalid todo arguments: op must be "init", "start", "done", "rm", "drop", "append" or "view" (was missing)`
 	}
@@ -843,10 +1022,44 @@ func PhasesToMarkdown(phases []TodoPhase) string {
 		}
 		out = append(out, "# "+phase.Name)
 		for _, task := range phase.Tasks {
-			out = append(out, fmt.Sprintf("- [%s] %s", statusToMarker(task.Status), task.Content))
+			lines := strings.Split(task.Content, "\n")
+			out = append(out, fmt.Sprintf("- [%s] %s", statusToMarker(task.Status), lines[0]))
+			for _, line := range lines[1:] {
+				// Escape heading/list prefixes and mark blank lines that belong to the task.
+				out = append(out, todoContinuationIndent+escapeContinuation(line))
+			}
 		}
 	}
 	return strings.Join(out, "\n") + "\n"
+}
+
+// todoContinuationIndent prefixes the second and later lines of a task.
+// upstream: packages/coding-agent/src/tools/todo.ts TODO_CONTINUATION_INDENT
+const todoContinuationIndent = "  "
+
+// continuationMarker reports whether what follows a continuation line's
+// leading whitespace would read as Markdown structure, or is nothing at all.
+func continuationMarker(rest string) bool {
+	return rest == "" || strings.ContainsRune(`#*+\-`, rune(rest[0]))
+}
+
+// escapeContinuation puts a backslash before a heading or list prefix, and on
+// a blank line, so the line still reads as part of its task.
+func escapeContinuation(line string) string {
+	rest := strings.TrimLeftFunc(line, unicode.IsSpace)
+	if !continuationMarker(rest) {
+		return line
+	}
+	return line[:len(line)-len(rest)] + `\` + rest
+}
+
+// unescapeContinuation undoes escapeContinuation.
+func unescapeContinuation(line string) string {
+	rest := strings.TrimLeftFunc(line, unicode.IsSpace)
+	if !strings.HasPrefix(rest, `\`) || !continuationMarker(rest[1:]) {
+		return line
+	}
+	return line[:len(line)-len(rest)] + rest[1:]
 }
 
 // MarkdownToPhases parses a Markdown checklist back into todo phases.
@@ -857,7 +1070,8 @@ func MarkdownToPhases(md string) ([]TodoPhase, []string) {
 	currentIdx := -1
 
 	lines := strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n")
-	for lineNum, raw := range lines {
+	for lineNum := 0; lineNum < len(lines); lineNum++ {
+		raw := lines[lineNum]
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {
 			continue
@@ -867,25 +1081,42 @@ func MarkdownToPhases(md string) ([]TodoPhase, []string) {
 			currentIdx = len(phases) - 1
 			continue
 		}
-		if m := mdTaskRe.FindStringSubmatch(trimmed); m != nil {
-			if currentIdx == -1 {
-				phases = append(phases, TodoPhase{Name: "Todos", Tasks: []TodoItem{}})
-				currentIdx = len(phases) - 1
-			}
-			marker := m[1]
-			status, ok := markerToStatus(marker)
-			if !ok {
-				errs = append(errs, fmt.Sprintf(`Line %d: unknown status marker "[%s]" (use [ ], [x], [/], [-])`, lineNum+1, marker))
-				continue
-			}
-			rawContent := strings.TrimSpace(m[2])
-			phases[currentIdx].Tasks = append(phases[currentIdx].Tasks, TodoItem{
-				Content: rawContent,
-				Status:  status,
-			})
+		taskLine := lineNum + 1
+		m := mdTaskRe.FindStringSubmatch(strings.TrimLeftFunc(raw, unicode.IsSpace))
+		if m == nil {
+			errs = append(errs, fmt.Sprintf(`Line %d: unrecognized syntax "%s"`, taskLine, trimmed))
 			continue
 		}
-		errs = append(errs, fmt.Sprintf(`Line %d: unrecognized syntax "%s"`, lineNum+1, trimmed))
+		contentLines := []string{m[2]}
+		for lineNum+1 < len(lines) && strings.HasPrefix(lines[lineNum+1], todoContinuationIndent) {
+			line := lines[lineNum+1][len(todoContinuationIndent):]
+			// Preserve blank separators and indented headings and checkboxes.
+			trimmedLine := strings.TrimSpace(line)
+			if trimmedLine == "" || mdHeadingRe.MatchString(trimmedLine) || mdTaskRe.MatchString(trimmedLine) {
+				break
+			}
+			contentLines = append(contentLines, unescapeContinuation(line))
+			lineNum++
+		}
+		content := strings.Join(contentLines, "\n")
+		if len(contentLines) == 1 {
+			content = strings.TrimSpace(contentLines[0])
+		}
+		if content == "" {
+			errs = append(errs, fmt.Sprintf(`Line %d: unrecognized syntax "%s"`, taskLine, trimmed))
+			continue
+		}
+		if currentIdx == -1 {
+			phases = append(phases, TodoPhase{Name: "Todos", Tasks: []TodoItem{}})
+			currentIdx = len(phases) - 1
+		}
+		marker := m[1]
+		status, ok := markerToStatus(marker)
+		if !ok {
+			errs = append(errs, fmt.Sprintf(`Line %d: unknown status marker "[%s]" (use [ ], [x], [/], [-])`, taskLine, marker))
+			continue
+		}
+		phases[currentIdx].Tasks = append(phases[currentIdx].Tasks, TodoItem{Content: content, Status: status})
 	}
 
 	normalizeInProgressTask(phases)

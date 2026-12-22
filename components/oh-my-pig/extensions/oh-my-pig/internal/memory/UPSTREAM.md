@@ -31,3 +31,24 @@ Port of omp's memory backends (`local`, `mnemopi`, `hindsight`), memory tools (`
 | `hindsight.{apiUrl,apiToken,apiKey,bankId,bankIdPrefix,scoping,globalScope,bankMission,retainMission,retainContext,recallBudget,recallMaxTokens,recallTypes,requestTimeoutMs,recallTimeoutMs,reflectTimeoutMs,retainTimeoutMs}` | upstream defaults | Yes | `hindsight.apiUrl` must be non-empty for Hindsight tool activation. |
 | `hindsight.mentalModelsEnabled` | `true` | Yes | Required alongside `memory.backend=hindsight` for `/memory mm ...` subcommands. |
 | `autolearn.enabled` | `false` | Yes | Required alongside a live memory backend to activate `learn`. |
+
+## Re-checked at v19.8.8
+
+Only the items below follow tag `v19.8.8`; the rest of this package is as it was at `v19.1.1`.
+
+- `tools/learn.ts` `requestedSkill`: a `skill` object whose `name`, `description` and `body` are all blank is a lesson-only call (`RequestedSkill`, used by `ExecuteLearn`). The approval tier for the same case is decided in `internal/approval`.
+- `prompts/tools/{recall,memory-edit}.md`: byte-identical to v19.8.8 (the preview note no longer names `truncated` and `full_length`, which the model never saw).
+- `prompts/tools/{learn,retain}.md`, `prompts/memories/read-path.md`: same text as v19.8.8 in the `{{#if}}` spelling the port's renderer reads.
+- `prompts/tools/reflect.md`, `prompts/system/hindsight-instructions.md`: byte-identical to v19.8.8.
+
+Changed on purpose:
+
+- `prompts/system/mnemopi-instructions.md` ends with omp's `autoRetain` off line ("Turns are not retained automatically..."). omp picks that line or "Automatic retention of completed turns is enabled for this session." from `mnemopi.autoRetain`; the port never retains a turn on its own, so it always sends the off line.
+
+Not applicable or not ported from the v19.6.0 to v19.8.8 range:
+
+| Change | Why |
+|---|---|
+| Local extraction re-stats session files before claiming stage 1 jobs (`memories/index.ts` `restatThreads`, `storage.ts` `listRecentThreads`) | The local consolidation pipeline is SQLite-backed and not ported. |
+| Memory backend start awaited before the first prompt (`session/session-memory.ts`) | The port's Mnemopi store is opened on each call; there is no asynchronous start to race. |
+| `mnemopi.autoRetain`, `mnemopi.autoRecall` turn hooks | Not ported; see the prompt note above. |

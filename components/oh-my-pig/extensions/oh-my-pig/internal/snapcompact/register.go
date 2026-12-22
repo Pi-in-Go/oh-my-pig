@@ -31,8 +31,12 @@ func isTopLevelForSurface(ctx sdk.Context) bool {
 	return IsSubagent == nil || !IsSubagent(ctx)
 }
 
-// DefaultMethodOrder mirrors packages/coding-agent/src/session/compaction-methods.ts.
-var DefaultMethodOrder = []string{"remote", "snapcompact", "handoff", "shake", "soft"}
+// DefaultMethodOrder is omp's default `compaction.methodOrder`. Of these the port runs `snapcompact` itself
+// and leaves `soft` and `handoff` to PiG's own summary; `remote`, `spotlight`, `shake` and `smolscan` are
+// passed over when the order is walked (wantsSnapcompactForMethodOrder), so the two names v19.6 added
+// change nothing here.
+// upstream: packages/coding-agent/src/session/compaction/registry.ts DEFAULT_COMPACTION_METHOD_ORDER
+var DefaultMethodOrder = []string{"remote", "snapcompact", "handoff", "spotlight", "shake", "smolscan", "soft"}
 
 // ParsedCompactArgs holds the result of parsing `/compact [mode] [focus]`.
 type ParsedCompactArgs struct {
@@ -394,8 +398,9 @@ func wantsSnapcompactForMethodOrder(order []string, forcedMode string, customIns
 	if strings.TrimSpace(customInstructions) != "" {
 		return false, false
 	}
-	// Walk configured methodOrder: skip "remote" (host-only server compaction) and
-	// "shake" (in-place pruning); if "snapcompact" comes before "soft"/"handoff", use it.
+	// Walk configured methodOrder: skip "remote" (host-only server compaction), "shake" (in-place
+	// pruning, run by /shake only), and "spotlight" and "smolscan" (not ported); if "snapcompact" comes
+	// before "soft"/"handoff", use it.
 	for _, method := range order {
 		switch strings.ToLower(strings.TrimSpace(method)) {
 		case "snapcompact":

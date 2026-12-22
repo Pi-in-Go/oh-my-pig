@@ -49,8 +49,9 @@ func loadTitleDriftQuestion() (titleDriftQuestionSpec, error) {
 	return spec, nil
 }
 
-// cardTitleLineRe matches `<icon> <CODE>: <title>` (upstream title-card.ts:44).
-var cardTitleLineRe = regexp.MustCompile(`^(\S+) ([A-Z0-9]{1,6}): (\S.*)$`)
+// cardTitleLineRe matches `<icon> <CODE>: <title>`; a code is 1 to 8 characters since omp v19.8
+// (upstream title-card.ts CARD_LINE, CODE_MAX).
+var cardTitleLineRe = regexp.MustCompile(`^(\S+) ([A-Z0-9]{1,8}): (\S.*)$`)
 
 // stripCardTitlePrefix extracts the plain title text from a card-form title
 // (`<icon> <CODE>: <title>`) when icon is 1-8 non-ASCII codepoints; otherwise

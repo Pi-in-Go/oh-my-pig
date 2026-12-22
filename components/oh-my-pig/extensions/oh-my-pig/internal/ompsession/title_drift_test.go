@@ -16,7 +16,9 @@ func TestStripCardTitlePrefix(t *testing.T) {
 		{"🧪 FLAKY: Fix flaky park tests", "Fix flaky park tests"},
 		{"Fix parser crash on empty input", "Fix parser crash on empty input"},
 		{"A CODE: Keep ASCII prefix", "A CODE: Keep ASCII prefix"},
-		{"🧪 TOOLONG7: Keep invalid code", "🧪 TOOLONG7: Keep invalid code"},
+		// omp v19.8: a code has up to 8 characters.
+		{"🧪 NTFCTNS8: Rework notifications", "Rework notifications"},
+		{"🧪 TOOLONG89: Keep invalid code", "🧪 TOOLONG89: Keep invalid code"},
 	}
 	for _, tc := range cases {
 		if got := stripCardTitlePrefix(tc.in); got != tc.want {

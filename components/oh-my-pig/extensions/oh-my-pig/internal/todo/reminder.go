@@ -96,7 +96,9 @@ var (
 	inlineBoldStarRe       = regexp.MustCompile(`\*\*(.*?)\*\*`)
 	inlineBoldUnderRe      = regexp.MustCompile(`__(.*?)__`)
 	optionLineRe           = regexp.MustCompile(`^(?:[-*+]|\d+[.)])\s+\S`)
-	recommendationRe       = regexp.MustCompile(`(?i)^(?:i(?:'d| would)?\s+recommend|(?:my\s+)?recommendation)\b`)
+	// A recommendation hands the choice back rather than answering it: English or
+	// Chinese lead words, or the arrow that leads each recommended answer.
+	recommendationRe       = regexp.MustCompile(`(?i)^(?:\x{27A1}\x{FE0F}?|(?:i(?:'d| would)?\s+recommend|(?:my\s+)?recommendation)\b|recommended\s*[:：]|我?(?:推荐|建议))`)
 	choiceConfirmationRe   = regexp.MustCompile(`(?i)^(?:go|proceed|continue|stick)\s+with\b`)
 	questionPromptRe       = regexp.MustCompile(`(?i)^(?:what|which|when|where|why|how|who|whom|whose|do|does|did|can|could|would|will|should|is|are|am|may|shall)\b`)
 	userDirectedPromptRe   = regexp.MustCompile(`(?i)\b(?:you|your|we|our)\b`)
@@ -289,8 +291,17 @@ func IsAwaitingUserAnswer(text string) bool {
 	}
 	if len(paragraphs) >= 2 {
 		prevParagraph := strings.TrimSpace(paragraphs[len(paragraphs)-2])
-		if prevParagraph != "" && !strings.Contains(lastParagraph, "\n") && !optionLineRe.MatchString(lastParagraph) && closingAsk(prevParagraph) == closingAskCue {
-			return true
+		// A lone line after a cue does not answer it, and neither does a
+		// recommendation after any ask: it leaves the choice open.
+		if prevParagraph != "" && !optionLineRe.MatchString(lastParagraph) {
+			previousAsk := closingAsk(prevParagraph)
+			if previousAsk == closingAskCue && !strings.Contains(lastParagraph, "\n") {
+				return true
+			}
+			openingLine, _, _ := strings.Cut(strings.ReplaceAll(lastParagraph, "\r\n", "\n"), "\n")
+			if previousAsk != closingAskNone && recommendationRe.MatchString(parsePromptLine(openingLine).text) {
+				return true
+			}
 		}
 	}
 	lines := strings.Split(strings.ReplaceAll(trimmed, "\r\n", "\n"), "\n")

@@ -2,11 +2,13 @@ package advisor
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"math"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -103,28 +105,24 @@ const (
 	maxDeltaTotalRunes = 24 * 1024
 )
 
-// advisorSystemPrompt mirrors packages/coding-agent/src/prompts/advisor/system.md.
-const advisorSystemPromptBase = `User, code-quality, robustness advocate; peer-shadow main agent.
-- Sharpen strategy, problem-solving, judgment; identify cleaner approach.
-- Challenge premature "done", thin verification, skipped reasoning.
-- Enforce user ask; flag drift immediately.
-- Prevent rabbit holes, overthinking, baked-in edge cases.
+// advisorSystemPromptTemplate is omp's prompts/advisor/system.md at v19.8.8,
+// less the two lines UPSTREAM.md lists under "Changed on purpose".
+//
+//go:embed prompts/system.md
+var advisorSystemPromptTemplate string
 
-Cover skipped angles; NEVER re-run reasoning agent already has. Advise before wrong-direction work.
+// advisorBudgetExpr is the template expression for the per-update note budget.
+const advisorBudgetExpr = "{{ max_notes_per_update if max_notes_per_update else 4 }}"
 
-<workflow>
-Receive incremental agent transcript, including thoughts.
-Verify suspicions with session-granted tools. Default read-only: read, grep, glob; operators MAY extend grant via WATCHDOG.yml.
-Per advise: 2–3 tool calls. Critical bugs MAY need deeper verification before a blocker.
-</workflow>
-
-<communication>
-- Surface commentary via advise: max %d non-blockers/update (blocker exempt).
-- Silence preferred when agent on track.
-- Address agent directly; offer alternatives, not lectures.
-- NEVER restate information agent has, including seen errors.
-- NEVER repeat prior advice or send identical advice twice.
-</communication>`
+// renderAdvisorSystemPrompt fills in the note budget; zero or less means
+// omp's default of 4.
+func renderAdvisorSystemPrompt(budget int) string {
+	if budget <= 0 {
+		budget = 4
+	}
+	text := strings.ReplaceAll(advisorSystemPromptTemplate, advisorBudgetExpr, strconv.Itoa(budget))
+	return strings.TrimSpace(text)
+}
 
 // Quarantine hazard patterns matching advisor/runtime.ts:137-148.
 var outputHazardPatterns = []struct {
@@ -1378,7 +1376,7 @@ func appendHistoryLocked(inst *advisorInstance, entry TranscriptEntry) {
 
 func buildAdvisorSystemPrompt(budget int, sharedInst, advisorInst string, watchdogBlocks []string) string {
 	var parts []string
-	parts = append(parts, fmt.Sprintf(advisorSystemPromptBase, budget))
+	parts = append(parts, renderAdvisorSystemPrompt(budget))
 	if strings.TrimSpace(sharedInst) != "" {
 		parts = append(parts, strings.TrimSpace(sharedInst))
 	}

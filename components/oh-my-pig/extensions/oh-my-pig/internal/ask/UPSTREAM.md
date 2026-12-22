@@ -1,6 +1,6 @@
 # Upstream reference: `ask`
 
-Ported from omp (`https://github.com/can1357/oh-my-pi`, MIT, tag `v19.1.1`, commit `31ffee513f`).
+Ported from omp (`https://github.com/can1357/oh-my-pi`, MIT, tag `v19.1.1`, commit `31ffee513f`). The items under "Re-checked at v19.8.8" follow tag `v19.8.8`; everything else is as it was at `v19.1.1`.
 
 ## Upstream files followed
 
@@ -10,9 +10,33 @@ Ported from omp (`https://github.com/can1357/oh-my-pi`, MIT, tag `v19.1.1`, comm
 - `packages/coding-agent/src/prompts/tools/ask-result.md` — verbatim result template (embedded via `//go:embed`).
 - `packages/coding-agent/src/prompts/tools/ask-split-radio-groups.md` — verbatim split-radio error template (embedded via `//go:embed`).
 - `packages/utils/src/dom/parser.ts` — `decodeEntities` (semicolon-terminated fixed table + numeric character refs), `VOID_ELEMENTS`, `RAW_TEXT_CLOSE` (`script`/`style` only), `CLOSE_ON_OPEN`, `P_CLOSERS`, SVG namespace self-closing, `parseStartTag`, `parseInto` (implemented stdlib-only in `html_tokenize.go`).
-- `packages/tui/src/html-form/parse.ts` — `parseHtmlForm`, `FormSection`, `FormBlock`, `FormField`, `ChoiceOption`, `FormSpan`, Unicode JS whitespace collapsing, automatic "Other", image-in-label alt text, tables, lists, preformatted blocks, hidden inputs.
-- `packages/tui/src/html-form/data.ts` — `FormData` (JS property iteration order, unescaped JSON), `choiceValue`, `textValue` (including `0x`/`0b`/`0o` literals), `fieldError` (WHATWG URL schemes, rune-safe pattern truncation), `defaultFormData`, `fieldQuestions`, `blockText`, `fieldContexts`, `formAnswers`.
-- `packages/tui/src/tools/ask.ts` — `AskToolDetails` (`answers`, `notes`, `timedOut`) plus `form` (`*HtmlForm`) so the Tern-native frontend can draw the whole form at once.
+- `packages/coding-agent/src/tools/html-form/parse.ts` (was `packages/tui/src/html-form/parse.ts`) — `parseHtmlForm`, `FormSection`, `FormBlock`, `FormField`, `ChoiceOption`, `FormSpan`, Unicode JS whitespace collapsing, automatic "Other", image-in-label alt text, tables, lists, preformatted blocks, hidden inputs.
+- `packages/coding-agent/src/tools/html-form/data.ts` (was `packages/tui/src/html-form/data.ts`) — `FormData` (JS property iteration order, unescaped JSON), `choiceValue`, `textValue` (including `0x`/`0b`/`0o` literals), `fieldError` (WHATWG URL schemes, rune-safe pattern truncation), `defaultFormData`, `fieldQuestions`, `blockText`, `fieldContexts`, `formAnswers`.
+- `packages/coding-agent/src/tools/details/ask.ts` (was `packages/tui/src/tools/ask.ts`) — `AskToolDetails` (`answers`, `notes`, `timedOut`) plus `form` (`*HtmlForm`) so the Tern-native frontend can draw the whole form at once.
+
+## Re-checked at v19.8.8
+
+- `tools/ask.ts`, result text only: a note keeps its line breaks with later lines indented two spaces, a note without a value prints `[name]`, and a note on an option left unchosen prints ` (not chosen)`.
+- `tools/html-form/data.ts`: `OptionNote.value` is optional and `unchosen` is new. `OptionNote.Value` is now `any` (nil when absent).
+- `prompts/tools/ask-result.md`: same text as v19.8.8 in the `{{#if}}` spelling the port's renderer reads.
+- `prompts/tools/ask-headless-fork.md`: byte-identical to v19.8.8.
+
+Notes still reach the result only through `FormatAskResult`: the field-by-field dialog the port uses cannot collect them.
+
+Changed on purpose in `ask.md` (the rest is v19.8.8 text):
+
+- The free-input line still says the constraints "are enforced". omp v19.8.8 says they are hints, because its form dialog flags a broken answer and lets it through. The port asks field by field, and that path (`askText`, in omp too) asks again until the answer is valid.
+- No `<pre class="mermaid">` and no `<booldeck>`: the port parses neither, so the model is not told about them.
+
+Not ported from the v19.1.1 to v19.8.8 range:
+
+| Change | Why |
+|---|---|
+| `<booldeck>` swipe cards (`parse.ts` `SwipeCard`, `deckProblems`, `askCard`, `ask-booldeck-invalid.md`) | Not done in this pass. It can be ported: omp's field-by-field path asks each card with one select. |
+| `<pre class="mermaid">` blocks | Not done in this pass; needs a parser change and a drawing. |
+| Images pasted into free-text answers (`FormImages`) | PiG dialogs return plain text. |
+| `ask` no longer `exclusive`; it waits for earlier calls of its batch | PiG schedules tool calls. |
+| `packages/utils/src/dom/parser.ts` changes (73 lines) | Not re-checked. |
 
 ## Settings read by omp
 

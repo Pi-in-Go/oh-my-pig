@@ -300,6 +300,22 @@ type LearnSkillPayload struct {
 	Body        string `json:"body"`
 }
 
+// RequestedSkill returns the `skill` payload a `learn` call actually requests,
+// or nil for a lesson-only call. Strict tool schemas make `skill`
+// required-nullable, and some models spell "absent" as an object of blank
+// strings instead of null. Any non-blank field still goes to skill validation.
+// upstream: packages/coding-agent/src/tools/learn.ts requestedSkill
+func RequestedSkill(skill *LearnSkillPayload) *LearnSkillPayload {
+	if skill == nil {
+		return nil
+	}
+	blank := func(s string) bool { return strings.TrimSpace(s) == "" }
+	if blank(skill.Name) && blank(skill.Description) && blank(skill.Body) {
+		return nil
+	}
+	return skill
+}
+
 // LearnParams holds arguments for the `learn` tool.
 type LearnParams struct {
 	Memory  string             `json:"memory"`
@@ -878,6 +894,7 @@ func ExecuteLearn(ctx sdk.Context, params LearnParams) (*sdk.ToolResult, error) 
 		return nil, fmt.Errorf("learn is not available with memory.backend=%q", backend)
 	}
 
+	params.Skill = RequestedSkill(params.Skill)
 	if params.Skill != nil {
 		safeName, _ := autolearn.SanitizeSkillName(params.Skill.Name)
 		if params.Skill.Action == "create" && safeName != "" && autolearn.IsAuthoredSkillCollision(ctx, safeName, agentDir) {

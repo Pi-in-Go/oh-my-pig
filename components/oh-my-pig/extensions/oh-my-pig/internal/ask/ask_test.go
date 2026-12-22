@@ -717,9 +717,20 @@ func TestAskNumberUnderscoreRejectedAndResultTemplateRendered(t *testing.T) {
 	withNotes := FormatAskResult(d, false, false, []OptionNote{{
 		Name: "db", Question: "Database", Option: "Postgres", Value: "a<b", Text: "fast\nreliable",
 	}})
-	wantNotes := "User answers:\n{\n  \"db\": \"pg\"\n}\nOption notes:\n- Database: Postgres [db=\"a<b\"] — fast reliable"
+	wantNotes := "User answers:\n{\n  \"db\": \"pg\"\n}\nOption notes:\n- Database: Postgres [db=\"a<b\"] — fast\n  reliable"
 	if withNotes != wantNotes {
 		t.Fatalf("notes rendering mismatch:\ngot:\n%s\nwant:\n%s", withNotes, wantNotes)
+	}
+	// upstream: packages/coding-agent/test/tools/ask.test.ts: "tells the model a note sits on an unchosen option, keeping the note's lines"
+	unchosen := FormatAskResult(d, false, false, []OptionNote{{
+		Name: "store", Question: "Session store", Option: "Postgres", Unchosen: true, Text: "  too heavy\r\n\tfor   now\n\n",
+	}})
+	if want := "- Session store: Postgres [store] (not chosen) — too heavy\n  for now"; !strings.HasSuffix(unchosen, "Option notes:\n"+want) {
+		t.Fatalf("unchosen note:\n%s", unchosen)
+	}
+	raw, _ := json.Marshal(OptionNote{Name: "store", Question: "q", Option: "o", Unchosen: true, Text: "t"})
+	if string(raw) != `{"name":"store","question":"q","option":"o","unchosen":true,"text":"t"}` {
+		t.Fatalf("unchosen note details: %s", raw)
 	}
 }
 
