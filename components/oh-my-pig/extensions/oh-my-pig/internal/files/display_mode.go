@@ -88,3 +88,28 @@ func (p rowPrefix) lines(text string, start int) string {
 		return text
 	}
 }
+
+const (
+	readRawLineHash   = "- :raw verbatim without anchors/prefixes (skips the display-width limit); combine :2-4:raw or :raw:2-4 for exactly those lines.\n"
+	readRawLineNumber = "- :raw verbatim without line prefixes (skips the display-width limit); combine :2-4:raw or :raw:2-4 for exactly those lines.\n"
+	readRawLinePlain  = "- :raw verbatim (skips the display-width limit); combine :2-4:raw or :raw:2-4 for exactly those lines.\n"
+	readSelectedLine  = "- Selected file: `[foo.ts#1A2B]` snapshot+lines. Copy `[FILENAME#TAG]` for anchored edits; NEVER invent tag.\n"
+)
+
+// ReadDescriptionForMode renders the `read` tool description for a display
+// mode. read.md holds the hashline rendering; the other two differ in the
+// `:raw` line and drop the line about snapshot tags, which only hashline
+// output has.
+// upstream: packages/coding-agent/src/prompts/tools/read.md (IS_HL_MODE, HAS_LINE_NUMBERS)
+func ReadDescriptionForMode(mode FileDisplayMode) string {
+	text := readDescription
+	if !mode.HashLines {
+		raw := readRawLinePlain
+		if mode.LineNumbers {
+			raw = readRawLineNumber
+		}
+		text = strings.Replace(text, readRawLineHash, raw, 1)
+		text = strings.Replace(text, readSelectedLine, "", 1)
+	}
+	return strings.TrimSpace(text)
+}

@@ -109,17 +109,13 @@ func Register(e *sdk.Extension) {
 	readDef := schemaorder.Apply(sdk.ToolDefinition{
 		Name:        "read",
 		Label:       "Read",
-		Description: strings.TrimSpace(readDescription),
+		Description: ReadDescriptionForMode(FileDisplayMode{HashLines: DefaultEditMode == "hashline"}),
 		Parameters: sdk.Schema{
 			"type": "object",
 			"properties": map[string]any{
 				"path": map[string]any{
 					"type":        "string",
 					"description": "Local path, internal URI, or URL; selectors inline.",
-				},
-				"rev": map[string]any{
-					"type":        "string",
-					"description": "Git revision (branch, tag, or commit SHA) to read from instead of the working tree.",
 				},
 			},
 			"required":             []string{"path"},
@@ -129,13 +125,6 @@ func Register(e *sdk.Extension) {
 			path, ok := params["path"].(string)
 			if !ok {
 				return nil, fmt.Errorf("invalid read arguments: path must be a string")
-			}
-			if rawRev, exists := params["rev"]; exists && rawRev != nil {
-				rev, ok := rawRev.(string)
-				if !ok {
-					return nil, fmt.Errorf("invalid read arguments: rev must be a string")
-				}
-				return executeReadAtRevWithCtx(ctx, hashline.ForSession(ctx), ctx.Cwd(), path, rev)
 			}
 			return executeReadWithCtx(ctx, hashline.ForSession(ctx), ctx.Cwd(), path)
 		},

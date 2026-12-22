@@ -17,4 +17,3 @@ Sources:
 - URLs: reader text/markdown, :raw original HTML; bare host:port needs trailing slash.
 - PDF/DOCX/PPTX/XLSX/EPUB: extracted text; notebooks: editable cells; images: decoded inline.
 - Archives (ZIP, JAR, APK, WHL, TAR, TAR.GZ, TGZ): directory listing; member via archive.ext:member/path.
-- `rev`: read a file or directory at a git revision (branch, tag, commit SHA) instead of the working tree. At a revision a selector-shaped suffix is always a selector: `notes:1` selects lines of `notes`, never an entry named `notes:1`.
