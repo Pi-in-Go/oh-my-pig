@@ -6,7 +6,7 @@ Port of omp's process-wide pause gate (`AgentPauseGate`) and `/pause` slash comm
 
 - `packages/agent/src/pause.ts:25-107` (`AgentPauseGate`, `agentPauseGate` -> `Gate`, `DefaultGate`)
 - `packages/coding-agent/src/slash-commands/builtin-control.ts:24-40,112-120` (`/pause` slash command, `pauseWorkStatus` -> `WorkStatus` / `WorkSummary`)
-- `packages/tui/src/overlays/pause-screen.ts:28-31,412-440` (`PauseWorkStatus`, interactive resume lifecycle & `Resumed after <dur> — agents are running again.`)
+- `packages/coding-agent/src/modes/view-model/overlays/pause-screen.ts` (was `packages/tui/src/overlays/pause-screen.ts:28-31,412-440`; line numbers are from the old file) (`PauseWorkStatus`, interactive resume lifecycle & `Resumed after <dur> — agents are running again.`)
 
 ## Architecture & hooks
 
@@ -32,5 +32,9 @@ Port of omp's process-wide pause gate (`AgentPauseGate`) and `/pause` slash comm
 
 | Feature | Upstream file | Why not ported |
 |---|---|---|
-| Fullscreen ANSI/native `PauseScreenComponent` live-clock alternate-screen overlay | `packages/tui/src/overlays/pause-screen.ts:55-410` | PiG subprocess extensions render interactive dialogs via `ctx.Select` rather than owning the host's fullscreen alternate screen; interactive `/pause` uses a blocking `ctx.Select` Resume prompt and always resumes on dismiss/Esc. |
+| Fullscreen ANSI/native `PauseScreenComponent` live-clock alternate-screen overlay | `packages/coding-agent/src/ui/overlays/panels/pause-screen.tsx` (was `packages/tui/src/overlays/pause-screen.ts:55-410`) | PiG subprocess extensions render interactive dialogs via `ctx.Select` rather than owning the host's fullscreen alternate screen; interactive `/pause` uses a blocking `ctx.Select` Resume prompt and always resumes on dismiss/Esc. |
 | Provider-call boundary parking inside host agent loop | `packages/agent/src/agent-loop.ts` | PiG host owns the top-level provider loop; `internal/pause` parks tool boundaries via `EventToolCall` and exposes `WaitUntilResumed(ctx)` for extension-owned loops (subagents, advisors, eval). |
+
+## v19.8.8
+
+`packages/agent/src/pause.ts` is unchanged between v19.6.0 and v19.8.8 (`git diff --stat`), so nothing was ported. The Go code was not compared again line by line.

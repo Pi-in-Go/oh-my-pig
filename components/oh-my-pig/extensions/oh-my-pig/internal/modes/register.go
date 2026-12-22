@@ -438,16 +438,16 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 		Description: "View and manage installed plugins",
 		Handler:     m.handlePluginsCommand,
 	})
-	// omp 19.8.x: `/reload` (alias `/refresh`) replaces `/reload-plugins`. The old
-	// name stays registered so existing habits and scripts keep working.
-	for _, name := range []string{"reload", "refresh"} {
-		e.RegisterCommand(name, sdk.CommandOptions{
-			Description: "Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP)",
-			Handler:     m.handleReloadCommand,
-		})
-	}
+	// omp 19.8.x: `/reload` (alias `/refresh`) replaces `/reload-plugins`. The
+	// host owns `/reload` (its built-in runs before any extension command of that
+	// name), so only the alias is registered here; it asks the host for the same
+	// reload. The old name stays registered so existing habits keep working.
+	e.RegisterCommand("refresh", sdk.CommandOptions{
+		Description: "Reload everything that reaches the context (alias of /reload)",
+		Handler:     m.handleRefreshCommand,
+	})
 	e.RegisterCommand("reload-plugins", sdk.CommandOptions{
-		Description: "Reload context sources (old name of /reload)",
+		Description: "Reload skills, commands and tools (old name; /reload reloads everything)",
 		Handler:     m.handleReloadPluginsCommand,
 	})
 	e.RegisterCommand("trace", sdk.CommandOptions{

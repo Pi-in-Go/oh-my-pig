@@ -37,3 +37,7 @@ Ported from **omp v19.1.1** (`github.com/can1357/oh-my-pi`, MIT), incorporating 
 | `model-usage-journal` sidecar (`#recordUsage` / `appendModelUsage` with `purpose: "composer-prediction"`) | PiG's extension SDK `ctx.Complete` does not expose `sessionManager.appendModelUsage`. |
 | Wire-level abort propagation into `ctx.Complete` | PiG's `sdk.Context.Complete(model, req, auth)` does not accept a `context.Context` / `AbortSignal` across the subprocess wire; cancellation and the dynamic 15s/45s deadline abort waiting locally and discard any late response immediately while the host call drains. |
 | `ephemeralMaxTokensPreservesRequest()` per-model budget-thinking probe | PiG's `ctx.Complete` takes a uniform request map (`maxTokens: 1024`, plus `toolChoice: "none"` whenever active tools are present). `PredictionDeadline` still inspects `modelObj["compat"]` (`supportsPerMessageEffort` / `supportsConfigurationUpdate`) for upstream PR #19130 parity and future PiG registry metadata; when `compat` is omitted, thinking sessions on reasoning models safely use `ExtendedDeadline` (45s). |
+
+## v19.8.8
+
+`composer-prediction-controller.ts` and `composer-prediction-user.md` are unchanged between v19.6.0 and v19.8.8 (`git diff --stat`). The embedded prompt matches v19.8.8 word for word; it keeps the Handlebars `{{#if}}` form this package renders where omp now writes `{% if %}`. The Go code was not compared again line by line.
