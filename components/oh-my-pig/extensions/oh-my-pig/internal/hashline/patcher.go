@@ -95,6 +95,13 @@ type StagedFile struct {
 	HasTextOverride  bool
 	RecordSnapshot   bool
 	ClipboardAfter   *Clipboard
+	// PathHeader renders the response header as `[path]` with no snapshot tag
+	// (upstream HeaderKind::Path: every mode but hashline).
+	PathHeader bool
+	// Rejection holds the operations of this file the engine rejected while
+	// others applied (sloppy), as told to the model.
+	// upstream: crates/edit/src/engine.rs:189
+	Rejection string
 }
 
 // StageOptions configures StagePatch.
@@ -1521,6 +1528,9 @@ func FormatStagedFileText(file *StagedFile, responseTag string) string {
 		headerPath = file.MoveTo.Display
 	}
 	header := FormatHeader(headerPath, responseTag)
+	if file.PathHeader {
+		header = "[" + headerPath + "]"
+	}
 
 	var body string
 	if file.Op == EngineFileOpDelete {

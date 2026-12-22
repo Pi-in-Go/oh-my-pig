@@ -108,14 +108,15 @@ func executeEditDispatch(ctx sdk.Context, store *hashline.Store, cwd string, par
 	if mode == "apply_patch" || strings.HasPrefix(strings.TrimSpace(input), "*** Begin Patch") {
 		return executeEditApplyPatch(ctx, store, cwd, input)
 	}
-	if mode == "sloppy" || mode == "magic" {
-		if isRetiredOrSloppyV1951Payload(input) {
-			return executeSloppyV1951(ctx, store, cwd, input)
-		}
+	if mode == "magic" {
+		// Port-only: `magic` (a fast model writing the patch) is not ported;
+		// it accepts SEARCH/REPLACE blocks and otherwise reads sloppy.
 		if res, handled, err := tryExecuteSloppyOrMagic(ctx, store, cwd, input); handled {
 			return res, err
 		}
-		return executeSloppyV1951(ctx, store, cwd, input)
+	}
+	if mode == "sloppy" || mode == "magic" {
+		return executeSloppy(ctx, store, cwd, input)
 	}
 	return executeEdit(ctx, store, cwd, input)
 }
@@ -547,4 +548,24 @@ func applyUnifiedDiffHunks(orig, diffText string) (string, error) {
 		content = content[:pos] + newBlock + content[pos+len(oldBlock):]
 	}
 	return content, nil
+}
+
+// isRetiredSloppyDirective detects retired v19.4.x directives such as
+// `*** Insert Before Block:`, `*** Edit File:`, `*** Find`, which apply_patch
+// input must not carry.
+func isRetiredSloppyDirective(line string) bool {
+	t := strings.TrimSpace(line)
+	if !strings.HasPrefix(t, "***") {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(t, "***")))
+	for _, prefix := range []string{
+		"edit file:", "find", "replace", "replace block:", "delete block:", "cut", "cut block:",
+		"paste before", "paste after", "insert before", "insert after",
+	} {
+		if lower == prefix || strings.HasPrefix(lower, prefix+" ") || strings.HasPrefix(lower, prefix+"\t") || strings.HasPrefix(lower, prefix+":") {
+			return true
+		}
+	}
+	return false
 }

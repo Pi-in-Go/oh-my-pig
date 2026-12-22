@@ -88,7 +88,7 @@ func TestEditModesReplacePatchApplyPatchSloppy(t *testing.T) {
 	prevSetting := Setting
 	Setting = func(_ sdk.Context, key string) any {
 		if key == "edit.mode" {
-			return "sloppy"
+			return "magic"
 		}
 		return nil
 	}
@@ -102,6 +102,28 @@ func TestEditModesReplacePatchApplyPatchSloppy(t *testing.T) {
 	gotDst, _ = os.ReadFile(filepath.Join(dir, "dst.txt"))
 	if string(gotDst) != "alpha\nomega\n" {
 		t.Fatalf("sloppy dst.txt = %q", string(gotDst))
+	}
+
+	// Under sloppy, conflict markers in a Find are file text, not a
+	// SEARCH/REPLACE block.
+	Setting = func(_ sdk.Context, key string) any {
+		if key == "edit.mode" {
+			return "sloppy"
+		}
+		return nil
+	}
+	conflicted := filepath.Join(dir, "conflict.txt")
+	if err := os.WriteFile(conflicted, []byte("<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = executeEditDispatch(zero, nil, dir, map[string]any{
+		"input": "@@:open conflict.txt\n@@:find\n<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n@@:rep\nb\n",
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("sloppy conflict resolution failed: res=%+v err=%v", res, err)
+	}
+	if got, _ := os.ReadFile(conflicted); string(got) != "b\n" {
+		t.Fatalf("conflict.txt = %q", string(got))
 	}
 
 	// Verify dynamic schema shapes.

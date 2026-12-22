@@ -24,7 +24,7 @@ func withSloppyEditMode(t *testing.T) {
 	t.Cleanup(func() { Setting = prev })
 }
 
-func TestSloppyV1951OperationsAndFormatting(t *testing.T) {
+func TestSloppyDispatchOperationsAndFormatting(t *testing.T) {
 	withSloppyEditMode(t)
 	dir := t.TempDir()
 	var zero sdk.Context
@@ -35,7 +35,6 @@ func TestSloppyV1951OperationsAndFormatting(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := strings.Join([]string{
-		"@@:begin",
 		"@@:open a.ts",
 		"@@:find",
 		"  old();",
@@ -45,7 +44,6 @@ func TestSloppyV1951OperationsAndFormatting(t *testing.T) {
 		"new();",
 		"@@:after",
 		"after();",
-		"@@:end",
 	}, "\n")
 	res, err := executeEditDispatch(zero, nil, dir, map[string]any{"input": input})
 	if err != nil || res.IsError {
@@ -103,7 +101,7 @@ func TestSloppyV1951OperationsAndFormatting(t *testing.T) {
 }
 
 // upstream: crates/edit/tests/sloppy_parse.rs (retired_actions_are_not_recovered_on_any_target_spelling, malformed_raw_pairs_never_commit_an_earlier_file)
-func TestSloppyV1951RetiredActionsAndAtomicity(t *testing.T) {
+func TestSloppyDispatchRetiredActionsAndAtomicity(t *testing.T) {
 	withSloppyEditMode(t)
 	dir := t.TempDir()
 	var zero sdk.Context
@@ -218,11 +216,47 @@ func TestSloppyV1951RetiredActionsAndAtomicity(t *testing.T) {
 	if err != nil || !res.IsError {
 		t.Fatalf("expected ambiguous error result, got err=%v res=%+v", err, res)
 	}
-	if details, _ := res.Details.(map[string]any); details["errorKind"] != "ambiguous" {
-		t.Fatalf("expected errorKind=ambiguous, got %#v", res.Details)
+	if details, _ := res.Details.(map[string]any); details["errorKind"] != "no_match" || !strings.Contains(res.Content, "is ambiguous: 2 ordered tuples match") {
+		t.Fatalf("expected a no_match ambiguity, got %#v\n%s", res.Details, res.Content)
 	}
 	if b, _ := os.ReadFile(dupPath); string(b) != "dup\nmiddle\ndup\n" {
 		t.Fatalf("dup.txt modified on ambiguous error: %q", string(b))
+	}
+
+	// v19.8.8 retired the @@:begin / @@:end framing rows: both are unknown headers.
+	for _, framed := range []string{
+		"@@:begin\n@@:open dup.txt\n@@:find\nmiddle\n@@:rep\nMIDDLE\n",
+		"@@:open dup.txt\n@@:find\nmiddle\n@@:rep\nMIDDLE\n@@:end\n",
+	} {
+		res, err = executeEditDispatch(zero, nil, dir, map[string]any{"input": framed})
+		if err != nil || !res.IsError {
+			t.Fatalf("retired framing accepted: err=%v res=%+v", err, res)
+		}
+		if b, _ := os.ReadFile(dupPath); string(b) != "dup\nmiddle\ndup\n" {
+			t.Fatalf("dup.txt modified by retired framing: %q", string(b))
+		}
+	}
+
+	// Rejected operations beside applied ones: the diff lands and the result is an error.
+	res, err = executeEditDispatch(zero, nil, dir, map[string]any{
+		"input": "@@:open dup.txt\n@@:find\nmiddle\n@@:rep\nMIDDLE\n@@:find\nabsent line\n@@:rep\nx\n",
+	})
+	if err != nil || !res.IsError {
+		t.Fatalf("partial apply must be an error result: err=%v res=%+v", err, res)
+	}
+	details, _ := res.Details.(map[string]any)
+	rejected, _ := details["rejected"].(string)
+	if !strings.Contains(rejected, "Operation 2 did not match dup.txt") || !strings.Contains(res.Content, "Rejected the operations below") {
+		t.Fatalf("partial apply details = %#v\n%s", details, res.Content)
+	}
+	if !strings.HasPrefix(res.Content, "[dup.txt]\n") {
+		t.Fatalf("sloppy result must lead with a tagless [path] header:\n%s", res.Content)
+	}
+	if b, _ := os.ReadFile(dupPath); string(b) != "dup\nMIDDLE\ndup\n" {
+		t.Fatalf("applied operation did not land: %q", string(b))
+	}
+	if err := os.WriteFile(dupPath, []byte("dup\nmiddle\ndup\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
 	// Retired block directive inside *** Begin Patch apply_patch must also fail cleanly.
