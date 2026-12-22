@@ -15,18 +15,26 @@ import (
 
 // --- ARIA Snapshot, Extract, Screenshot, PDF, Evaluate ---
 
-func (t *cdpTab) captureAriaSnapshot(ctx context.Context, args []any, ft frameTarget) (*CallResult, error) {
-	var selector string
-	var optsMap map[string]any
-	if len(args) > 0 {
-		switch v := args[0].(type) {
-		case string:
-			selector = v
-			optsMap = argMap(args, 1)
-		case map[string]any:
-			optsMap = v
-		}
+// ariaSnapshotArgs reads tab.ariaSnapshot's (selector?, options?) arguments:
+// (selector), (selector, options), (options), or (null, options).
+func ariaSnapshotArgs(args []any) (selector string, opts map[string]any) {
+	if len(args) == 0 {
+		return "", nil
 	}
+	switch v := args[0].(type) {
+	case string:
+		return v, argMap(args, 1)
+	case map[string]any:
+		return "", v
+	case nil:
+		// ariaSnapshot(null, options): no selector, options in the second slot.
+		return "", argMap(args, 1)
+	}
+	return "", nil
+}
+
+func (t *cdpTab) captureAriaSnapshot(ctx context.Context, args []any, ft frameTarget) (*CallResult, error) {
+	selector, optsMap := ariaSnapshotArgs(args)
 	var opts ariaSnapshotOptions
 	if optsMap != nil {
 		if d, ok := optsMap["depth"].(float64); ok {
@@ -72,18 +80,28 @@ func (t *cdpTab) captureAriaSnapshot(ctx context.Context, args []any, ft frameTa
 	return &CallResult{Value: processed}, nil
 }
 
-func (t *cdpTab) extractReadable(ctx context.Context, args []any, ft frameTarget) (*CallResult, error) {
-	format := "markdown"
-	var opts map[string]any
-	if len(args) > 0 {
-		switch v := args[0].(type) {
-		case string:
-			format = v
-			opts = argMap(args, 1)
-		case map[string]any:
-			opts = v
-		}
+// extractArgs reads tab.extract's (format?, options?) arguments: (format),
+// (format, options), (options), or (null, options). The Python prelude sends
+// extract(None, selector="main") as [null, {selector}].
+// upstream: tools/browser/tab-worker.ts extractArgs
+func extractArgs(args []any) (format string, opts map[string]any) {
+	format = "markdown"
+	if len(args) == 0 {
+		return format, nil
 	}
+	switch v := args[0].(type) {
+	case string:
+		return v, argMap(args, 1)
+	case map[string]any:
+		return format, v
+	case nil:
+		return format, argMap(args, 1)
+	}
+	return format, nil
+}
+
+func (t *cdpTab) extractReadable(ctx context.Context, args []any, ft frameTarget) (*CallResult, error) {
+	format, opts := extractArgs(args)
 	var sel string
 	if opts != nil {
 		if f, ok := opts["format"].(string); ok && f != "" {
@@ -230,7 +248,7 @@ func (t *cdpTab) evaluateUser(ctx context.Context, args []any, execCtxID int64) 
 		}
 		callArgs := make([]string, 0, len(args)-1)
 		for _, a := range args[1:] {
-			b, err := json.Marshal(a)
+			b, err := json.Marshal(UnwrapPreludeLiterals(a))
 			if err != nil {
 				return nil, err
 			}
@@ -260,7 +278,7 @@ func (t *cdpTab) evaluateOnElement(ctx context.Context, elExpr string, args []an
 	}
 	callArgs := []string{elExpr}
 	for _, a := range args[1:] {
-		b, err := json.Marshal(a)
+		b, err := json.Marshal(UnwrapPreludeLiterals(a))
 		if err != nil {
 			return nil, err
 		}

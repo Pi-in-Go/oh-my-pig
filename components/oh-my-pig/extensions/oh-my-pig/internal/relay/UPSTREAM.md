@@ -104,3 +104,20 @@ Any missing, unreadable (e.g., permission denied), or malformed file is silently
 | Unattended Chrome profile installer (`--profile` and automatic `Secure Preferences` / HMAC / OSCrypt rewriting) | `packages/coding-agent/src/tools/browser/relay/chrome/*`, `chromium-profiles.ts` (`installedChromiumBrowsers`, `lastUsedProfile`, `stopBrowser`, `startBrowser`, `seedPaks`), `browser-relay-cli.ts:68-96` | Out of scope (manual "Load unpacked" install only; Go stdlib also cannot decompress brotli/zstd Chrome `.pak` resources for seed recovery). `--profile` is explicitly refused with exit code 2; `--no-chrome` is accepted and is the only install path. |
 | Auto-sync hook inside `omp update` | `packages/coding-agent/src/cli/update-cli.ts:1112` | oh-my-pig has no `omp update` self-updater; users run `oh-my-pig browser-relay sync` or `install`. |
 | Zstd-compressed embedded extension JSON | `packages/coding-agent/src/tools/browser/relay/extension-files.ts:38-42` | Go standard library has no zstd decoder; the relay-only extension (~86 KiB total across 8 files) is embedded directly via `//go:embed`. |
+
+## Re-checked at omp `v19.8.8` (`70577af357`)
+
+The pin above stays `v19.1.1` for everything not listed here. Read at `v19.8.8`, against the `v19.6.0..v19.8.8` diff:
+
+| Upstream path | Local file(s) | State at `v19.8.8` |
+|---|---|---|
+| `tools/browser/relay/server.ts` (`/ext` upgrade, `registeredExtension`) | `server.go` | Ported. `/ext` admits an `Origin` only when it is `chrome-extension://<id>` and `<id>` is in the install registry (`RegisteredRelayExtensionIDs`, read at each upgrade; a read error refuses). Before, any well-formed extension origin passed. Tests: `server_origin_test.go`; upstream case 189 (deleted upstream) now expects the refusal. |
+| `tools/browser/relay/chromium-profiles.ts` (browser ids, Helium, `findUnpackedInstalls` preference) | `chromium_profiles.go` | Ported: `RelayBrowserIDs`, `RelayBrowserName`, `RelayBrowserAuto`, `ChromiumUserData.ID`, `FindUnpackedInstallsFor`; Helium profiles and native messaging host directory. The `browser.relayBrowser` setting is not read by `cli_relay.go` yet (integration). |
+| `tools/browser/relay/bridge.ts`, `protocol.ts`, `download-attribution.ts` | `bridge*.go`, `protocol.go` | Read, not ported: agent cursor art (`OMP.setCursorAppearance`), downloads held across a worker teardown (`OMP.armDownloads` disarm), `activateTab` in place of `Page.bringToFront`, `stopBrowser`. None changes who may connect or what a client may do. |
+| `packages/browser-relay/extension/**` | `extension/` | Read, not re-synced: overlay cursor art and drag. |
+
+### Deliberate differences kept at `v19.8.8`
+
+- The bearer token check runs before the `Origin` check on `/ext`: a registered extension id without the token gets `401`.
+- A client with no `Origin` header (a follower native host, which is our own code holding the token) is admitted on the token alone, as in omp. A browser always sends `Origin`, so an extension cannot take this path.
+- `chill` mode and the unattended extension install that `browser.relayBrowser` also steers upstream are not ported.

@@ -258,6 +258,16 @@ func (s *RelayServer) checkAuth(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(s.AuthToken)) == 1
 }
 
+// registeredExtension reports whether extensionID names a registered install folder.
+// Any error reading the registry counts as "not registered".
+func (s *RelayServer) registeredExtension(extensionID string, opts RelayServerOptions) bool {
+	ids, err := RegisteredRelayExtensionIDs(InstallLocations{RegistryFile: opts.InstallRegistryFile})
+	if err != nil {
+		return false
+	}
+	return slices.Contains(ids, extensionID)
+}
+
 func (s *RelayServer) handleHTTP(w http.ResponseWriter, r *http.Request, opts RelayServerOptions) {
 	fallback := net.JoinHostPort("127.0.0.1", strconv.Itoa(s.Port))
 	rawHost := strings.TrimSpace(r.Host)
@@ -301,14 +311,21 @@ func (s *RelayServer) handleHTTP(w http.ResponseWriter, r *http.Request, opts Re
 
 	// WS /ext (upstream: server.ts:165-176)
 	if path == "/ext" && !opts.ChatOnly {
+		// `/ext` accepts only this product's own registered installs, the ids the native
+		// messaging host admits, so no other extension in the browser can take control
+		// (upstream: server.ts:113-124). The registry is read on every upgrade: an install
+		// made after the relay started is admitted, a removed one is not. A registry that
+		// cannot be read admits nobody.
 		origin := r.Header.Get("Origin")
-		if origin != "" && !strings.HasPrefix(origin, "chrome-extension://") {
-			http.Error(w, "Forbidden", http.StatusForbidden)
-			return
-		}
 		var extID string
-		if m := extensionOriginRE.FindStringSubmatch(origin); len(m) == 2 {
-			extID = m[1]
+		if origin != "" {
+			if m := extensionOriginRE.FindStringSubmatch(origin); len(m) == 2 {
+				extID = m[1]
+			}
+			if extID == "" || !s.registeredExtension(extID, opts) {
+				http.Error(w, "Forbidden", http.StatusForbidden)
+				return
+			}
 		}
 		ws, attempted, err := UpgradeWS(w, r, DefaultMaxWSMessageBytes)
 		if !attempted {

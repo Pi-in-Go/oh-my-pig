@@ -308,6 +308,14 @@ func renderStatusArg(raw json.RawMessage) string {
 
 func renderStatusValue(v any) string {
 	if m, ok := v.(map[string]any); ok && len(m) == 1 {
+		if _, lit := m[preludeLiteralKey].(map[string]any); lit {
+			// A literal: shown as the data it is, never as a function or RegExp.
+			b, err := json.Marshal(UnwrapPreludeLiterals(v))
+			if err != nil {
+				return fmt.Sprint(v)
+			}
+			return string(b)
+		}
 		if fn, ok := m["__omp_fn"].(string); ok {
 			return "(" + fn + ")"
 		}

@@ -195,6 +195,29 @@ const (
 	mainFramePollMs           = 25
 )
 
+// navRequestSeq is the count of main-frame navigations the page has requested.
+func (t *cdpTab) navRequestSeq() uint64 {
+	t.mu.Lock()
+	v := t.mainFrameNavRequests
+	t.mu.Unlock()
+	return v
+}
+
+// answeredFromLeavingDocument reports whether a main-frame navigation was
+// requested between seq (read before an evaluation was sent) and now (its
+// answer in hand).
+//
+// Chrome acknowledges a click before the renderer's Page.frameRequestedNavigation
+// for the navigation that click started has arrived: the acknowledgement and the
+// event travel on different channels. A helper called right after the click
+// therefore finds no navigation pending and evaluates on the old document. The
+// event and the answer to that evaluation do share a channel, the renderer's
+// DevTools session, and the renderer emitted the event first, so by the time the
+// answer is in hand the event has been applied. Nothing extra is sent to Chrome.
+func (t *cdpTab) answeredFromLeavingDocument(ft frameTarget, seq uint64) bool {
+	return ft.frameID == "" && t.navRequestSeq() != seq
+}
+
 func (t *cdpTab) isMainFrameNavigating() bool {
 	t.mu.Lock()
 	v := t.mainFrameNavigationRequested
@@ -534,6 +557,7 @@ func (t *cdpTab) sendInContext(ctx context.Context, execCtxID int64, method stri
 func (t *cdpTab) evalKitRead(ctx context.Context, ft frameTarget, expr string) (any, error) {
 	const maxReadNavRetries = 2
 	for attempt := 0; ; attempt++ {
+		seq := t.navRequestSeq()
 		worldID, err := t.ensureKit(ctx, ft.frameID, ft.execCtxID)
 		if err != nil {
 			if !isNavigatedContextError(err) || attempt >= maxReadNavRetries || ctx.Err() != nil || t.crashed.Load() || !t.proc.client.Alive() {
@@ -547,6 +571,15 @@ func (t *cdpTab) evalKitRead(ctx context.Context, ft frameTarget, expr string) (
 		}
 		v, err := t.evalValue(ctx, expr, worldID)
 		if err == nil {
+			// The page asked to navigate while this read was in flight (a click just
+			// before it, say): the answer is the old document's. Wait for the new one
+			// and read again. A read has no effect, so repeating it is safe.
+			if attempt < maxReadNavRetries && t.answeredFromLeavingDocument(ft, seq) && ctx.Err() == nil {
+				if werr := t.awaitRequestedNavigation(ctx, quickOpTimeoutMs, false); werr != nil {
+					return nil, werr
+				}
+				continue
+			}
 			return v, nil
 		}
 		if !isNavigatedContextError(err) || attempt >= maxReadNavRetries || ctx.Err() != nil || t.crashed.Load() || !t.proc.client.Alive() {
@@ -577,6 +610,7 @@ func (t *cdpTab) evalKitAction(ctx context.Context, ft frameTarget, expr string)
 func (t *cdpTab) evalKitReadObjectID(ctx context.Context, ft frameTarget, expr string) (string, error) {
 	const maxReadNavRetries = 2
 	for attempt := 0; ; attempt++ {
+		seq := t.navRequestSeq()
 		worldID, err := t.ensureKit(ctx, ft.frameID, ft.execCtxID)
 		if err != nil {
 			if !isNavigatedContextError(err) || attempt >= maxReadNavRetries || ctx.Err() != nil || t.crashed.Load() || !t.proc.client.Alive() {
@@ -590,6 +624,14 @@ func (t *cdpTab) evalKitReadObjectID(ctx context.Context, ft frameTarget, expr s
 		}
 		objID, err := t.evalObjectID(ctx, expr, worldID)
 		if err == nil {
+			// As in evalKitRead: a handle found while the page was leaving belongs to
+			// the old document. Look it up again on the new one.
+			if attempt < maxReadNavRetries && t.answeredFromLeavingDocument(ft, seq) && ctx.Err() == nil {
+				if werr := t.awaitRequestedNavigation(ctx, quickOpTimeoutMs, false); werr != nil {
+					return "", werr
+				}
+				continue
+			}
 			return objID, nil
 		}
 		if !isNavigatedContextError(err) || attempt >= maxReadNavRetries || ctx.Err() != nil || t.crashed.Load() || !t.proc.client.Alive() {

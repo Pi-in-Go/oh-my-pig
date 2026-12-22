@@ -90,3 +90,8 @@ Ops defined in `ops.go` but not sent by default: `identity` (WebKit host only; n
 | `screenshot` `annotate` / `ifChanged` / image resizing, `ariaSnapshot` `diff` / `urls` post-processing, `waitForNavigation` / `waitForFunction` in `Tab.Call` | Not in `internal/browser`'s `Tab.Call` allowlist or depends on npm/image-diff packages; `Tab.WaitForResponse` is exported for direct callers. |
 | `request(id)` response body loading from page capture store | `request(id)` returns the logged `RequestRecord`; page-side body retrieval via `__ompTernCapture.body(id)` is not yet wired into `request(id)` / `harStop()`. |
 | Background `events` `wait: true` dialog watch (`#watchEvents`) | Only omp's WebKit host holds `wait: true` (`waitsForEvents = false` on Tern daemon). |
+
+## Re-checked at omp `v19.8.8` (`70577af357`)
+
+- `call.go`: both `evaluate` paths send a `__omp_lit` wrapper's inner value to the page as data and never treat it as a function or pattern marker (see `internal/browser/UPSTREAM.md`). Test: `prelude_literal_test.go`.
+- `tools/browser/tern/**` has no change in `v19.6.0..v19.8.8`. The rest of this package keeps the pin above.

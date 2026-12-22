@@ -57,6 +57,35 @@ func startPublishedRelayServer(t *testing.T, opts RelayServerOptions) *RelayServ
 	return srv
 }
 
+// registerTestExtensionIDs records n install folders in registryFile (the default
+// registry when empty) and returns their extension ids. The relay's /ext admits an
+// extension Origin only when its id is in that registry, so a test that connects as an
+// extension registers its id first.
+func registerTestExtensionIDs(t *testing.T, registryFile string, n int) []string {
+	t.Helper()
+	if registryFile == "" {
+		registryFile = InstallsFile()
+	}
+	reg, err := ReadRelayInstallRegistry(registryFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	ids := make([]string, 0, n)
+	for i := range n {
+		dir := filepath.Join(base, fmt.Sprintf("extension-%d", i))
+		reg.Installs = append(reg.Installs, InstallRecord{Dir: dir, WrittenAt: 1})
+		ids = append(ids, ExtensionIDForPath(dir, runtime.GOOS))
+	}
+	if err := os.MkdirAll(filepath.Dir(registryFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeInstallRegistry(registryFile, reg); err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
 func dialExtAndHello(t *testing.T, srv *RelayServer, hello map[string]any, origin string) *WSConn {
 	t.Helper()
 	h := http.Header{}
@@ -190,7 +219,7 @@ func TestRelayServerDiscoveryAndOriginChecks(t *testing.T) {
 	}
 
 	// Connect extension -> 200 with 1 client.
-	extWS := dialExtAndHello(t, srv, testExtHello, "chrome-extension://"+strings.Repeat("a", 32))
+	extWS := dialExtAndHello(t, srv, testExtHello, "chrome-extension://"+registerTestExtensionIDs(t, "", 1)[0])
 	defer extWS.Close()
 
 	// Host header authority tests (upstream: browser-relay-server.test.ts:114-142).
@@ -339,7 +368,7 @@ func TestRelayServerBearerAuthAndEndpointPermissions(t *testing.T) {
 		"t": "hello", "instanceId": "recheck-inst", "userAgent": "t", "browserVersion": "Chrome/151",
 		"discardedTabsProtocol": 1, "reloadProtocol": 1, "ompVersion": RelayVersion,
 		"tabs": []any{}, "attachedTabIds": []any{},
-	}, "chrome-extension://"+strings.Repeat("a", 32))
+	}, "chrome-extension://"+registerTestExtensionIDs(t, "", 1)[0])
 	defer recheckExt.Close()
 	recheckHit.Store(false)
 	recheckRelay(fmt.Sprintf("http://127.0.0.1:%d", srvRecheck.Port))

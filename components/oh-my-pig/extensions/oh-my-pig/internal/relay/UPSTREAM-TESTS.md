@@ -253,7 +253,7 @@ Mechanically generated against **omp `v19.1.1`** (`packages/coding-agent/test/`)
 | 63 | keeps an existing default install and records path aliases as one canonical custom install | `internal/relay/install_test.go` :: `TestInstallRegistryAdoptionAndCanonicalAliases` |
 | 95 | syncs stale files, reports a deleted install without recreating it, and skips an already-synced startup | `internal/relay/install_test.go` :: `TestSyncOverTwoDirsMissingAndRecheck` |
 | 160 | publishes every registered stale install before reloading a registered folder's extension, without downgrading newer files | `internal/relay/bridge_upstream_extra_test.go` :: `TestUpstreamInstalls_OutdatedExtensionReload` |
-| 189 | rewrites nothing and stays connected for an extension whose ID is no registered folder's | `internal/relay/bridge_upstream_extra_test.go` :: `TestUpstreamInstalls_OutdatedExtensionReload` |
+| 189 | rewrites nothing and stays connected for an extension whose ID is no registered folder's (v19.6.0; deleted upstream in v19.8.8) | `internal/relay/bridge_upstream_extra_test.go` :: `TestUpstreamInstalls_OutdatedExtensionReload` (the id is now refused at `/ext` with 403 and nothing is rewritten) |
 | 214 | reloads a registered extension running another build than its folder holds, without rewriting the folder | `internal/relay/bridge_upstream_extra_test.go` :: `TestUpstreamInstalls_OutdatedExtensionReload` |
 | 262 | writes a native host manifest admitting every install's ID to every ${platform} browser location | `internal/relay/install_test.go` :: `TestWriteRelayNativeHostPerOS` |
 | 291 | execs a source launcher with quoted arguments and discards Chrome's transport arguments | `internal/relay/install_test.go` :: `TestNativeHostLauncherQuotesAndDiscardsChromeArgs` |

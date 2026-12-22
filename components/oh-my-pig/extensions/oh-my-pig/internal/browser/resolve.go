@@ -698,3 +698,30 @@ func containsStr(slice []string, item string) bool {
 	}
 	return false
 }
+
+// namedPage is one page a `target` can name.
+type namedPage struct {
+	id, title, url string
+}
+
+// pickNamedPage returns the id of the page `target` names. A page named exactly,
+// by its target id or its whole URL (the `target` values browser.targets() lists),
+// outranks pages that only contain the text: a listed URL adopts its own tab, not
+// another whose longer URL or title happens to contain it. Without an exact name
+// the first page whose URL or title contains target, ignoring case, is taken.
+// upstream: tools/browser/attach.ts namesExactly, selectRelayEntry,
+// pickPageFromList (omp v19.8.8)
+func pickNamedPage(pages []namedPage, target string) (string, bool) {
+	for _, p := range pages {
+		if p.id == target || p.url == target {
+			return p.id, true
+		}
+	}
+	needle := strings.ToLower(strings.TrimSpace(target))
+	for _, p := range pages {
+		if strings.Contains(strings.ToLower(p.url), needle) || strings.Contains(strings.ToLower(p.title), needle) {
+			return p.id, true
+		}
+	}
+	return "", false
+}

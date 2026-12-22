@@ -405,6 +405,7 @@ type cdpTab struct {
 	mu                           sync.Mutex
 	mainFrameID                  string
 	mainFrameNavigationRequested bool
+	mainFrameNavRequests         uint64 // main-frame navigations the page has asked for (see answeredFromLeavingDocument)
 	beforeUnloadOpen             bool
 	docGen                       uint64
 	url                          string
@@ -521,24 +522,11 @@ func openCDPTab(ctx context.Context, backend *ChromiumBackend, proc *chromiumPro
 			}
 		}
 		if opts.Target != "" {
-			needle := strings.ToLower(strings.TrimSpace(opts.Target))
+			named := make([]namedPage, 0, len(pages))
 			for _, p := range pages {
-				if p.id == opts.Target {
-					targetID = p.id
-					adopted = true
-					break
-				}
+				named = append(named, namedPage{id: p.id, title: p.title, url: p.url})
 			}
-			if targetID == "" {
-				for _, p := range pages {
-					if strings.Contains(strings.ToLower(p.url), needle) ||
-						strings.Contains(strings.ToLower(p.title), needle) {
-						targetID = p.id
-						adopted = true
-						break
-					}
-				}
-			}
+			targetID, adopted = pickNamedPage(named, opts.Target)
 			if targetID == "" {
 				var summary []string
 				for _, p := range pages {

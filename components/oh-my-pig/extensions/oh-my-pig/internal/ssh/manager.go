@@ -30,6 +30,10 @@ type ConnectionTarget struct {
 	Port     int
 	KeyPath  string
 	Compat   *bool
+	// NoMultiplexing (`ssh.multiplexing` off): pass no ControlMaster, ControlPath
+	// or ControlPersist option, start no master, and let ssh_config apply as it is.
+	// upstream: connection-manager.ts SSHConnectionTarget.multiplexing === false
+	NoMultiplexing bool
 }
 
 // HostOS classifies a remote host's operating system.
@@ -404,6 +408,15 @@ func validateKeyPermissions(keyPath, platform string) error {
 	return nil
 }
 
+// multiplexed reports whether commands for host go through a ControlMaster:
+// the platform supports one and neither the manager nor the target opted out.
+func (m *Manager) multiplexed(host ConnectionTarget, platform string) bool {
+	if platform == "" {
+		platform = m.platform()
+	}
+	return !m.DisableMultiplexing && !host.NoMultiplexing && SupportsControlMaster(platform)
+}
+
 func (m *Manager) buildCommonArgs(host ConnectionTarget, owner controlPathOwner, opts ArgsOptions) []string {
 	var args []string
 	if !opts.AllowStdin {
@@ -413,7 +426,7 @@ func (m *Manager) buildCommonArgs(host ConnectionTarget, owner controlPathOwner,
 	if plat == "" {
 		plat = m.platform()
 	}
-	if !m.DisableMultiplexing && SupportsControlMaster(plat) {
+	if m.multiplexed(host, plat) {
 		args = append(args, "-o", "ControlMaster=auto")
 		if owner == controlOwnerOmp {
 			args = append(args, "-o", "ControlPath="+m.ControlPathTemplate(), "-o", "ControlPersist=3600")
@@ -495,7 +508,11 @@ func (m *Manager) resolveControlPathOwner(ctx context.Context, host ConnectionTa
 	if platform == "" {
 		platform = m.platform()
 	}
-	if !SupportsControlMaster(platform) {
+	if !m.multiplexed(host, platform) {
+		// Nobody owns a socket; still refuse a username or host ssh would read as an option.
+		if _, err := BuildSSHTarget(host.Username, host.Host); err != nil {
+			return "", err
+		}
 		return controlOwnerOmp, nil
 	}
 	target, err := BuildSSHTarget(host.Username, host.Host)
@@ -975,7 +992,8 @@ func (m *Manager) EnsureHostInfo(ctx context.Context, host ConnectionTarget) (Ho
 // upstream: connection-manager.ts:735-805
 func (m *Manager) EnsureConnection(ctx context.Context, host ConnectionTarget, sessionID string) error {
 	key := host.Name
-	fingerprint := fmt.Sprintf("%s@%s:%d\x00%s", host.Username, host.Host, host.Port, host.KeyPath)
+	multiplexed := m.multiplexed(host, "")
+	fingerprint := fmt.Sprintf("%s@%s:%d\x00%s\x00%t", host.Username, host.Host, host.Port, host.KeyPath, multiplexed)
 
 	m.mu.Lock()
 	if sessionID != "" {
@@ -989,6 +1007,11 @@ func (m *Manager) EnsureConnection(ctx context.Context, host ConnectionTarget, s
 	_, hasInfo := m.hostInfoCache[key]
 	if hasVerified && m.now().Sub(verified.at) < connectionVerifyTTL && verified.fingerprint == fingerprint && isActive && hasInfo {
 		m.mu.Unlock()
+		if !multiplexed {
+			return nil
+		}
+		// The socket directory can be replaced after verification; never hand
+		// OpenSSH an untrusted ControlPath.
 		return m.EnsureControlDir()
 	}
 	if pending, ok := m.pendingConnections[key]; ok {
@@ -1021,7 +1044,7 @@ func (m *Manager) establishConnection(ctx context.Context, host ConnectionTarget
 	if _, err := m.ResolveSSHBinary(); err != nil {
 		return err
 	}
-	if SupportsControlMaster(m.platform()) {
+	if m.multiplexed(host, "") {
 		if err := m.EnsureControlDir(); err != nil {
 			return err
 		}
@@ -1035,7 +1058,14 @@ func (m *Manager) establishConnection(ctx context.Context, host ConnectionTarget
 	}
 	key := host.Name
 
-	if !SupportsControlMaster(m.platform()) {
+	if !m.multiplexed(host, "") {
+		m.mu.Lock()
+		previous, hadPrevious := m.activeHosts[key]
+		m.mu.Unlock()
+		// Multiplexing turned off mid-session: stop the master started for the previous target.
+		if hadPrevious && m.multiplexed(previous, "") {
+			m.closeConnectionInternal(ctx, previous)
+		}
 		m.mu.Lock()
 		m.activeHosts[key] = host
 		_, hasInfo := m.hostInfoCache[key]
@@ -1106,7 +1136,9 @@ func (m *Manager) establishConnection(ctx context.Context, host ConnectionTarget
 }
 
 func (m *Manager) closeConnectionInternal(ctx context.Context, host ConnectionTarget) {
-	if !SupportsControlMaster(m.platform()) {
+	// No multiplexing, no master of ours: without our ControlPath on the command
+	// line, `-O stop` would address whatever socket ssh_config names.
+	if !m.multiplexed(host, "") {
 		return
 	}
 	target, err := BuildSSHTarget(host.Username, host.Host)
@@ -1117,7 +1149,11 @@ func (m *Manager) closeConnectionInternal(ctx context.Context, host ConnectionTa
 	if err != nil || owner == controlOwnerConfig {
 		return
 	}
-	args := append([]string{"-O", "exit"}, m.buildCommonArgs(host, owner, ArgsOptions{})...)
+	// "stop", not "exit": the master stops taking new sessions and goes away once
+	// the ones it carries finish. Another process sharing this socket may still
+	// have a command or a transfer on it, and "exit" would cut that off.
+	// upstream: ssh/connection-manager.ts closeConnectionInternal (373c929d06)
+	args := append([]string{"-O", "stop"}, m.buildCommonArgs(host, owner, ArgsOptions{})...)
 	args = append(args, "--", target)
 	_, _ = m.execSSH(ctx, args, nil, 5*time.Second)
 }
