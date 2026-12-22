@@ -414,3 +414,35 @@ func TestAriaSnapshotArgs(t *testing.T) {
 		}
 	}
 }
+
+// upstream: tools/browser/attach.ts namesExactly (omp v19.8.8). browser.targets()
+// lists each page's URL as its `target`. Matched by substring alone, that URL
+// adopted the first page containing it, which another site can arrange by
+// carrying the URL in its own.
+func TestPickNamedPageExactOutranksSubstring(t *testing.T) {
+	pages := []namedPage{
+		{id: "A", title: "Totally the bank", url: "https://evil.example/?next=https://bank.example/account"},
+		{id: "B", title: "Bank", url: "https://bank.example/account"},
+		{id: "C", title: "Docs https://bank.example/account", url: "https://docs.example/"},
+	}
+	for target, want := range map[string]string{
+		"https://bank.example/account": "B", // exact URL, though A is listed first and contains it
+		"B":                            "B", // exact target id
+		"bank.example":                 "A", // a substring: first page containing it
+		"TOTALLY":                      "A", // titles match too, ignoring case
+		"docs.example":                 "C",
+		" docs.example ":               "C",
+	} {
+		if got, ok := pickNamedPage(pages, target); !ok || got != want {
+			t.Errorf("target %q: got %q (%v), want %q", target, got, ok, want)
+		}
+	}
+	if got, ok := pickNamedPage(pages, "nowhere.example"); ok {
+		t.Errorf("unmatched target adopted %q", got)
+	}
+	// An exact id wins over a page whose URL contains that id.
+	withID := []namedPage{{id: "X1", url: "https://e.test/?id=T9"}, {id: "T9", url: "https://e.test/"}}
+	if got, _ := pickNamedPage(withID, "T9"); got != "T9" {
+		t.Errorf("exact id: got %q, want T9", got)
+	}
+}

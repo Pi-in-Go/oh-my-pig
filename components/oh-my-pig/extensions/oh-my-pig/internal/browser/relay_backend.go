@@ -172,21 +172,13 @@ func (b *RelayBackend) Open(ctx context.Context, opts OpenOptions) (Tab, error) 
 		if gerr != nil {
 			return nil, fmt.Errorf("Target.getTargets failed: %w", gerr)
 		}
-		needle := strings.ToLower(strings.TrimSpace(opts.Target))
+		named := make([]namedPage, 0, len(listResp.TargetInfos))
 		for _, ti := range listResp.TargetInfos {
-			if ti.Type == "page" && ti.TargetID == opts.Target {
-				claimTargetID = ti.TargetID
-				break
+			if ti.Type == "page" {
+				named = append(named, namedPage{id: ti.TargetID, title: ti.Title, url: ti.URL})
 			}
 		}
-		if claimTargetID == "" {
-			for _, ti := range listResp.TargetInfos {
-				if ti.Type == "page" && (strings.Contains(strings.ToLower(ti.URL), needle) || strings.Contains(strings.ToLower(ti.Title), needle)) {
-					claimTargetID = ti.TargetID
-					break
-				}
-			}
-		}
+		claimTargetID, _ = pickNamedPage(named, opts.Target)
 		if claimTargetID == "" {
 			var summary []string
 			for _, ti := range listResp.TargetInfos {
