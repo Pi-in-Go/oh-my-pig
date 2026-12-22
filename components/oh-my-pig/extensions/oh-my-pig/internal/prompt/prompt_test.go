@@ -1814,7 +1814,7 @@ func TestToolCommandsRunsBeforeActiveTools(t *testing.T) {
 }
 
 // schemeHostCapturingHandler records the SchemeHost passed to PromptDoc and
-// emits a distinct line when SettingsApproval / OutReplies are set.
+// emits a distinct line when SettingsApproval is set.
 type schemeHostCapturingHandler struct {
 	scheme   string
 	lastHost *urls.SchemeHost
@@ -1835,21 +1835,18 @@ func (h schemeHostCapturingHandler) PromptDoc(host urls.SchemeHost) string {
 	return h.docFn(host)
 }
 
-// TestSchemeHostHooksCfgAndOut verifies that prompt.SettingsApproval and
-// prompt.OutReplies feed urls.SchemeHost so cfg:// and out:// appear in
-// # Internal URLs when active and are omitted by default (nil hooks).
-// upstream: sdk.ts:4673-4674, cfg-protocol.ts:352-354, out-protocol.ts:77-79
-func TestSchemeHostHooksCfgAndOut(t *testing.T) {
+// TestSchemeHostHooksCfg verifies that prompt.SettingsApproval feeds
+// urls.SchemeHost so cfg:// appears in # Internal URLs when active and is
+// omitted by default (nil hook).
+// upstream: sdk.ts, cfg-protocol.ts
+func TestSchemeHostHooksCfg(t *testing.T) {
 	prevSettings := SettingsApproval
-	prevOut := OutReplies
 	t.Cleanup(func() {
 		SettingsApproval = prevSettings
-		OutReplies = prevOut
 	})
 
 	var captured urls.SchemeHost
 	cfgScheme := "testcfgprompt"
-	outScheme := "testoutprompt"
 	urls.Register(schemeHostCapturingHandler{
 		scheme:   cfgScheme,
 		lastHost: &captured,
@@ -1860,18 +1857,8 @@ func TestSchemeHostHooksCfgAndOut(t *testing.T) {
 			return cfgScheme + "://: omp settings."
 		},
 	})
-	urls.Register(schemeHostCapturingHandler{
-		scheme: outScheme,
-		docFn: func(h urls.SchemeHost) string {
-			if !h.OutReplies {
-				return ""
-			}
-			return outScheme + "://: write Markdown."
-		},
-	})
 	t.Cleanup(func() {
 		urls.Unregister(cfgScheme)
-		urls.Unregister(outScheme)
 	})
 
 	workDir := t.TempDir()
@@ -1909,26 +1896,21 @@ func TestSchemeHostHooksCfgAndOut(t *testing.T) {
 	}
 
 	SettingsApproval = nil
-	OutReplies = nil
 	defPrompt := fire()
-	if captured.SettingsApproval || captured.OutReplies {
+	if captured.SettingsApproval {
 		t.Fatalf("nil hooks must default false, got %+v", captured)
 	}
-	if strings.Contains(defPrompt, cfgScheme+"://") || strings.Contains(defPrompt, outScheme+"://") {
-		t.Fatalf("expected cfg/out omitted when hooks nil:\n%s", defPrompt)
+	if strings.Contains(defPrompt, cfgScheme+"://") {
+		t.Fatalf("expected cfg omitted when hooks nil:\n%s", defPrompt)
 	}
 
 	SettingsApproval = func(sdk.Context) bool { return true }
-	OutReplies = func(sdk.Context) bool { return true }
 	onPrompt := fire()
-	if !captured.SettingsApproval || !captured.OutReplies {
-		t.Fatalf("expected SettingsApproval=true and OutReplies=true, got %+v", captured)
+	if !captured.SettingsApproval {
+		t.Fatalf("expected SettingsApproval=true, got %+v", captured)
 	}
 	if !strings.Contains(onPrompt, "- "+cfgScheme+"://: omp settings.") {
 		t.Fatalf("expected cfg doc in prompt:\n%s", onPrompt)
-	}
-	if !strings.Contains(onPrompt, "- "+outScheme+"://: write Markdown.") {
-		t.Fatalf("expected out doc in prompt:\n%s", onPrompt)
 	}
 }
 

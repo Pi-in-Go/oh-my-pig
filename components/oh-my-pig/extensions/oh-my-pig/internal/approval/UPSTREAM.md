@@ -22,7 +22,7 @@ Port of omp's unified tool approval engine for every tool (`tools.approvalMode`,
 | Tool | Tier / hook | Upstream line |
 |---|---|---|
 | `read` | Dynamic: max `urlReadTier(path)` (`ssh://` → `exec`), legacy `<file>.pdf:<member>` without line selector → `exec`, else `read` | `packages/coding-agent/src/tools/read.ts:1254-1262` |
-| `write` | Dynamic: `urlWriteTier(hashline.UnwrapHeaderPath(path))` (`local://`/`agent://` → `read`; `out://` → `read` or tool-deny when disabled/subagent; `cfg://`/`conflict://`/`vault://`/plain file → `write`; `proc://`/`ssh://` → `exec`; read-only schemes → tool-deny `<scheme>:// URLs are read-only`); `approvalCacheTargets` | `packages/coding-agent/src/tools/write.ts:541-570` |
+| `write` | Dynamic: `urlWriteTier(hashline.UnwrapHeaderPath(path))` (`local://`/`agent://` → `read`; `cfg://`/`conflict://`/`vault://`/plain file → `write`; `proc://`/`ssh://` → `exec`; read-only schemes → tool-deny `<scheme>:// URLs are read-only`); `approvalCacheTargets` | `packages/coding-agent/src/tools/write.ts:541-570` |
 | `edit` | Dynamic: `strictestApproval` over every hashline section target and `MV` destination via `urlWriteTier`; default `write`; `approvalCacheTargets` | `packages/coding-agent/src/edit/index.ts:460-496` |
 | `ast_edit` | Dynamic: `strictestApproval` over `paths[]` via `urlWriteTier` (non-string entry fails closed to `exec`; no session / no header unwrap); default `write` | `packages/coding-agent/src/tools/ast-edit.ts:176-204` |
 | `bash` | Dynamic via `shell.EvaluateBashToolDecision`: `bashInterceptor.enabled` (all 10 rules, tool-owned deny before any prompt), two-view operator+session `bash.patterns` + `bash.allowedEnvVars` (`deny`/`prompt` from either view; `allow` requires BOTH views), `CRITICAL_BASH_PATTERNS` (`override: true`), bare mounted tool-command line → `read`, else `exec` | `packages/coding-agent/src/tools/bash.ts:834-894` |
@@ -113,4 +113,4 @@ What omp made stricter in the range, and its state here:
 Where omp became looser, ours is kept:
 
 - omp lets an extension answer an approval prompt (`ApprovalBroker`, `ctx.resolveToolApproval`, `extensionAnswerable`) and lets an ACP client approve. Here only the user's dialog answers; headless calls are refused.
-- `out://`: omp deleted the scheme (`v19.6.1`). Here `urlWriteTier` still has its `out` case and `OutPolicy`; once the handler is unregistered the URL falls to the default `write` tier by itself, and `OutPolicy` is dead.
+- `out://`: omp deleted the scheme (`v19.6.1`). The `out` case of `urlWriteTier`, `OutPolicy` and the `reply` write scope are removed here too: `out://x` is no URL any more and gets the plain `write` tier; the tools then refuse it.

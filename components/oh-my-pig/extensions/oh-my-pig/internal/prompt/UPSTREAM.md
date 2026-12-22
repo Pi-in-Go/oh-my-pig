@@ -83,7 +83,7 @@ The fixtures are omp's output with only the role line changed, and are compared 
 | `tui.autoGraph` (`modes/settings.ts:486`) | `"auto"` | Builder option exists (default `false`); not wired (`pig-tern` has no auto-graph renderer) |
 | `tui.reactions` (`modes/settings.ts:519`) | `true` | Builder option exists (default `false`); not wired (`pig-tern` has no reaction badge) |
 | `tools.intentTracing` (`tools/settings.ts:993`, `sdk.ts:497,4655`) | `true` (on in interactive TUI) | Wired via `prompt.Intent` hook (follows `tools.intentTracing` / interactive host only, NOT `PI_NO_INTENT`); `PI_INTENT_PROMPT` env override honoured (`system-prompt.ts:1138-1140`) |
-| `out.enabled` | removed upstream at 19.8.x | `prompt.OutReplies` hook and `BuildOptions.OutReplies` are still here, feeding `urls.SchemeHost.OutReplies`; they go when integration removes `out://` |
+| `out.enabled` | removed upstream at 19.8.x | Removed here: the `prompt.OutReplies` hook and `BuildOptions.OutReplies` are gone. |
 | `settingsApproval` (`cfg-protocol.ts:352-354`, `sdk.ts:4673`, `main.ts:2445`) | `true` in interactive TUI | Wired via `prompt.SettingsApproval` hook (nil/false until integrator assigns) feeding `urls.SchemeHost.SettingsApproval` |
 | `task.maxRecursionDepth` / `isIrcEnabled` (`irc/messaging.ts:16-20`, `sdk.ts:4664`) | `2` (`isIrcEnabled = true`) | Defaults to `true` when `task` is active; overridable via `prompt.TaskIRC` hook |
 | `dev.autoqa` (`tools/settings.ts:1184`) | `true` | Builder option exists (`AutoQAEnabled`); not wired (`report_issue` tool/device not ported) |

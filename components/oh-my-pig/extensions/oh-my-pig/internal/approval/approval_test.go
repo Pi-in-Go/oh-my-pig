@@ -323,14 +323,6 @@ func registerTestSchemes(t *testing.T) {
 		},
 	}})
 	mustRegisterScheme(t, testWriterSchemeHandler{testROSchemeHandler{
-		scheme: "out",
-		spec: urls.Spec{
-			Backing:   urls.BackingDevice,
-			Immutable: true,
-			Write:     &urls.WritePolicy{Via: "handler", Payload: "verbatim", Scope: "reply"},
-		},
-	}})
-	mustRegisterScheme(t, testWriterSchemeHandler{testROSchemeHandler{
 		scheme: "cfg",
 		spec: urls.Spec{
 			Backing:   urls.BackingVirtual,
@@ -374,14 +366,12 @@ func saveApprovalGlobals(t *testing.T) {
 	prevSetting := Setting
 	prevSess := SessionSetting
 	prevSub := IsSubagent
-	prevOut := OutPolicy
 	ResetForTests()
 	lifecycle.ResetForTests()
 	t.Cleanup(func() {
 		Setting = prevSetting
 		SessionSetting = prevSess
 		IsSubagent = prevSub
-		OutPolicy = prevOut
 		ResetForTests()
 		lifecycle.ResetForTests()
 	})
@@ -396,7 +386,6 @@ func saveApprovalGlobals(t *testing.T) {
 func TestDecisionMatrixEveryToolEveryModeEveryPolicy(t *testing.T) {
 	saveApprovalGlobals(t)
 	registerTestSchemes(t)
-	OutPolicy = func(_ sdk.Context) urls.OutPolicy { return urls.OutPolicy{Enabled: true} }
 
 	type toolCase struct {
 		name     string
@@ -429,7 +418,7 @@ func TestDecisionMatrixEveryToolEveryModeEveryPolicy(t *testing.T) {
 		{"write", map[string]any{"path": "foo.txt", "content": "x"}, TierWrite},
 		{"write", map[string]any{"path": "local://plan.md", "content": "x"}, TierRead},
 		{"write", map[string]any{"path": "agent://Peer", "content": "hi"}, TierRead},
-		{"write", map[string]any{"path": "out://", "content": "hi"}, TierRead},
+		{"write", map[string]any{"path": "out://", "content": "hi"}, TierWrite},
 		{"write", map[string]any{"path": "cfg://theme", "content": "dark"}, TierWrite},
 		{"write", map[string]any{"path": "conflict://1", "content": "ours"}, TierWrite},
 		{"write", map[string]any{"path": "proc://bg_1/kill", "content": ""}, TierExec},
@@ -591,8 +580,8 @@ func TestOracleApprovalsPolicyAndPatterns(t *testing.T) {
 }
 
 // TestReadOnlyAndDisabledURLWriteDenials verifies that writes to read-only URL
-// schemes (history://, skill://) and disabled/subagent out:// return omp's
-// tool-policy deny text at the approval gate.
+// schemes (history://, skill://) return omp's tool-policy deny text at the
+// approval gate, and that the removed out:// has no tier of its own.
 // upstream: internal-urls/router.ts:414-419, out-protocol.ts:57-65, approval.ts:594-598
 func TestReadOnlyAndDisabledURLWriteDenials(t *testing.T) {
 	saveApprovalGlobals(t)
@@ -616,28 +605,25 @@ func TestReadOnlyAndDisabledURLWriteDenials(t *testing.T) {
 		t.Fatalf("write history://x: got %#v want %q", res, wantHist)
 	}
 
-	// Disabled out://
-	OutPolicy = func(_ sdk.Context) urls.OutPolicy { return urls.OutPolicy{Enabled: false} }
-	res, err = HandleToolCallVeto(sdk.Context{}, map[string]any{
-		"toolName": "write",
-		"input":    map[string]any{"path": "out://", "content": "hi"},
-	})
-	m, _ = res.(map[string]any)
-	wantOutDisabled := "Tool \"write\" is blocked by tool policy.\nReason: out:// is off in this session (`out.enabled`; by default on only in the interactive TUI); reply in your final message instead."
-	if err != nil || m == nil || m["block"] != true || m["reason"] != wantOutDisabled {
-		t.Fatalf("write out:// disabled: got %#v want %q", res, wantOutDisabled)
+	// out:// was removed in omp v19.8.8. It is no scheme any more, so a write
+	// to it gets no reply-channel tier: it is an ordinary write, which the
+	// tool then refuses.
+	if dec := EvaluateToolDecision(sdk.Context{}, "write", map[string]any{"path": "out://reply", "content": "hi"}); dec.Tier != TierWrite || dec.Policy != "" {
+		t.Fatalf("write out://reply = %+v, want the plain write tier", dec)
 	}
-
-	// Subagent out://
-	OutPolicy = func(_ sdk.Context) urls.OutPolicy { return urls.OutPolicy{Enabled: false, Subagent: true} }
-	res, err = HandleToolCallVeto(sdk.Context{}, map[string]any{
-		"toolName": "write",
-		"input":    map[string]any{"path": "out://", "content": "hi"},
-	})
-	m, _ = res.(map[string]any)
-	wantOutSub := "Tool \"write\" is blocked by tool policy.\nReason: Subagents cannot reply to the user through out://; report through your result instead."
-	if err != nil || m == nil || m["block"] != true || m["reason"] != wantOutSub {
-		t.Fatalf("write out:// subagent: got %#v want %q", res, wantOutSub)
+	for _, mode := range []string{"hashline", "sloppy"} {
+		withEditMode(t, mode)
+		input := map[string]any{"input": "[out://reply#1A2B]\nPUT 1.=1:\n+x\n"}
+		if mode == "sloppy" {
+			input = sloppyOne("out://reply")
+		}
+		if dec := EvaluateToolDecision(sdk.Context{}, "edit", input); TierRank(dec.Tier) < TierRank(TierWrite) {
+			t.Fatalf("edit out://reply under %s = %+v, want write or stricter", mode, dec)
+		}
+	}
+	withEditMode(t, "hashline")
+	if dec := EvaluateToolDecision(sdk.Context{}, "ast_edit", map[string]any{"paths": []any{"out://reply"}}); TierRank(dec.Tier) < TierRank(TierWrite) {
+		t.Fatalf("ast_edit out://reply = %+v, want write or stricter", dec)
 	}
 
 	// Edit targeting read-only skill:// via hashline header

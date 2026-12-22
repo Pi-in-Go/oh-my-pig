@@ -35,7 +35,6 @@
 
 | Setting | Default | Honoured |
 |---|---|---|
-| `out.enabled` | follows `tuiTranscript` (true in interactive TUI, false otherwise) | Closed by default until a host/area installs `SetOutPolicyProvider`. |
 | `disasm.backend` | unset | Default branch (`BINARY_VIEWS = false`) embedded in `prompts/read-sources.md`. |
 | `memory.backend` | unset | Not ported (see below). |
 | `security.enabled` | `false` | Not ported (see below). |
@@ -47,7 +46,6 @@ The following hooks live in `internal/urls` and require wiring from the integrat
 - `urls.RegisterExtension(e)` — call in `extension.go` `registrars`.
 - `urls.SetLocalRootProvider(fn)` — wired by the `agents` lane so child/subagent sessions resolve `local://` to their parent's local root (see `local.go`).
 - `urls.SetEvalPreludeDocsProvider(fn)` — wired in `extension.go` or `internal/eval` to populate `help://eval/<prelude>` from `eval.EnabledPreludes(ctx)` without an import cycle.
-- `urls.SetOutPolicyProvider(fn)` — wired by the settings/prompt area to enable `out://` for top-level interactive TUI sessions and refuse subagents / non-TUI modes (`out://` is closed by default until wired).
 - `urls.SetConflictWriteHooks(hooks)` — wired by `internal/files` so `conflict://` writes apply the session display-mode gate (`StripContent`), record hashline snapshots (`[path#TAG]` header), and record file-change events (by default `hashline.StripHashlinePrefixes` + loose-header fallback runs, matching omp's default hashline display mode).
 - `urls.SetActiveRules` / `urls.SetRulesProvider`, `urls.RegisterAttachment` / `urls.SetAttachmentsProvider`, and `urls.SessionConflictHistory(c).Register(...)` — producers in other areas (`prompt`/rulebook, `files` read/attachment intake) must call these; until wired, `rule://`, `attachment://`, and `conflict://` report no entries registered.
 
@@ -86,7 +84,7 @@ See `urls_test.go` and `conflict_test.go` (ported test groups carry `// upstream
 
 ## Re-checked at omp `v19.8.8`
 
-- `internal-urls/out-protocol.ts` and `prompts/internal-urls/out.md` were deleted upstream. `OutHandler`, `prompts/out.md`, `MaxOutReplyBytes` and the `out` entry of the scheme order are removed. `OutPolicy`, `SetOutPolicyProvider`, `ResetOutPolicyForTests` and `SchemeHost.OutReplies` remain as no-ops because code outside this package names them. The rows above about `out://` and `out.enabled` describe behaviour that no longer exists.
+- `internal-urls/out-protocol.ts` and `prompts/internal-urls/out.md` were deleted upstream. `OutHandler`, `prompts/out.md`, `MaxOutReplyBytes`, the `out` entry of the scheme order, `OutPolicy`, `SetOutPolicyProvider`, `ResetOutPolicyForTests` and `SchemeHost.OutReplies` are all removed.
 - `prompts/internal-urls/git-reference.md` (`470c0210ea`): re-synced verbatim; `read` applies JSON selectors to `git://show` files (`internal/files`).
 - `prompts/tools/read-sources.md`: the JSON line names `git://show` files only. Upstream also names archive members, located internal files and SSH files, which the port does not support.
 - Every other embedded prompt here was compared with `v19.8.8`: none of the rest changed upstream between `v19.6.0` and `v19.8.8`, so their recorded differences stand. Handler code was not re-checked.

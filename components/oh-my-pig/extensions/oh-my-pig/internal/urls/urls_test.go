@@ -83,7 +83,6 @@ func resetAll(t *testing.T) {
 		SetLocalRootProvider(nil)
 		ResetSkillsForTests()
 		ResetRulesForTests()
-		ResetOutPolicyForTests()
 		ResetHelpTopicsForTests()
 		ResetAttachmentsForTests()
 		ResetConflictsForTests()
@@ -94,7 +93,6 @@ func resetAll(t *testing.T) {
 	SetLocalRootProvider(nil)
 	ResetSkillsForTests()
 	ResetRulesForTests()
-	ResetOutPolicyForTests()
 	ResetHelpTopicsForTests()
 	ResetAttachmentsForTests()
 	ResetConflictsForTests()
@@ -459,7 +457,7 @@ func TestRouterDescribeAndReferenceSchemeOrder(t *testing.T) {
 	_ = Register(fixturePromptDoc{fixtureHandler: fixtureHandler{scheme: "proc", spec: Spec{Backing: BackingDevice, Selectors: SelectorsNone}}, doc: "proc://doc", ref: "proc://ref"})
 	_ = Register(fixturePromptDoc{fixtureHandler: fixtureHandler{scheme: "issue", spec: Spec{Backing: BackingRemote, Selectors: SelectorsLines}}, doc: "issue://doc", ref: "issue://ref"})
 
-	lines := Describe(SchemeHost{SkillURIAccess: true, RuleCount: 1, OutReplies: true})
+	lines := Describe(SchemeHost{SkillURIAccess: true, RuleCount: 1})
 	var prefixes []string
 	for _, l := range lines {
 		scheme, _, _ := strings.Cut(l, "://")
@@ -1049,7 +1047,7 @@ func TestMCPHandler(t *testing.T) {
 	RegisterExtension(nil)
 
 	// Not advertised in PromptDoc while SDK cannot read resources.
-	for _, line := range Describe(SchemeHost{SkillURIAccess: true, RuleCount: 1, OutReplies: true}) {
+	for _, line := range Describe(SchemeHost{SkillURIAccess: true, RuleCount: 1}) {
 		if strings.HasPrefix(line, "mcp://") {
 			t.Fatalf("mcp:// must not be advertised while SDK lacks resource reads")
 		}

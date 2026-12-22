@@ -175,7 +175,9 @@ var editURLTargetRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 // upstream: packages/coding-agent/src/edit/index.ts (updateOnlyRefusal, #remoteOperation)
 func refuseURLEditTarget(rawPath, operation string) string {
 	target := strings.TrimSpace(rawPath)
-	if !editURLTargetRE.MatchString(target) {
+	// A URL inside a `[path#TAG]` header is refused too: taken as a path it
+	// would become a file under a directory named `[<scheme>:`.
+	if !editURLTargetRE.MatchString(target) && !editURLTargetRE.MatchString(strings.TrimSpace(hashline.UnwrapHeaderPath(target))) {
 		return ""
 	}
 	return fmt.Sprintf("edit cannot %s %s: this edit mode takes local file paths, not URLs.", operation, target)

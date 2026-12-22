@@ -70,12 +70,6 @@ var Intent func(ctx sdk.Context) (enabled bool, field string, guidance string)
 // main.ts:2445).
 var SettingsApproval func(ctx sdk.Context) bool
 
-// OutReplies reports whether `out://` mid-turn replies are active in ctx, feeding
-// urls.SchemeHost.OutReplies. Nil by default (false); the integrator assigns it
-// (explicit `out.enabled` if configured, else interactive top-level TUI, never
-// subagents; upstream sdk.ts:4674, out-protocol.ts:45-47,77-79, main.ts:2446).
-var OutReplies func(ctx sdk.Context) bool
-
 // TaskIRC reports whether subagent IRC peer messaging is enabled for ctx, gating
 // the `B asks A via write agent://<id>` clause in Delegation gates. Nil by default
 // (defaults to true when `task` is active, matching omp's default
@@ -278,8 +272,6 @@ type BuildOptions struct {
 	Ovnfs string
 	// SettingsApproval advertises `cfg://` in # Internal URLs (feeds urls.SchemeHost).
 	SettingsApproval bool
-	// OutReplies advertises `out://` in # Internal URLs (feeds urls.SchemeHost).
-	OutReplies bool
 	// MemoryBackend advertises `memory://` in # Internal URLs when "local" (feeds urls.SchemeHost).
 	MemoryBackend string
 	// IncludeWorkspaceTree enables scanning and rendering <workspace-tree> and <dir-context>.
@@ -410,7 +402,6 @@ func RenderTemplate(tmpl string, opts BuildOptions) string {
 			RuleCount:        len(opts.Rules),
 			MemoryBackend:    opts.MemoryBackend,
 			SettingsApproval: opts.SettingsApproval,
-			OutReplies:       opts.OutReplies,
 			Subagent:         opts.Subagent,
 		}
 		internalURLs = urls.Describe(host)
@@ -1378,7 +1369,6 @@ func registerWithClock(e *sdk.Extension, now func() time.Time, envOverride []Env
 		}
 
 		settingsApproval := SettingsApproval != nil && SettingsApproval(ctx)
-		outReplies := OutReplies != nil && OutReplies(ctx)
 		memoryBackend := ""
 		if MemoryBackend != nil {
 			memoryBackend = MemoryBackend(ctx)
@@ -1417,7 +1407,6 @@ func registerWithClock(e *sdk.Extension, now func() time.Time, envOverride []Env
 			Subagent:             isSubagent,
 			TaskIRCEnabled:       taskIRCEnabled,
 			SettingsApproval:     settingsApproval,
-			OutReplies:           outReplies,
 			MemoryBackend:        memoryBackend,
 			IntentTracing:        intentTracing,
 			IntentField:          intentField,

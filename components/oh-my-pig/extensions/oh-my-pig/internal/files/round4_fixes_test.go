@@ -999,11 +999,9 @@ func TestReadMaxBytesDisplayTargetAndOutTouchesNoFiles(t *testing.T) {
 
 	// 2. local:// read emits displayTarget equal to urls.LocalHandler.LocateSync (keeps /private realpath on macOS).
 	urls.ResetForTests()
-	urls.ResetOutPolicyForTests()
 	urls.SetLocalRootOverrideForTests(nil)
 	t.Cleanup(func() {
 		urls.SetLocalRootOverrideForTests(nil)
-		urls.ResetOutPolicyForTests()
 		urls.ResetForTests()
 	})
 	if err := urls.Register(urls.LocalHandler{}); err != nil {

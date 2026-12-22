@@ -111,12 +111,6 @@ var OperatorConfigError func(ctx sdk.Context) error
 // Assigned by the integrator (`approval.IsSubagent = agents.IsSubagent`).
 var IsSubagent func(ctx sdk.Context) bool
 
-// OutPolicy evaluates whether `out://` replies are allowed for ctx, matching
-// omp's `out-protocol.ts:50-65` `replyTier`. When wired (matching
-// `urls.SetOutPolicyProvider`), disabled or subagent `out://` writes return a
-// tool-owned deny at the approval gate.
-var OutPolicy func(ctx sdk.Context) urls.OutPolicy
-
 // BeforeVeto optionally runs before approval evaluation inside the single
 // `EventToolCall` handler (used by internal/pause to park tool calls while
 // paused without subscribing a second `EventToolCall` IPC handler on default
@@ -1121,32 +1115,13 @@ func urlWriteTierWithOptions(ctx sdk.Context, rawTarget string, unwrapHeader, wi
 	switch scheme {
 	case "local", "agent":
 		return ToolDecision{Tier: TierRead}
-	case "out":
-		if withSession && OutPolicy != nil {
-			pol := OutPolicy(ctx)
-			if pol.Subagent {
-				return ToolDecision{
-					Tier:   TierRead,
-					Policy: PolicyDeny,
-					Reason: "Subagents cannot reply to the user through out://; report through your result instead.",
-				}
-			}
-			if !pol.Enabled {
-				return ToolDecision{
-					Tier:   TierRead,
-					Policy: PolicyDeny,
-					Reason: "out:// is off in this session (`out.enabled`; by default on only in the interactive TUI); reply in your final message instead.",
-				}
-			}
-		}
-		return ToolDecision{Tier: TierRead}
 	case "proc", "ssh":
 		return ToolDecision{Tier: TierExec}
 	case "cfg", "conflict", "vault":
 		return ToolDecision{Tier: TierWrite}
 	default:
 		switch spec.Write.Scope {
-		case "sandbox", "coordination", "reply":
+		case "sandbox", "coordination":
 			return ToolDecision{Tier: TierRead}
 		default:
 			return ToolDecision{Tier: TierWrite}

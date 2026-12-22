@@ -640,25 +640,6 @@ func wireSpillAndURLs() {
 		return root, true
 	})
 
-	// Single policy function shared by `urls.SetOutPolicyProvider` (write gate)
-	// and `prompt.OutReplies` (prompt advertisement; upstream: sdk.ts:4674).
-	outPolicy := func(ctx sdk.Context) urls.OutPolicy {
-		if agents.IsSubagent(ctx) {
-			return urls.OutPolicy{Enabled: false, Subagent: true}
-		}
-		store := settings.StoreFor(ctx)
-		if store.Provenance("out.enabled") != settings.ProvenanceDefault {
-			return urls.OutPolicy{Enabled: store.Bool("out.enabled")}
-		}
-		return urls.OutPolicy{Enabled: isInteractiveTUI(ctx)}
-	}
-	urls.SetOutPolicyProvider(func(c urls.Context) urls.OutPolicy {
-		return outPolicy(c.SDK)
-	})
-	prompt.OutReplies = func(ctx sdk.Context) bool {
-		return outPolicy(ctx).Enabled
-	}
-	approval.OutPolicy = outPolicy
 	prompt.RuleOptions = func(ctx sdk.Context) prompt.RuleDiscoveryOptions {
 		store := settings.StoreFor(ctx)
 		builtin := store.Bool("ttsr.builtinRules")

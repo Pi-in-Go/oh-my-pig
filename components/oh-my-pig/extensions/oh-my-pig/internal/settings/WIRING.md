@@ -203,7 +203,6 @@ Every area can accept a feature-toggle function variable (e.g. `var enabledFn = 
 | `plan.defaultOnStartup` | boolean | `false` | Start sessions in plan mode |
 | `plan.autosave` | boolean | `false` | Autosave approved plans |
 | `plan.autosaveDir` | string | unset | Directory for autosaved plans |
-| `out.enabled` | boolean | `true` | Enable `out://` mid-task replies |
 | `debug.enabled` | boolean | `true` | Enable `debug` DAP tool |
 | `github.enabled` | boolean | `false` | Enable `github` tool |
 | `github.cache.enabled` | boolean | `true` | Cache rendered issue/PR view output |

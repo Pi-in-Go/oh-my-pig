@@ -204,7 +204,6 @@ type SchemeHost struct {
 	MemoryBackend       string
 	SecurityEnabled     bool
 	SettingsApproval    bool
-	OutReplies          bool
 	CrossInstanceAgents bool
 	Subagent            bool
 }

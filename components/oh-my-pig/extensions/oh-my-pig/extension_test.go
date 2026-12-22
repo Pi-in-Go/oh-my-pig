@@ -684,7 +684,7 @@ func TestExtensionReloadSameSessionIDCleanSlate(t *testing.T) {
 
 // Joined test with the REAL internal/settings store and NO overrides exercising
 // every settings-connected area with omp's registered default values, plus
-// prompt advertisement of cfg:// and out:// in an interactive TUI session.
+// prompt advertisement of cfg:// in an interactive TUI session.
 func TestExtensionRealSettingsDefaults(t *testing.T) {
 	t.Setenv("PI_NO_INTENT", "")
 	t.Setenv("PI_INTENT_TRACING", "")
@@ -758,13 +758,14 @@ func TestExtensionRealSettingsDefaults(t *testing.T) {
 	})
 	h.emitEvent(sdk.EventSessionStart, nil)
 
-	// Interactive TUI prompt advertises cfg:// and out:// under # Internal URLs.
+	// Interactive TUI prompt advertises cfg:// under # Internal URLs, and never
+	// out://, which omp v19.8.8 removed.
 	sysPrompt := h.emitBeforeAgentStart()
 	if !strings.Contains(sysPrompt, "cfg://:") {
 		t.Errorf("interactive TUI prompt missing cfg:// advertisement")
 	}
-	if !strings.Contains(sysPrompt, "out://:") {
-		t.Errorf("interactive TUI prompt missing out:// advertisement")
+	if strings.Contains(sysPrompt, "out://") {
+		t.Errorf("the prompt still mentions out://")
 	}
 
 	// 1. Bash output of ~10 KB is NOT elided under default tools.artifactSpillThreshold (50 KB).
