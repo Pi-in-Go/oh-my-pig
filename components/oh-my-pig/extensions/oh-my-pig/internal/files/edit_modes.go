@@ -14,11 +14,18 @@ import (
 
 // upstream: packages/coding-agent/src/edit/index.ts:299-330
 
+// DefaultEditMode is the edit mode used when `edit.mode` is unset or not a
+// known mode, and the mode whose description and schema Register gives the
+// `edit` tool. omp's default is "sloppy"; the port keeps "hashline" until the
+// integrator sets this before calling Register.
+// upstream: packages/coding-agent/src/edit/settings.ts (cfgEditMode default)
+var DefaultEditMode = "hashline"
+
 // EditMode returns the active `edit.mode` setting ("hashline", "replace",
-// "patch", "apply_patch", "sloppy", "magic"). Defaults to "hashline".
+// "patch", "apply_patch", "sloppy", "magic"). Defaults to DefaultEditMode.
 func EditMode(ctx sdk.Context) string {
 	if Setting == nil {
-		return "hashline"
+		return DefaultEditMode
 	}
 	if s, ok := Setting(ctx, "edit.mode").(string); ok {
 		switch strings.ToLower(strings.TrimSpace(s)) {
@@ -26,8 +33,33 @@ func EditMode(ctx sdk.Context) string {
 			return strings.ToLower(strings.TrimSpace(s))
 		}
 	}
-	return "hashline"
+	return DefaultEditMode
 }
+
+// EditDescriptionForMode returns the model-facing `edit` tool description for
+// an edit mode: the crate's prompt for that mode, verbatim. The port's "magic"
+// mode takes sloppy payloads (and SEARCH/REPLACE blocks), so it is described
+// as sloppy; omp's own magic mode (changes in words, patched by an auxiliary
+// model) is not ported.
+// upstream: crates/edit/src/lib.rs (description), packages/coding-agent/src/edit/index.ts (resolveEditToolDescription)
+func EditDescriptionForMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "replace":
+		return strings.TrimSpace(editReplaceDescription)
+	case "patch":
+		return strings.TrimSpace(editPatchDescription)
+	case "apply_patch":
+		return strings.TrimSpace(editApplyPatchDescription)
+	case "sloppy", "magic":
+		return strings.TrimSpace(editSloppyDescription)
+	default:
+		return strings.TrimSpace(editDescription)
+	}
+}
+
+// sloppyInputDescription is the `input` parameter text of the sloppy schema.
+// upstream: packages/coding-agent/src/edit/schemas.ts (sloppyEditSchema)
+const sloppyInputDescription = "Under `@@:open path`, put literal old lines under `@@:find`, then literal new lines under `@@:rep` (one match) or `@@:repn` (all matches; whole words for a bare identifier). No diff prefixes. No new rows deletes; one blank row replaces with a blank line. To insert beside the Find text, use `@@:before` or `@@:after` instead."
 
 // EditSchemaForMode returns omp's exact JSON schema for the given edit.mode.
 // upstream: packages/coding-agent/src/edit/index.ts:299-314
@@ -67,7 +99,16 @@ func EditSchemaForMode(mode string) sdk.Schema {
 			"required":             []string{"path", "edits"},
 			"additionalProperties": false,
 		}
-	default: // hashline, apply_patch, sloppy, magic
+	case "sloppy", "magic":
+		return sdk.Schema{
+			"type": "object",
+			"properties": map[string]any{
+				"input": map[string]any{"type": "string", "description": sloppyInputDescription},
+			},
+			"required":             []string{"input"},
+			"additionalProperties": false,
+		}
+	default: // hashline, apply_patch
 		return sdk.Schema{
 			"type": "object",
 			"properties": map[string]any{

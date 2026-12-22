@@ -448,7 +448,7 @@ func tryReadInternalURL(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 		}
 		entityLabel = "directory"
 	}
-	out, err := renderInMemoryText(res.Content, resDisplayPath, entityLabel, parsed, store, srcPath, res.SourceStartLine, unbounded, immutable)
+	out, err := renderInMemoryText(res.Content, resDisplayPath, entityLabel, parsed, store, srcPath, res.SourceStartLine, unbounded, immutable, ResolveFileDisplayMode(ctx))
 	if err != nil {
 		return sdk.ToolResult{}, true, err
 	}
@@ -635,7 +635,7 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 			if loc != nil {
 				archiveReadPath = loc.url
 			}
-			return readArchive(archiveAbs, archiveDisplay, archiveReadPath, memberPath, parsedArchive, archiveSuffix)
+			return readArchive(archiveAbs, archiveDisplay, archiveReadPath, memberPath, parsedArchive, archiveSuffix, ResolveFileDisplayMode(ctx))
 		}
 
 		// Check JSON query targets (`file.json?q=.foo`), including suffix-resolved JSON files.
@@ -705,6 +705,7 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 
 	displayPath := formatPathRelativeToCwd(absPath, cwd)
 	selectorBase := ""
+	dm := ResolveFileDisplayMode(ctx)
 	immutable := false
 	unbounded := false
 	unspilledPages := false
@@ -789,7 +790,7 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 	// cleanly to Markdown and honor line selectors (`:1-50`, `:1-5,10-15`, `:-5`, `:raw`).
 	// upstream: packages/coding-agent/src/tools/read.ts:2653,2760-2782
 	if markit.IsConvertiblePath(absPath) {
-		return readMarkitDocument(sig, store, absPath, displayPath, fileSize, parsed, immutable, suffixRes)
+		return readMarkitDocument(sig, store, absPath, displayPath, fileSize, parsed, immutable, suffixRes, dm)
 	}
 
 	// SQLite, video, and 7z/rar readers (before binary guard, skipped in :raw mode).
@@ -829,7 +830,7 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 		if err != nil {
 			return sdk.ToolResult{}, err
 		}
-		res, err := readNotebook(data, store, absPath, displayPath, parsed, immutable, unbounded)
+		res, err := readNotebook(data, store, absPath, displayPath, parsed, immutable, unbounded, dm)
 		if err != nil {
 			return sdk.ToolResult{}, err
 		}
@@ -866,7 +867,7 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 	// Unbounded schemes read whole with no page limits.
 	// upstream: packages/coding-agent/src/tools/read.ts:2819-2828
 	if unbounded {
-		res, err := renderInMemoryText(rawText, displayPath, "file", parsed, store, absPath, 0, true, immutable)
+		res, err := renderInMemoryText(rawText, displayPath, "file", parsed, store, absPath, 0, true, immutable, dm)
 		if err != nil {
 			return sdk.ToolResult{}, err
 		}
@@ -890,7 +891,8 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 	}
 	totalLines := len(allLines)
 	rawMode := parsed.IsRaw()
-	shouldAddHashLines := !rawMode && !immutable
+	rows := dm.rows(rawMode, immutable)
+	shouldAddHashLines := rows == rowPrefixHash
 
 	var header string
 	var tag string
@@ -908,7 +910,7 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 		if !rawMode {
 			maxCol = cfgMaxColumns
 		}
-		text, displayedLines, dispContent, colCut := renderMultiRange(allLines, resolvedSel, displayPath, header, hasTrailingNL, shouldAddHashLines, maxCol)
+		text, displayedLines, dispContent, colCut := renderMultiRange(allLines, resolvedSel, displayPath, header, hasTrailingNL, rows, maxCol)
 		if shouldAddHashLines {
 			store.RecordReadLines(absPath, normalized, displayedLines)
 		} else if rawMode && !immutable && len(displayedLines) > 0 {
@@ -921,7 +923,7 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 		// Multi-range reads omit top-level totalLines (omp only sets it on single-window reads).
 		details := map[string]any{
 			"fileSize":    fileSize,
-			"rowPrefixes": shouldAddHashLines,
+			"rowPrefixes": rows.any(),
 		}
 		if rawMode {
 			details["raw"] = true
@@ -1010,7 +1012,7 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 		effectiveLimit = limit
 	}
 	maxLinesToCollect := min(effectiveLimit+leadingCtx+trailingCtx, DefaultMaxLines)
-	maxBytesForRead := computeReadByteBudgetWithThreshold(startIdx, maxLinesToCollect, shouldAddHashLines, unspilledPages, cfgSpillThreshold)
+	maxBytesForRead := computeReadByteBudgetWithThreshold(startIdx, maxLinesToCollect, rows.any(), unspilledPages, cfgSpillThreshold)
 
 	maxCol := 0
 	if !rawMode {
@@ -1106,7 +1108,7 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 	// Empty file: in omp (read.ts:402, format.rs:120), an empty file has one empty
 	// addressable line `1:` in non-raw hashline mode so `PUT 1.=1:` can populate it.
 	if totalLines == 0 {
-		details := map[string]any{"fileSize": fileSize, "totalLines": 0, "rowPrefixes": shouldAddHashLines}
+		details := map[string]any{"fileSize": fileSize, "totalLines": 0, "rowPrefixes": rows.any()}
 		if loc != nil {
 			details["resolvedPath"] = absPath
 			setMetaSource(details, "internal", loc.url)
@@ -1243,11 +1245,7 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 				}
 				plainRows = append(plainRows, rowText)
 				lineNumsAny = append(lineNumsAny, ln)
-				if shouldAddHashLines {
-					formattedRows = append(formattedRows, hashline.FormatNumberedLine(ln, rowText))
-				} else {
-					formattedRows = append(formattedRows, rowText)
-				}
+				formattedRows = append(formattedRows, rows.line(ln, rowText))
 				if !cutSet[ln] {
 					seenLines = append(seenLines, ln)
 				}
@@ -1275,7 +1273,7 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 				body := hashline.FormatNumberedLines(plainJoined, startLineDisplay)
 				out = header + "\n" + body
 			} else {
-				out = plainJoined
+				out = rows.lines(plainJoined, startLineDisplay)
 			}
 			for i := range displayLines {
 				ln := startLineDisplay + i
@@ -1297,7 +1295,7 @@ func readFilesystemPath(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 	details := map[string]any{
 		"fileSize":    fileSize,
 		"totalLines":  totalLines,
-		"rowPrefixes": shouldAddHashLines,
+		"rowPrefixes": rows.any(),
 	}
 	if rawMode {
 		details["raw"] = true
@@ -1421,7 +1419,9 @@ func readLargeFileStreaming(
 	}
 
 	rawMode := parsed.IsRaw()
-	shouldAddHashLines := !rawMode && !immutable && fileSize <= HardSnapshotCapBytes
+	dm := ResolveFileDisplayMode(ctx)
+	rows := dm.rows(rawMode, immutable)
+	shouldAddHashLines := rows == rowPrefixHash && fileSize <= HardSnapshotCapBytes
 
 	var tailPlan *largeFileTailPlan
 	if parsed.Kind == SelectorTail {
@@ -1458,7 +1458,7 @@ func readLargeFileStreaming(
 	}
 	startIdx := requestedStart - leadingCtx
 	maxLines := min(limit+leadingCtx+trailingCtx, DefaultMaxLines)
-	maxBytes := computeReadByteBudgetWithThreshold(startIdx, maxLines, shouldAddHashLines, unspilledPages, cfgSpillThreshold)
+	maxBytes := computeReadByteBudgetWithThreshold(startIdx, maxLines, rows.any(), unspilledPages, cfgSpillThreshold)
 	maxCol := 0
 	if !rawMode {
 		maxCol = cfgMaxColumns
@@ -1690,7 +1690,7 @@ func readLargeFileStreaming(
 			out += "\n"
 		}
 	} else {
-		body := hashline.FormatNumberedLines(plainJoined, startLineDisplay)
+		body := rows.lines(plainJoined, startLineDisplay)
 		if header != "" {
 			out = header + "\n" + body
 		} else {
@@ -1772,10 +1772,10 @@ func renderMultiRange(
 	sel ParsedSelector,
 	displayPath, header string,
 	hasTrailingNL bool,
-	addLineNumbers bool,
+	rows rowPrefix,
 	maxCol int,
 ) (string, []int, map[string]any, *columnCutInfo) {
-	return renderMultiRangeWithOffset(allLines, sel, displayPath, header, hasTrailingNL, addLineNumbers, maxCol, 0)
+	return renderMultiRangeWithOffset(allLines, sel, displayPath, header, hasTrailingNL, rows, maxCol, 0)
 }
 
 func renderMultiRangeWithOffset(
@@ -1783,7 +1783,7 @@ func renderMultiRangeWithOffset(
 	sel ParsedSelector,
 	displayPath, header string,
 	hasTrailingNL bool,
-	addLineNumbers bool,
+	rows rowPrefix,
 	maxCol int,
 	sourceOffset int,
 ) (string, []int, map[string]any, *columnCutInfo) {
@@ -1872,11 +1872,7 @@ func renderMultiRangeWithOffset(
 			plainRows = append(plainRows, rowText)
 			displayLn := ln + sourceOffset
 			lineNumsAny = append(lineNumsAny, displayLn)
-			if addLineNumbers {
-				formattedRows = append(formattedRows, hashline.FormatNumberedLine(displayLn, rowText))
-			} else {
-				formattedRows = append(formattedRows, rowText)
-			}
+			formattedRows = append(formattedRows, rows.line(displayLn, rowText))
 			if !wasCut {
 				displayed = append(displayed, displayLn)
 			}

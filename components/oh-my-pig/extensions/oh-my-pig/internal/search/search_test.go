@@ -240,6 +240,28 @@ func TestGrepSnapshotTagsReMinted(t *testing.T) {
 	}
 }
 
+// Outside the hashline edit mode grep shows no snapshot tag and no `N:` anchors.
+// upstream: packages/coding-agent/src/tools/grep.ts (baseDisplayMode.hashLines)
+func TestGrepOmitsAnchorsOutsideHashlineMode(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.txt"), "needle one\nfiller\n")
+	writeFile(t, filepath.Join(dir, "b.txt"), "needle two\n")
+	prev := hashline.AnchorsEnabled
+	t.Cleanup(func() { hashline.AnchorsEnabled = prev })
+
+	hashline.AnchorsEnabled = func(sdk.Context) bool { return false }
+	plain := runToolText(t, runGrep, dir, map[string]any{"pattern": "needle", "path": "."})
+	if regexp.MustCompile(`(?m)^#+ a\.txt#[0-9A-F]{4}$`).MatchString(plain) || !strings.Contains(plain, "needle one") {
+		t.Fatalf("plain grep still tags files:\n%s", plain)
+	}
+
+	hashline.AnchorsEnabled = func(sdk.Context) bool { return true }
+	tagged := runToolText(t, runGrep, dir, map[string]any{"pattern": "needle", "path": "."})
+	if !regexp.MustCompile(`(?m)^#+ a\.txt#[0-9A-F]{4}$`).MatchString(tagged) {
+		t.Fatalf("hashline grep lost its tag:\n%s", tagged)
+	}
+}
+
 // upstream: crates/xfs/src/grep/engine.rs: "invalid_regex_falls_back_to_literal", "stray_parenthesis_preserves_surrounding_regex",
 // "escapes_non_quantifier_braces", "preserves_valid_quantifiers"
 func TestGrepRegexRepairsAndLiteralFallback(t *testing.T) {

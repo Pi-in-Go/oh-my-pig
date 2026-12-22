@@ -361,6 +361,11 @@ func clipFirstLine(s string, maxLen int) string {
 // provenance to only the displayed lines. Returns the 4-hex tag, or "" on
 // oversized/unreadable files.
 func recordSnapshotForFile(ctx sdk.Context, absPath string) string {
+	// Outside the hashline edit mode no edit consumes anchors: plain rows, no tag.
+	// upstream: packages/coding-agent/src/tools/ast-grep.ts, ast-edit.ts (resolveFileDisplayMode(...).hashLines)
+	if !hashline.UsesAnchors(ctx) {
+		return ""
+	}
 	info, err := os.Stat(absPath)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxSnapshotFileBytes {
 		return ""

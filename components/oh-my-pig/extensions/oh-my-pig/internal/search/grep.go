@@ -1023,7 +1023,9 @@ func runGrepWithStore(bgCtx context.Context, cwd string, urlCtx urls.Context, ed
 				snapPath = g.hostPath
 			}
 		}
-		if snapPath != "" {
+		// Outside the hashline edit mode no edit consumes anchors: plain rows, no tag.
+		// upstream: packages/coding-agent/src/tools/grep.ts (baseDisplayMode.hashLines)
+		if snapPath != "" && hashline.UsesAnchors(urlCtx.SDK) {
 			tag = snapshotTagForFileOnly(snapPath)
 		}
 		useHash := tag != ""

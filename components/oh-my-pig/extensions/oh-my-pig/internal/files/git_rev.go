@@ -369,7 +369,7 @@ func executeReadAtRevWithCtx(ctx sdk.Context, _ *hashline.Store, cwd, rawPath, r
 		if err != nil {
 			return sdk.ToolResult{}, err
 		}
-		res, err := renderInMemoryText(listing, rel, "directory", parsed, nil, "", 0, false, true)
+		res, err := renderInMemoryText(listing, rel, "directory", parsed, nil, "", 0, false, true, FileDisplayMode{})
 		if err != nil {
 			return sdk.ToolResult{}, err
 		}
@@ -411,7 +411,7 @@ func executeReadAtRevWithCtx(ctx sdk.Context, _ *hashline.Store, cwd, rawPath, r
 		isPDF := strings.HasSuffix(strings.ToLower(rel), ".pdf")
 		isText := !isPDF && utf8.Valid(data) && bytes.IndexByte(data, 0) < 0 && detectImageMIME(data) == ""
 		if isText {
-			res, err := renderInMemoryText(string(data), rel, "file", parsed, nil, "", 0, false, true)
+			res, err := renderInMemoryText(string(data), rel, "file", parsed, nil, "", 0, false, true, FileDisplayMode{})
 			if err != nil {
 				return sdk.ToolResult{}, err
 			}

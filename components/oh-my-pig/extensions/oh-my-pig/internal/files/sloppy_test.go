@@ -2,6 +2,7 @@ package files
 
 import (
 	"fmt"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 	"os"
 	"path/filepath"
 	"strings"
@@ -311,5 +312,57 @@ func TestReadToolSchemaAndExecuteRevParameter(t *testing.T) {
 	}
 	if !strings.Contains(res.Content, "export const feature = 1;") {
 		t.Fatalf("expected feat/unified-selector content, got:\n%s", res.Content)
+	}
+}
+
+// Outside the hashline edit mode nothing can consume `[path#TAG]` headers or
+// `LINE:` anchors, so read and write show plain text.
+// upstream: packages/coding-agent/src/utils/file-display-mode.ts
+func TestReadAndWriteArePlainOutsideHashlineMode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(path, []byte("one\ntwo\nthree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var zero sdk.Context
+	settings := map[string]any{"edit.mode": "sloppy"}
+	prev := Setting
+	Setting = func(_ sdk.Context, key string) any { return settings[key] }
+	defer func() { Setting = prev }()
+
+	store := hashline.NewStore()
+	res, err := executeReadWithCtx(zero, store, dir, "a.txt")
+	if err != nil || res.Content != "one\ntwo\nthree" {
+		t.Fatalf("plain read = %q, err=%v", res.Content, err)
+	}
+	if details, _ := res.Details.(map[string]any); details["rowPrefixes"] != false {
+		t.Fatalf("rowPrefixes = %v", details["rowPrefixes"])
+	}
+	res, err = executeReadWithCtx(zero, store, dir, "a.txt:2-3,1")
+	if err != nil || strings.Contains(res.Content, "#") || strings.Contains(res.Content, "2:") {
+		t.Fatalf("plain multi-range read = %q, err=%v", res.Content, err)
+	}
+
+	settings["readLineNumbers"] = true
+	res, err = executeReadWithCtx(zero, store, dir, "a.txt:2-3")
+	if err != nil || !strings.Contains(res.Content, "2|two\n3|three") || strings.Contains(res.Content, "[a.txt#") {
+		t.Fatalf("numbered read = %q, err=%v", res.Content, err)
+	}
+	res, err = executeReadWithCtx(zero, store, dir, "a.txt:raw")
+	if err != nil || res.Content != "one\ntwo\nthree\n" {
+		t.Fatalf("raw read = %q, err=%v", res.Content, err)
+	}
+	settings["readLineNumbers"] = false
+
+	content := "fresh\n"
+	res, err = executeWrite(zero, store, dir, "b.txt", &content)
+	if err != nil || strings.Contains(res.Content, "[b.txt#") || !strings.Contains(res.Content, "Successfully wrote") {
+		t.Fatalf("plain write = %q, err=%v", res.Content, err)
+	}
+
+	settings["edit.mode"] = "hashline"
+	res, err = executeReadWithCtx(zero, store, dir, "a.txt")
+	if err != nil || !strings.HasPrefix(res.Content, "[a.txt#") || !strings.Contains(res.Content, "\n1:one\n") {
+		t.Fatalf("hashline read = %q, err=%v", res.Content, err)
 	}
 }

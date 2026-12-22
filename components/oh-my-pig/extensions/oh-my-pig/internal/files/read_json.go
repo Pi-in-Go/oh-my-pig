@@ -567,7 +567,7 @@ func readJSONQuery(ctx context.Context, absPath string, sel *jsonSelector, lineS
 	output := prependSuffixResolutionNotice(queryOutput, suffixRes)
 	stdPath := dirs.StandardizeMacOSPath(absPath)
 	if lineSel.Kind != SelectorNone {
-		res, err := renderInMemoryText(output, "", "JSON query output", lineSel, nil, "", 0, false, true)
+		res, err := renderInMemoryText(output, "", "JSON query output", lineSel, nil, "", 0, false, true, FileDisplayMode{})
 		if err != nil {
 			return sdk.ToolResult{}, err
 		}
