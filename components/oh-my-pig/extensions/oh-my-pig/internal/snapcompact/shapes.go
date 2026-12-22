@@ -373,6 +373,17 @@ func isGoogleAIUltraBudgetedHost(target ModelTarget) bool {
 	return target.BaseURL == "" || isGoogleAIUltraCatalogEndpointURL(target.BaseURL)
 }
 
+// isStencilBudgetedHost reports a request that reaches Stencil Cloud itself: an unset base URL or an HTTPS
+// URL on cloud.stencil.so. A custom base URL keeps the unbudgeted floor.
+// upstream: packages/catalog/src/compat/rules/providers/stencil.kdl (`base-url`, `catalog-endpoint-budgets`)
+func isStencilBudgetedHost(target ModelTarget) bool {
+	if target.BaseURL == "" {
+		return true
+	}
+	u, err := url.Parse(target.BaseURL)
+	return err == nil && u.Scheme == "https" && strings.EqualFold(u.Hostname(), "cloud.stencil.so")
+}
+
 // isGoogleAIUltraCatalogEndpoint mirrors readerImagesReadResults's "catalog-endpoint"
 // gate for google-ai-ultra (`google-interactions`): requires direct transport (no
 // transport override, no custom provider stream hook) and a valid HTTPS catalog
@@ -442,6 +453,12 @@ func ProviderImageBudget(target ModelTarget) int {
 		return DefaultProviderImageBudget
 	case "amazon-bedrock":
 		return 90
+	case "stencil":
+		// upstream: providers/stencil.kdl (`catalog-endpoint-budgets #true`, `image-count-budget 90`)
+		if isStencilBudgetedHost(target) {
+			return 90
+		}
+		return DefaultProviderImageBudget
 	case "github-copilot":
 		return 80
 	case "cursor":
@@ -466,16 +483,13 @@ func ProviderImageBudget(target ModelTarget) int {
 	}
 }
 
-// ProviderFrameBudget returns min(ProviderImageBudget, MaxFramesDefault).
+// ProviderFrameBudget is the archive frame cap for target: half its image budget (at least one frame),
+// never above MaxFramesDefault. Archive frames are a request's oldest images, so an archive that filled
+// the budget would lose a frame to the eviction of every later screenshot, each loss rewriting the cached
+// prompt from the first message. Half leaves live images the other half.
+// upstream: packages/snapcompact/src/snapcompact.ts providerFrameBudget (ffcfb95ef4)
 func ProviderFrameBudget(target ModelTarget) int {
-	b := ProviderImageBudget(target)
-	if b > MaxFramesDefault {
-		return MaxFramesDefault
-	}
-	if b < 1 {
-		return 1
-	}
-	return b
+	return min(max(1, ProviderImageBudget(target)/2), MaxFramesDefault)
 }
 
 // FrameDataBytesBudget returns the max standing base64 bytes for archive frames.
@@ -488,6 +502,12 @@ func FrameDataBytesBudget(target ModelTarget) int {
 		// upstream: snapcompact.ts:515-520 (half of inline-image-byte-budget 120_000_000).
 		if isGoogleAIUltraBudgetedHost(target) {
 			return 60_000_000
+		}
+		return DefaultFrameDataBytesBudget
+	case "stencil":
+		// upstream: providers/stencil.kdl (half of `inline-image-byte-budget 58720256`)
+		if isStencilBudgetedHost(target) {
+			return 29_360_128
 		}
 		return DefaultFrameDataBytesBudget
 	case "deepseek":
