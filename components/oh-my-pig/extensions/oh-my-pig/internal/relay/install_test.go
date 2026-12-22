@@ -686,6 +686,7 @@ func TestWriteRelayNativeHostPerOS(t *testing.T) {
 				"Library/Application Support/Google/Chrome Canary/NativeMessagingHosts",
 				"Library/Application Support/Chromium/NativeMessagingHosts",
 				"Library/Application Support/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+				"Library/Application Support/net.imput.helium/NativeMessagingHosts",
 			},
 			launcher: "native-host",
 		},
@@ -698,6 +699,7 @@ func TestWriteRelayNativeHostPerOS(t *testing.T) {
 				".config/google-chrome-canary/NativeMessagingHosts",
 				".config/chromium/NativeMessagingHosts",
 				".config/BraveSoftware/Brave-Browser/NativeMessagingHosts",
+				".config/net.imput.helium/NativeMessagingHosts",
 			},
 			launcher: "native-host",
 		},
@@ -1026,5 +1028,81 @@ func TestFindUnpackedInstallsSkipsUnreadableProfile(t *testing.T) {
 	}
 	if !slices.Equal(found, want) {
 		t.Fatalf("FindUnpackedInstalls with unreadable profile = %#v\nwant = %#v", found, want)
+	}
+}
+
+// browser.relayBrowser (omp v19.8.8) names the one browser whose profiles are read; "auto" reads
+// every supported browser. A named browser that is not installed finds nothing: it is never
+// replaced by another.
+// upstream: tools/browser/relay/chromium-profiles.ts findUnpackedInstalls(extensionId, options, preference)
+func TestFindUnpackedInstallsForNamedBrowser(t *testing.T) {
+	home := isolateRelayEnv(t)
+	const id = "abcdefghijklmnopabcdefghijklmnop"
+	writeProfile := func(root, name string) {
+		t.Helper()
+		base := filepath.Join(home, "Library", "Application Support", filepath.FromSlash(root))
+		if err := os.MkdirAll(filepath.Join(base, "Default"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		state, _ := json.Marshal(map[string]any{"profile": map[string]any{"info_cache": map[string]any{"Default": map[string]any{"name": name}}}})
+		prefs, _ := json.Marshal(map[string]any{"extensions": map[string]any{"settings": map[string]any{id: map[string]any{"location": 4}}}})
+		if err := os.WriteFile(filepath.Join(base, "Local State"), state, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(base, "Default", "Secure Preferences"), prefs, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeProfile("Google/Chrome", "Work")
+	writeProfile("BraveSoftware/Brave-Browser", "Private")
+	writeProfile("net.imput.helium", "Helium profile")
+	loc := ChromiumLocations{Platform: "darwin", Home: home}
+
+	browsers := func(found []ChromiumProfileInstall) []string {
+		out := make([]string, 0, len(found))
+		for _, f := range found {
+			out = append(out, f.Browser+"/"+f.Profile)
+		}
+		return out
+	}
+	all := []string{"Google Chrome/Work", "Brave/Private", "Helium/Helium profile"}
+	for preference, want := range map[string][]string{
+		"auto":          all,
+		"":              all,
+		"chrome":        {"Google Chrome/Work"},
+		"brave":         {"Brave/Private"},
+		"helium":        {"Helium/Helium profile"},
+		"chrome-canary": {}, // supported, not installed
+		"firefox":       {}, // names no supported browser
+	} {
+		if got := browsers(FindUnpackedInstallsFor(id, loc, preference)); !slices.Equal(got, want) {
+			t.Errorf("preference %q: got %v, want %v", preference, got, want)
+		}
+	}
+	if got := browsers(FindUnpackedInstalls(id, loc)); !slices.Equal(got, all) {
+		t.Errorf("FindUnpackedInstalls: got %v, want %v", got, all)
+	}
+
+	wantIDs := []string{"chrome", "chrome-beta", "chrome-dev", "chrome-canary", "chromium", "brave", "helium"}
+	if got := RelayBrowserIDs(); !slices.Equal(got, wantIDs) {
+		t.Errorf("RelayBrowserIDs = %v, want %v", got, wantIDs)
+	}
+	if name, ok := RelayBrowserName("chrome-canary"); !ok || name != "Google Chrome Canary" {
+		t.Errorf("RelayBrowserName(chrome-canary) = %q, %v", name, ok)
+	}
+	if _, ok := RelayBrowserName("auto"); ok {
+		t.Error("RelayBrowserName(auto) names a browser")
+	}
+	// Helium's user data directory on each system.
+	for platform, want := range map[string]string{
+		"darwin":  filepath.Join(home, "Library", "Application Support", "net.imput.helium"),
+		"linux":   filepath.Join(home, ".config", "net.imput.helium"),
+		"windows": filepath.Join(home, "AppData", "Local", "imput", "Helium", "User Data"),
+	} {
+		dirs := ChromiumUserDataDirs(ChromiumLocations{Platform: platform, Home: home})
+		last := dirs[len(dirs)-1]
+		if last.ID != "helium" || last.Browser != "Helium" || last.Dir != want {
+			t.Errorf("%s: last browser = %+v, want Helium at %s", platform, last, want)
+		}
 	}
 }
