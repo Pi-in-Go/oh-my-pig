@@ -169,6 +169,15 @@ func isNonTextMime(mime string) bool {
 		mime == "application/graphql" {
 		return false
 	}
+	// Script and config media types are text; a binary body under one of these
+	// labels is still caught by the sample check.
+	// upstream: crates/web/src/sniff.rs (classify)
+	switch mime {
+	case "application/x-sh", "application/x-shellscript", "application/x-csh",
+		"application/x-perl", "application/x-python", "application/x-ruby",
+		"application/x-httpd-php", "application/x-tex":
+		return false
+	}
 	if strings.HasPrefix(mime, "image/") ||
 		strings.HasPrefix(mime, "audio/") ||
 		strings.HasPrefix(mime, "video/") ||
