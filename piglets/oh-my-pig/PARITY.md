@@ -1,6 +1,6 @@
 # Parity with omp
 
-oh-my-pig follows omp at release tag **`v19.1.1`** (commit `31ffee513f27a01bba7d4dfbe12bae239cdc646a`, 2026-11-23, omp 19.1.1).
+oh-my-pig began from omp release tag **`v19.1.1`** (commit `31ffee513f27a01bba7d4dfbe12bae239cdc646a`, 2026-11-23, omp 19.1.1) and now tracks **`v19.6.0`** (`f8e5b80af1` / `965c20f9b4`) across all unblocked extension slices (see [v19.6.0 Update](#v1960-update)). `proof/omp_version.sh` remains pinned to `OMP_REFERENCE_VERSION="19.5.1"` (`omp/19.5.1` reference binary).
 This file is the only claim of parity this Piglet makes.
 
 States used in this document:
@@ -15,7 +15,71 @@ States used in this document:
 
 ---
 
-## Final Gate Proof Runs (Single Binary `r44`, PiG `v0.8.0`)
+## v19.6.0 Update
+
+Building on the `v19.5.1` (`1260b67459`) and post-`v19.5.1` slices, the extension advances to **`omp/v19.6.0`** for unblocked non-SQLite, non-host-blocked, non-frontend changes while preserving `11/11` exact tool schema parity against pinned `omp/19.5.1` (`0` schema drifts on `suites/oh-my-pig.json`).
+
+### Ported `v19.6.0` Extension Slices (`tests` / `same` schema)
+
+- **`/precise` auto-continuation mode (`965c20f9b4`)**:
+  - `internal/modes/{precise.go,state.go,register.go,plan.go,goal.go}`, `internal/modes/prompts/{precise-stop.json,precise-mode-continue.md}`, `internal/vibe/register.go`, `internal/prediction/complete.go`, `wiring.go`, `internal/ansi/{symbols_presets.go,chrome.go,status_segments.go}`, `internal/slashui/{registry.go,live.go}`: adds `/precise [prompt]` command toggle, branch-scoped `mode_change` (`"precise"` / `"none"`) persistence/replay, mutual exclusivity with `/plan`, `/goal`, `/guided-goal`, and `/vibe`, `⌖ Precise` status badge (`PRECISE`), ephemeral `RunEphemeralSinglePrediction` + 7-dimension Jev classifier (`EvaluatePreciseStopScores`) on `agent_before_settle` with `3`-correction per-turn cap, duplicate-prediction suppression, subagent/non-`stop`/relay-prompt exclusions, and `precise_test.go` unit coverage.
+- **Secrets paste-detection cleanup (`18675cc14c`)**:
+  - `internal/secrets/detect.go`, `register.go`, `secrets_test.go`: removes heuristic env-assignment paste detection (`KindEnvAssignment`) while retaining pattern, URL-password, and high-entropy paste detection plus `EnvKeySecretRe` environment-variable scanning.
+- **Browser `tab.observe()` element state ordering (`#22652` / `e4241a6999`)**:
+  - `internal/browser/assets/prelude.js`, `pass2_unit_test.go`: renders `element.states` immediately after `role` and before `name` / other attributes.
+- **Agent Hub `Home` / `End` navigation (`#22675` / `45a2089bf8`)**:
+  - `internal/modes/overlay_session_screens.go`, `precise_test.go`: handles `Home` (`\x1b[H`, `\x1b[1~`, `\x1bOH`) and `End` (`\x1b[F`, `\x1b[4~`, `\x1bOF`) keys in `agentHubOverlay`.
+- **`find` cascade phase budgets & strongest-first verification (`#22613` / `d816234798`)**:
+  - `internal/search/find.go`, `search_test.go`: reserves deadline budget across lexical scan (`1/4` capped at 30s, preserving partial keyword counts), filename ranking (`1/3`), and sketch scoring (`1/2`) so ranking stalls do not veto verification; scores unanswered/failed sketches at `findSketchCutoff` (`0.45`) instead of `1.0`; queues Wave 3 verification batches strongest-first.
+- **Earlier `v19.6.0`-window slices already integrated**:
+  - `#22642` (`a9a21be185`): `gpt-6.*` verified OpenAI compaction shape (`internal/snapcompact/shapes.go`).
+- **Track 2 Deep Parity Closure (`STATUS.jsonl`: `319 -> 329 ported`, `67 -> 57 partial`, denominator `386`)**:
+  - **`slash:skills`** (`internal/skillshare/*`, `internal/modes/commands_extra.go`, `commands_parity.go`, `skills_test.go`): ported Skillshare registry client (`/api/v1/search`, `/api/v1/skills`), semver range resolution, `skills.json` + `skills.lock.json` atomic persistence, deterministic ustar/PAX tar extraction with integrity verification and traversal/symlink rejection, project and `-g` global install/update with `ctx.Confirm` script approval, and `/skills learned` `x-omp-provenance` formatting + `/skills forget`.
+  - **`secrets:vault:rename`** (`internal/secrets/{cli.go,cli_test.go,register.go,register_test.go}`, `cli_hook.go`, `cli_secrets_test.go`): wired `Vault.Rename` end to end via both `oh-my-pig secrets [list|add|rm|rename]` CLI subcommand (`clihook`) and `/secrets rename <old> <new>` slash subcommand (updating live obfuscator and enforcing `not_found`/`exists`/`invalid_id`/unsafe-name checks).
+  - **`session-title:drift-classifier`** (`internal/ompsession/{title_drift.go,title_drift_test.go,prompts/title-drift.json,register.go}`, `wiring.go`): wired `ompsession.JudgeTitleDrift = ClassifyTitleDrift` with embedded `title-drift.json`, native Jev classifier (`ModelRegistry().Classify`) + chat-judge fallback (`ctx.Complete`), card-prefix stripping, and `title.refreshAfterPrompts` gating.
+  - **`slash:ranking-frecency`** (`internal/slashui/{usage.go,usage_test.go,provider.go}`): verified piglet-side slash command frecency recording into `<pigletAgentDir>/command-usage.json` with 7-day half-life decay merged with read-only `~/.omp/agent/agent.db` fallback.
+  - **`slash:schedule`** (`internal/modes/{register.go,commands_parity.go,tool_call_loop_guard_test.go}`): fixed `/schedule list` completion trailing-space submit bug and added 24-hour wall-clock (`HH:MM`) and `reset` schedule parsing alongside Go durations.
+  - **Wired previously schema-only settings** (`setting:git:schema-only`, `setting:tier:schema-only`, `setting:providers:schema-only`, `setting:bash:schema-only`, `setting:model:schema-only`): `git.childRepoDiscovery` (`internal/prompt/builder.go`, `wiring.go`), `tier.devin` + `providers.anthropic.cacheKeepalive` (`cache-keepalive-2026-09-03` beta) + `providers.openaiExternalWebAccess` (`external_web_access: false` on OpenAI `web_search` tools) (`internal/providerwire/wire.go`), `bash.reapBackground` (`internal/shell/{approval.go,bash.go}`), and cross-turn `ToolCallLoopGuard` consuming `model.toolCallLoopGuard.{enabled,threshold,exemptTools}` (`internal/modes/tool_call_loop_guard.go`).
+  - **Hardened Track 2 `git://`, `--output-schema`/`yield`, snapcompact, Escape chain, and copy picker**: fixed 7 `git://` / `git://show/<rev>:<path>` edge cases (`internal/urls/git.go`, `internal/files/{read.go,git_rev.go}`), `--output-schema` flag & JSON Schema/JTD/`yield` retry-ladder parity fixes (`cli_hook.go`, `internal/agents/{yield.go,yield_driver.go,output_schema_print.go}`), 7 snapcompact collapsed-stub & `#22401` `google-ai-ultra` `gemini-4-carbon` read-frame gaps (`internal/snapcompact/{shake.go,shapes.go,register.go}`), expanded `HandleEscapeChain` to `BTW -> OMFG -> Cleanse -> Loop` (`ctrl:input:key-interrupt`, still `partial` for host-owned tiers including `#22522` on `PiG#612`), and expanded `ExtractCopyCandidates` with blockquotes, tool outputs, and all unique links (`picker:copy`, still `partial` since bare `/copy` is PiG host built-in).
+
+### Blocked / Non-Applicable in `v19.6.0`
+
+- **Host-blocked (`PiG#612`) / SDK gaps**: turn withdraw on `Escape` before first output (`#22522`), `/effort persistent` (`b4245732f1`), `/fast` / `/ultrafast` `service_tier` (`b5e15a9ea9` / `6ef085418f`), native `video_read` (`70a428cdf5`), warm-revive `initialSkillVisibility` (`ae280dacc3`), TTSR abort latch (`#22601` — no live TTSR engine), host/frontend display widgets & rule reloads (`fb6cda8186`, `20f53e850e`, `648dff05c0`, `#22627`), and terminal `HtmlFormDialog` / Rust shell-viz argv (`615e5f4828`, `8fa83f813b`).
+- **SQLite persistence (`#61`)**: all SQLite-backed rows remain blocked on `#61` (no SQLite workarounds introduced).
+- **Tern frontend**: `piglets/oh-my-pig/frontend/` and the pinned pig-tern frontend module are unchanged by this update.
+
+---
+
+## v19.5.1 + Post-v19.5.1 Update
+
+On top of the audited `v19.1.1` port (`r44`, PiG `v0.8.0`), the extension aligns with **`omp/19.5.1`** (`1260b67459`) and adds unblocked post-`v19.5.1` extension improvements while preserving `11/11` exact tool schema parity against pinned `omp/19.5.1` (`0` schema drifts on `suites/oh-my-pig.json`).
+
+### Ported Extension Slices (`tests` / `same` schema)
+
+- **Headless `--output-schema` / `yield` print mode (`#22397`, `#22456`, `#22458`, `#22554`)**:
+  - `cli_hook.go`, `internal/agents/yield.go`, `internal/agents/yield_driver.go`, `internal/agents/output_schema_print.go`: parses and validates `--output-schema <json|@file>` and `--output-schema-mode <strict|permissive>` in `-p` headless runs (rejecting interactive/picker combinations cleanly, enforcing JSON Schema / JTD syntax & constraints, activating `yield` + 3-turn reminder ladder + `toolChoice: "yield"` pinning on final reminder, supporting up to 3 in-tool schema retries before `strict` exit 4 or `permissive` stderr warning + exit 0, and preserving `"[]"` string payloads under `"type": "string"`). Only activates when `--output-schema` is supplied, keeping default schemas identical to `omp/19.5.1`.
+- **`git://show/<rev>:<path>` protocol (`de03322b35`)**:
+  - `internal/urls/git.go`, `internal/files/read.go`: adds `git://show/<rev>:<path>` resolution (blob + directory listing + PDF byte handling) alongside `git://status`, `git://log`, `git://diff`, `git://branch`, `git://tag`, `git://commit`, while keeping `read.rev` backwards-compatible for `omp/19.5.1` schema parity.
+- **Passive subagent / headless job yield preservation (`#22457`)**:
+  - `internal/jobs/api.go`, `internal/jobs/delivery.go`, `internal/agents/executor.go`, `internal/agents/yield_driver.go`: adds `RunHolder` / `JobHoldsRun` / `HoldingJobs` and `holdsRun: false` propagation on passive `async-result` deliveries so passive background notifications do not supersede a yielded payload or block headless settlement.
+- **Snapcompact & `/shake` post-`v19.5.1` slices**:
+  - `efd53c27ef` (`internal/snapcompact/shake.go`): collapses older oversized `(toolCall, toolResult)` exchanges into emptied `toolCall.arguments` + `[collapsed 1 tool call (<tool>) — recover: <spill>]` instead of rewriting tool-call arguments with placeholders.
+  - `#22549` & `#22399` (`internal/snapcompact/shapes.go`, `compact.go`): defaults `gemini-4-hydrogen` (and `~google/gemini-hydrogen-latest`) to `1568px` (`8on22-bw`) while keeping sibling Gemini 4 IDs at `2048px`, and enforces `1568px` `denseMaxFrameSize` for Gemini so explicit `2048px` overrides keep `8on22-bw` instead of falling into `8on16-bw`.
+  - `#22401` & `#22388` (`internal/snapcompact/inline.go`, `shapes.go`, `register.go`): opts direct `google-ai-ultra` `gemini-4-carbon` on `google-interactions` (`https://generativelanguage.googleapis.com/v1beta`, no custom transport/URL) into `ReaderImagesReadResults`, with `1089` image-token billing and `200` / `120MB` budgets.
+  - `#22600` (`bc5b941da7`, `internal/snapcompact/register.go`, `midturn.go`): guards mid-turn threshold compaction from firing while an explicit background `/compact handoff` is in progress.
+
+### Explicitly Separated / Host-Blocked Boundaries
+
+- **Turn withdraw on `Escape` before first output (`#22522`) — host-blocked (`PiG#612`)**:
+  - Upstream `#22522` requires host `InputController` interrupt interception on `Escape`, access to `agent.state.streamMessage` / in-flight first-token status, `clearQueue({forInterrupt: true})`, and a working delegated editor (`SetEditorComponent` remains disabled/host-blocked due to PiG defects listed below). Documented as `host` rather than emulated unsafely in extension code.
+- **SQLite / native `sqlite3` persistence (~50 rows) — blocked on `#61`**:
+  - No `modernc.org/sqlite` or `sqlite3` workaround is introduced; all SQLite-backed rows (`#61`: storage/cache/memory/search/eval DB rows) remain explicitly blocked on `#61`.
+- **Tern headless frontend (`piglets/pig-tern/frontend/`) — untouched (`#206`)**:
+  - `piglets/pig-tern/frontend/` was not modified, and historical Block 2 Tern numbers below apply strictly to the `v19.1.1` `r44` baseline (not re-run after the `v19.5.1` / post-`v19.5.1` extension updates).
+
+---
+
+## Final Gate Proof Runs (Historical `v19.1.1` Single Binary `r44`, PiG `v0.8.0`)
 
 Earlier "0 unexplained" claims were withdrawn after an audit of the proof harness's allowlists and normalisers (the audit and the review notes cited below are working notes of the port and are not in this repository): the oracle hid details differences under listed text, path masks hid unstandardised macOS `/private` paths, the Tern comparer checked only one node per part without frame alignment, and the terminal comparer ignored per-cell colours and SGR attributes. All three harnesses were corrected, the port was fixed against them, and all three proof harnesses below ran alone in sequence on **one final Binary**: **`r44`** (`82,713,346` bytes, sha256 `8f68f6a225bfb5606b35a5c56d5bf5ca9989c6802df45ca3143770b6746b8905`), built from the source of the PiG release tag `v0.8.0` (`73585394f40cde45fd40889db265179ac3c2af99`) with the release's own `pig` binary (`go build ./cmd/pig`, `--version` 1.6.0).
 The reference is the omp `19.1.1` binary. omp updates itself: on the day of these runs `omp` on `PATH` became `19.2.1`, and a first run compared against it reported omp's own changes as 2 call and 16 surface differences. The harnesses now refuse any omp but `19.1.1` (`proof/omp_version.sh`); the runs below name the `19.1.1` binary with `OMP_BIN`.
@@ -109,9 +173,9 @@ Do not read "0 unexplained" as "identical to omp". Each harness checks a bounded
 1. **Per-tool oracle (`proof/oracle.sh`)**:
    - **Covers**: one local deterministic scripted model over **74 cases / 474 calls** in offline print mode (`-p --mode json`), comparing result text, `isError`, normalized `details`, `tool_execution_start` args/intent, parent/child system prompts and advertised tools/schemas, and follow-up messages. Nine cases (the `commit` namespace) run with a session file and artifacts directory inside each side's sandbox (`"persist_session": true`); all others run with `--no-session`.
    - **Tools with NO oracle case**:
-    - Ported tools with zero oracle calls: **`github`**, **`propose`**, **`goal`**, **`manage_skill`**, **`init_experiment`**, **`run_experiment`**, **`log_experiment`**, **`update_notes`**, **`vibe_spawn`**, **`vibe_send`**, **`vibe_wait`**, **`vibe_kill`**, **`vibe_list`**, and the **`browser`** and **`ratchet`** eval preludes.
+    - Ported tools with zero oracle calls: **`github`**, **`propose`**, **`goal`**, **`manage_skill`**, **`init_experiment`**, **`run_experiment`**, **`log_experiment`**, **`update_notes`**, **`vibe_spawn`**, **`vibe_send`**, **`vibe_wait`**, **`vibe_kill`**, **`vibe_list`**, **`context_notes`**, **`new_context`**, **`memory_edit`**, **`retain`**, **`recall`**, **`reflect`**, **`learn`**, **`think`**, **`advise`**, and the **`archive`**, **`browser`**, and **`ratchet`** eval preludes.
     - Ported tools exercised only on a refusal or narrow path: **`ask`** (print-mode refusal only — omp omits `ask` in `-p`), **`web_search`** (offline no-provider refusal only), **`debug`** (deterministic stdio DAP adapter only, not real `dlv`/`lldb-dap` because macOS sandbox blocks `task_for_pid`), **`find`** (`find.enabled: "on"` with deterministic chat judge, not native classifier).
-    - Absent omp tools (14): `security_scan`, `context_notes`, `new_context`, `memory_edit`, `retain`, `recall`, `reflect`, `learn`, `think`, `report_issue`, `advise`, `tts`, `generate_image` (plus special/mode tool `ask_user` / preludes `archive`, `dsm`, `computer`).
+    - Absent omp tools (5): `security_scan`, `report_issue`, `tts`, `generate_image`, `ask_user` (plus absent eval preludes `dsm`, `computer`).
   - **Behaviours with NO oracle case**: interactive TUI mode, RPC mode, `/resume`, `/compact`, `/tree`, `/reload`, all 24 ported slash commands (+ `/autoresearch`), plan/goal/loop/`/btw`/vibe/ratchet/autoresearch/magic-keyword workflows, interactive approval prompts and `cfg://` interactive writes, stop-time `todo` reminders (disabled by omp in `-p`), `issue://`/`pr://`/`mr://`/`attachment://`/`mcp://`/`ssh://` live hosts/`omp://` reads, document-to-Markdown `read` conversions (`internal/markit`), real network providers, and real LLM responses.
    - **Real-model-only allowlist entries (3)**: `read proc.jobs[].widget`, `write proc.jobs[].widget`, and `wait jobs[].widget` for AI-authored `state: "live"` / `"authoring"` specs can only fire with a real model; the offline scripted oracle always observes omp's deterministic `state: "fallback"` view (which is ported and compared).
 2. **Drawing proofs (`proof/run.sh` and `proof/ansi.sh`)**:
@@ -239,6 +303,9 @@ One deduplicated list across oracle, Tern, terminal, and extension areas, naming
     - no streaming partial-tool-argument delivery before execution, so omp's speculative batch launch (`task/speculative-launch.ts`, starting batch item 0 while arguments still stream) and speculative eval/edit previews cannot be ported (`internal/agents/UPSTREAM.md:89,119`, `internal/eval/UPSTREAM.md:96`);
     - `SetActiveTools` is a set with no ordered mid-session insert (`coding/session_loadout.go:178-189`, `internal/toolcmd/UPSTREAM.md:86`);
     - no MCP client `resources/list` or `resources/read` (`mcp://`, `internal/urls/UPSTREAM.md:68`), no forced wire `tool_choice`, and `NewSession` is restricted to command contexts.
+14. **Turn withdraw on `Escape` before first output (`omp` PR `#22522`)**: requires host `InputController` interrupt interception, `agent.state.streamMessage` first-token state, `clearQueue({forInterrupt: true})`, and working delegated `SetEditorComponent` (`PiG#612`) — **host-blocked on `#612`**.
+15. **SQLite / `bun:sqlite` persistence (`#61`)**: ~50 rows (history/memory/eval/session indexes) remain blocked on `#61` (`modernc.org/sqlite` intentionally omitted).
+
 *(Separate from PiG host limits, live pipe tapping — `proc://<id>/streams` and piped bash fallback widget `lines` counts — requires an embedded shell VM rather than a PiG host change; see `Changed on purpose`.)*
 
 ---
