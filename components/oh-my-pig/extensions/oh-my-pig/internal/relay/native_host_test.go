@@ -230,8 +230,10 @@ func TestNativeHostLeaderFollowerAndHandover(t *testing.T) {
 	port := freeLocalPort(t)
 	cdpURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 
+	// The follower reaches the leader's relay over its /ext socket, which admits only registered installs.
+	ids := registerTestExtensionIDs(t, "", 2)
 	first := startNativeHostHarness(t, port)
-	extA := strings.Repeat("a", 32)
+	extA := ids[0]
 	first.send(ToNativeHost{T: "link", ExtensionID: &extA})
 	first.linkAndHello("first", 0)
 	if out, err := WaitForRelayExtension(context.Background(), cdpURL, nil); err != nil || out != RelayOutcomeReady {
@@ -240,7 +242,7 @@ func TestNativeHostLeaderFollowerAndHandover(t *testing.T) {
 	leaderInst := relayInstanceID(t, port)
 
 	second := startNativeHostHarness(t, port)
-	extB := strings.Repeat("b", 32)
+	extB := ids[1]
 	second.send(ToNativeHost{T: "link", ExtensionID: &extB})
 	second.linkAndHello("second", 0)
 

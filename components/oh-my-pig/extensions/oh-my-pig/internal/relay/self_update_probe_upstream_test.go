@@ -542,7 +542,7 @@ func TestUpstreamProbe_RemainingCases(t *testing.T) {
 			"t": "hello", "instanceId": "restart-worker", "userAgent": "t", "browserVersion": "Chrome/151",
 			"discardedTabsProtocol": 1, "reloadProtocol": 1, "ompVersion": st.OmpVersion,
 			"tabs": []any{}, "attachedTabIds": []any{},
-		}, "chrome-extension://"+strings.Repeat("b", 32))
+		}, "chrome-extension://"+registerTestExtensionIDs(t, regFile, 1)[0])
 		defer ws.Close()
 		select {
 		case <-stopped:

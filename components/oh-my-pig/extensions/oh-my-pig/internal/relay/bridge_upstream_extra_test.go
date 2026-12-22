@@ -124,7 +124,10 @@ func TestUpstreamInstalls_OutdatedExtensionReload(t *testing.T) {
 		}
 	})
 
-	t.Run(`upstream: browser-relay-installs.test.ts:189 "rewrites nothing and stays connected for an extension whose ID is no registered folder's"`, func(t *testing.T) {
+	// omp v19.8.8 deleted this case (v19.6.0 browser-relay-installs.test.ts:189, "rewrites nothing and
+	// stays connected for an extension whose ID is no registered folder's") when /ext began refusing
+	// unregistered extension ids. It now checks the refusal, and that nothing is rewritten.
+	t.Run(`an extension whose ID is no registered folder's is refused and rewrites nothing`, func(t *testing.T) {
 		regFile := filepath.Join(tmp, "reg2", "installs.json")
 		loc := InstallLocations{RegistryFile: regFile, RelayURLSet: true, Version: RelayVersion}
 		dir, err := InstallRelayExtension(filepath.Join(tmp, "registered"), loc)
@@ -149,18 +152,26 @@ func TestUpstreamInstalls_OutdatedExtensionReload(t *testing.T) {
 			},
 		})
 		otherID := ExtensionIDForPath(filepath.Join(tmp, "someone else"), runtime.GOOS)
-		_, closeWS := connectReloadExt(t, srv, otherID, oldVer, "")
-		defer closeWS()
+		refused := http.Header{
+			"Authorization": []string{"Bearer " + srv.AuthToken},
+			"Origin":        []string{"chrome-extension://" + otherID},
+		}
+		if ws, err := DialWS(context.Background(), fmt.Sprintf("ws://127.0.0.1:%d/ext", srv.Port), &WSDialOptions{Headers: refused}); err == nil || !strings.Contains(err.Error(), "403") {
+			if ws != nil {
+				_ = ws.Close()
+			}
+			t.Fatalf("unregistered extension id on /ext: want 403, got %v", err)
+		}
+		if srv.Bridge.Ready() {
+			t.Fatal("a refused extension must not make the bridge ready")
+		}
 		select {
 		case <-stopped:
-		case <-time.After(3 * time.Second):
-			t.Fatal("timed out waiting for extension update stopped")
+			t.Fatal("a refused extension must not start an update")
+		case <-time.After(200 * time.Millisecond):
 		}
 		if got := InstalledExtensionVersion(dir); got != oldVer {
 			t.Fatalf("registered dir was rewritten to %q, want %q", got, oldVer)
-		}
-		if !srv.Bridge.Ready() {
-			t.Fatal("bridge should remain ready for unregistered extension")
 		}
 	})
 
