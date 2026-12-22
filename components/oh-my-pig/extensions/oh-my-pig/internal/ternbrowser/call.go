@@ -282,7 +282,8 @@ func (t *Tab) callElementMethod(ctx context.Context, callCtx browser.CallContext
 		for i := 1; i < len(args); i++ {
 			var v any
 			_ = json.Unmarshal(args[i], &v)
-			extra = append(extra, v)
+			// A literal-wrapped object (page data shaped like a marker) reaches the page as plain data.
+			extra = append(extra, browser.UnwrapPreludeLiterals(v))
 		}
 		val, err := t.evaluateOnElement(ctx, spec, fnSrc, extra, frame)
 		return &browser.CallResult{Value: val}, err
@@ -1786,7 +1787,8 @@ func (t *Tab) callSingle(ctx context.Context, callCtx browser.CallContext, step 
 			for i := 1; i < len(args); i++ {
 				var v any
 				_ = json.Unmarshal(args[i], &v)
-				evalArgs = append(evalArgs, v)
+				// A literal-wrapped object (page data shaped like a marker) reaches the page as plain data.
+				evalArgs = append(evalArgs, browser.UnwrapPreludeLiterals(v))
 			}
 		} else if src, ok := first.(string); ok {
 			fnSource = UserSourceFunction(src)

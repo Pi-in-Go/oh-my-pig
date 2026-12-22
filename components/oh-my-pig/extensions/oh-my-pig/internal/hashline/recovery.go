@@ -2,6 +2,7 @@ package hashline
 
 import (
 	"slices"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -62,26 +63,138 @@ func editAnchorsForRecovery(edit Edit) []Anchor {
 	return nil
 }
 
-// buildLineMap maps unchanged 1-indexed line numbers from previous to current.
-// upstream: crates/edit/src/modes/hashline/recovery.rs:68
-func buildLineMap(previous, current string) map[uint32]uint32 {
-	m := make(map[uint32]uint32)
-	var prevLine uint32 = 1
-	var curLine uint32 = 1
+type unchangedRun struct {
+	old   uint32
+	new   uint32
+	count uint32
+}
+
+func unchangedRuns(previous, current string) ([]unchangedRun, uint32) {
+	var runs []unchangedRun
+	var oldLine uint32 = 1
+	var newLine uint32 = 1
 	for _, run := range lineRunsStr(previous, current) {
 		if run.Added {
-			curLine += run.Count
+			newLine += run.Count
 		} else if run.Removed {
-			prevLine += run.Count
+			oldLine += run.Count
 		} else {
-			for off := range run.Count {
-				m[prevLine+off] = curLine + off
-			}
-			prevLine += run.Count
-			curLine += run.Count
+			runs = append(runs, unchangedRun{old: oldLine, new: newLine, count: run.Count})
+			oldLine += run.Count
+			newLine += run.Count
+		}
+	}
+	return runs, newLine - 1
+}
+
+// buildLineMap maps unchanged 1-indexed line numbers from previous to current.
+// upstream: crates/edit/src/modes/hashline/recovery.rs:96
+func buildLineMap(previous, current string) map[uint32]uint32 {
+	runs, _ := unchangedRuns(previous, current)
+	m := make(map[uint32]uint32)
+	for _, run := range runs {
+		for off := range run.count {
+			m[run.old+off] = run.new + off
 		}
 	}
 	return m
+}
+
+// RelocationKind describes where a line from a previous version sits in the current file.
+type RelocationKind int
+
+const (
+	RelocationExact RelocationKind = iota
+	RelocationChanged
+	RelocationRemoved
+)
+
+// Relocation holds the mapped kind and line number for an anchor in a stale snapshot.
+type Relocation struct {
+	Kind RelocationKind
+	Line uint32
+}
+
+// RelocateLines maps each line numbered against previous into current.
+// upstream: crates/edit/src/modes/hashline/recovery.rs:134
+func RelocateLines(previous, current string, lines []uint32) []Relocation {
+	runs, lineCountU32 := unchangedRuns(previous, current)
+	lineCount := int64(lineCountU32)
+	out := make([]Relocation, len(lines))
+	for i, line := range lines {
+		if line == 0 {
+			out[i] = Relocation{Kind: RelocationExact, Line: 0}
+			continue
+		}
+		idx := sort.Search(len(runs), func(j int) bool {
+			return runs[j].old+runs[j].count > line
+		})
+		var next *unchangedRun
+		if idx < len(runs) {
+			next = &runs[idx]
+			if next.old <= line {
+				out[i] = Relocation{Kind: RelocationExact, Line: next.new + (line - next.old)}
+				continue
+			}
+		}
+		var above *unchangedRun
+		if idx > 0 {
+			above = &runs[idx-1]
+		}
+		var nearest *unchangedRun
+		switch {
+		case above != nil && next != nil:
+			if line-(above.old+above.count-1) > next.old-line {
+				nearest = next
+			} else {
+				nearest = above
+			}
+		case above != nil:
+			nearest = above
+		case next != nil:
+			nearest = next
+		default:
+			out[i] = Relocation{Kind: RelocationChanged, Line: line}
+			continue
+		}
+		offset := int64(nearest.new) - int64(nearest.old)
+		var lo int64 = 1
+		if above != nil {
+			lo = int64(above.new + above.count)
+		}
+		hi := lineCount
+		if next != nil {
+			hi = int64(next.new) - 1
+		}
+		removed := lo > hi
+		if removed {
+			lo, hi = hi, lo
+		}
+		est := int64(line) + offset
+		if est < lo {
+			est = lo
+		}
+		if est > hi {
+			est = hi
+		}
+		maxLine := lineCount
+		if maxLine < 1 {
+			maxLine = 1
+		}
+		if est < 1 {
+			est = 1
+		}
+		if est > maxLine {
+			est = maxLine
+		}
+		estU32 := uint32(est)
+		if removed {
+			out[i] = Relocation{Kind: RelocationRemoved, Line: estU32}
+		} else {
+			out[i] = Relocation{Kind: RelocationChanged, Line: estU32}
+		}
+	}
+	return out
 }
 
 func duplicatedValues(lines []string) map[string]struct{} {

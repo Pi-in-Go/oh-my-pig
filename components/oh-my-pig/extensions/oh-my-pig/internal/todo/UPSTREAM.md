@@ -1,16 +1,38 @@
 # Upstream Reference: `todo`
 
-Ported from omp (`oh-my-pi`, tag `v19.1.1`, commit `31ffee513f`, MIT).
+Ported from omp (`oh-my-pi`, tag `v19.1.1`, commit `31ffee513f`, MIT). The files under "Re-checked at v19.8.8" follow tag `v19.8.8`; everything else is as it was at `v19.1.1`.
 
 ## Upstream files followed
 - `packages/coding-agent/src/tools/todo.ts` — tool schema (`init`, `start`, `done`, `rm`, `drop`, `append`, `view`), state reducer, `normalizeInProgressTask`, `inferTodoOp`, `formatSummary`, `getLatestTodoPhasesFromEntries` (including legacy `blocked` -> `pending` normalization), `TODO_HUD_STATE_CUSTOM_TYPE` (`todo_hud_state`), `getLatestTodoSnapshotIdentity`, `getTodoHudVisibility`, `createTodoHudStateData`, `phasesToMarkdown`, `markdownToPhases`, `resolveTodoMarkdownPath` (including `~` expansion), exclusive (`sequential`) execution mode, label `"Todo"`, `PrepareArguments`.
 - `packages/coding-agent/src/prompts/tools/todo.md` — verbatim tool description (embedded via `//go:embed`, trailing newline trimmed as `prompt.render` does).
 - `packages/coding-agent/src/prompts/system/eager-todo.md` — verbatim first-turn eager todo prelude template (embedded via `//go:embed`).
-- `packages/tui/src/tools/todo.ts` — `TodoStatus`, `TodoOperation`, `TodoItem`, `TodoPhase`, `TodoToolDetails`, `todoTaskTargets`, `todoMatchesAnyDescription`, `isClosedTodo`, `selectCollapsedTodos`, `phaseRomanNumeral`, `formatPhaseDisplayName`, display sanitization.
+- `packages/coding-agent/src/tools/details/todo.ts` (was `packages/tui/src/tools/todo.ts`; card drawing is now `packages/coding-agent/src/ui/tools/todo.tsx`) — `TodoStatus`, `TodoOperation`, `TodoItem`, `TodoPhase`, `TodoToolDetails`, `todoTaskTargets`, `todoMatchesAnyDescription`, `isClosedTodo`, `selectCollapsedTodos`, `phaseRomanNumeral`, `formatPhaseDisplayName`, display sanitization.
 - `packages/coding-agent/src/modes/interactive-mode.ts` — HUD widget layout (`#renderTodoList`, `#getActivePhase`, `#formatTodoLine` with semantic theme styling via `internal/ansi` for every status + superscript note markers + progress-filled spine/tail, `WidthAwareText(formatRows, 1, 0)` 1-column left/right padding and hanging width-aware wrapping via `extensions/sdk/tui` inside `SetWidgetRenderer` on terminal surfaces, and `BuildNativeWidgetView` emitting the structured `kit.View` rooted at `omp.hud.todo` via `SetWidget` when `surface.Native()` is true, updating on `surface.OnChange`), auto-clear timer (`#syncTodoHudState` / `#cancelTodoAutoClearTimer` with `tasks.todoClearDelay` and generation guard), and persisted HUD visibility (`dismissed` on auto-clear, `revealed` on `/todo expand`, restored on `session_start`/`session_compact`/`session_tree`).
 - `packages/coding-agent/src/modes/controllers/todo-command-controller.ts` — `/todo` slash command verbs (`expand`, `collapse`, `edit` via `ctx.Editor`, `copy` via `ctx.CopyToClipboard`, `export`, `import`, `append`, `start`, `done`, `drop`, `rm`, `help`), fuzzy matching, manual-edit `<system-reminder>`.
 - `packages/coding-agent/src/session/todo-tracker.ts` — stop completion reminder (`checkCompletion` with `reminderAwaitingProgress`, `before_agent_start` reset, `tool_result` progress clearing, `isAwaitingUserAnswer`, `hasWakeSources` via `internal/jobs` + `HasPendingMessages`, plan-mode suppression via `gate.PlanActive`, print/json mode suppression, error/tool-call stop suppression, active-tool roster guard), first-turn eager todo prelude (`createEagerTodoPrelude` for `todo.eager: "preferred"|"always"` with wire `tool_choice` via `todo.SetForcedToolChoice`), and mid-run mutation nudges (`onTurnEnd` on tool-result turns, suppressed in plan mode).
 - `packages/coding-agent/test/tools/todo.test.ts`, `agent-session-todo-reminder-loop.test.ts`, `print-mode-todo-reminder.test.ts`, `modes/controllers/todo-command-controller.test.ts`, `interactive-mode-todo-clear.test.ts` — ported unit and handler tests.
+
+## Re-checked at v19.8.8
+
+- `tools/todo.ts`, reducer and argument repair: `unwrapEncodedOp` (depth 3), the unknown-field error for `init` and `append`, `taskNotFoundHint` (one hint per batch, five open labels), `rejectNonTextTasks`, `INIT_SHAPE_HINT`, a blank `phase` on `append` read as omitted, multi-line tasks in `phasesToMarkdown` and `markdownToPhases`, the `task` parameter description.
+- `prompts/tools/todo.md`: byte-identical to v19.8.8.
+- `prompts/system/eager-todo.md`: same text as v19.8.8; the port keeps the `{{#if}}` template spelling its renderer reads.
+- `session/todo-tracker.ts`: `RECOMMENDATION_RE` and the rule that a recommendation after a question leaves the choice open.
+- `slash-commands/helpers/todo.ts`: `/todo done` and `/todo drop` with no argument name every task, and `start`, `done`, `drop`, `rm` report a rejected edit. These were already in the port.
+
+Different from omp on purpose:
+
+- The unknown-field error lists the fields sorted. omp lists them in the order the model sent them, which a decoded Go map no longer has.
+
+Not ported from the v19.1.1 to v19.8.8 range:
+
+| Change | Why |
+|---|---|
+| `todo` no longer `exclusive`; it waits for earlier calls of its batch (`earlierCalls`) | PiG schedules tool calls; the tool stays sequential. |
+| `applyTodoChange` deciders and `details.uncommitted` | Belongs to `todo.backend`, which is not ported. |
+| Stop reminder skipped when the goal's token budget is spent (`goalBudgetLimited`) | Goal state lives in `internal/modes`; needs a hook from there. |
+| Eager prelude says "forced" only when the model can take a named tool choice | The port cannot ask the host whether the model supports a forced choice. |
+| Bare `/todo` shows the focused subagent's list (`viewSession`) | The port has no focused-subagent view. |
 
 ## Settings read by omp
 

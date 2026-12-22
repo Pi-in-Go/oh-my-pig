@@ -22,6 +22,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
 )
 
@@ -71,6 +72,7 @@ const (
 	findBinaryProbeBytes   = 8192
 	findChatMaxTokens      = 4096
 	findParseRetries       = 2
+	findScanTimeout        = 30 * time.Second
 )
 
 // FindRange is a verified line range with its yes-probability and one-line preview.
@@ -111,9 +113,12 @@ type FindTimeout struct {
 // FindStats records search accounting reported alongside hits.
 // upstream: packages/tui/src/tools/find.ts:86-108
 type FindStats struct {
-	Listed        int      `json:"listed"`
-	Requests      int      `json:"requests"`
-	Failed        int      `json:"failed"`
+	Listed   int `json:"listed"`
+	Requests int `json:"requests"`
+	Failed   int `json:"failed"`
+	// Expired counts judge requests a wave's time share cut off before they
+	// answered: a slow judge, not a failing one.
+	Expired       int      `json:"expired"`
 	Unanswered    int      `json:"unanswered"`
 	Judged        int      `json:"judged"`
 	FilesRead     int      `json:"filesRead"`
@@ -1868,6 +1873,10 @@ type findCascadeOptions struct {
 	query         string
 	extraKeywords []string
 	judge         findJudge
+	verifyJudge   findJudge // optional override for Wave 3 verification
+	// slots are judge request slots shared with the session's other concurrent
+	// searches, so parallel find calls cannot multiply the load on the judge.
+	slots         chan struct{}
 	includeHidden bool
 	threshold     float64
 	deadline      time.Duration
@@ -1901,8 +1910,16 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 	if deadlineDur <= 0 {
 		deadlineDur = findTimeout
 	}
+	deadlineAt := time.Now().Add(deadlineDur)
 	deadlineCtx, cancelDeadline := context.WithTimeout(parentCtx, deadlineDur)
 	defer cancelDeadline()
+	phaseBudget := func(phases int) time.Duration {
+		rem := time.Until(deadlineAt)
+		if rem <= 0 || phases <= 0 {
+			return time.Millisecond
+		}
+		return max(time.Millisecond, rem/time.Duration(phases))
+	}
 
 	stats := FindStats{Failures: []string{}}
 	var statsMu sync.Mutex
@@ -1957,9 +1974,17 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 	}
 
 	// Lexical prior: parallel scan counting keyword occurrences per file and computing IDF weights.
-	perFileKw := buildLexicalIndex(deadlineCtx, entries, keywords, opts.urlfs)
+	scanDur := min(phaseBudget(4), findScanTimeout)
+	scanCtx, cancelScan := context.WithTimeout(deadlineCtx, scanDur)
+	perFileKw := buildLexicalIndex(scanCtx, entries, keywords, opts.urlfs)
+	scanTimedOut := scanCtx.Err() != nil
+	cancelScan()
 	if err := deadlineCtx.Err(); err != nil {
 		return findCascadeResult{lastPhase: getLastPhase()}, err
+	}
+	scanPartial := scanTimedOut
+	if scanPartial {
+		recordFailure("lexical scan", errors.New("scan budget expired; using partial keyword counts"))
 	}
 	weights := computeIDFWeights(perFileKw, len(entries), len(keywords))
 	noCounts := make([]int, len(keywords))
@@ -1991,12 +2016,28 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 
 	nameScore := make([]*float64, len(entries))
 
-	// ask races judge.Judge against deadlineCtx.Done() so a stalled judge never
-	// holds the turn past the deadline and late completions never mutate stats.
-	// upstream: packages/coding-agent/src/tools/jfind/cascade.ts:250-269
-	ask := func(req judgeRequest) (judgeResponse, error) {
+	// ask races judge.Judge against phaseCtx.Done() (which embeds deadlineCtx) so
+	// a stalled judge never holds a wave past its phase budget or total deadline.
+	// upstream: packages/coding-agent/src/tools/jfind/cascade.ts:255-282
+	askWith := func(judge findJudge, phaseCtx context.Context, req judgeRequest) (judgeResponse, error) {
 		if err := deadlineCtx.Err(); err != nil {
 			return judgeResponse{}, err
+		}
+		if err := phaseCtx.Err(); err != nil {
+			// Never sent, so not counted as a request.
+			return judgeResponse{}, errors.New("ranking budget expired")
+		}
+		if opts.slots != nil {
+			select {
+			case opts.slots <- struct{}{}:
+				defer func() { <-opts.slots }()
+			case <-phaseCtx.Done():
+				if deadlineCtx.Err() != nil {
+					return judgeResponse{}, deadlineCtx.Err()
+				}
+				// The wave's time ran out before a slot freed: never sent.
+				return judgeResponse{}, errors.New("ranking budget expired")
+			}
 		}
 		started := time.Now()
 		type judgeOutcome struct {
@@ -2005,13 +2046,23 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 		}
 		ch := make(chan judgeOutcome, 1)
 		go func() {
-			r, e := opts.judge.Judge(deadlineCtx, req)
+			r, e := judge.Judge(phaseCtx, req)
 			ch <- judgeOutcome{resp: r, err: e}
 		}()
 
 		select {
-		case <-deadlineCtx.Done():
-			return judgeResponse{}, deadlineCtx.Err()
+		case <-phaseCtx.Done():
+			if deadlineCtx.Err() != nil {
+				return judgeResponse{}, deadlineCtx.Err()
+			}
+			// A wave's time share running out says the judge is slow, not that it failed.
+			elapsed := float64(time.Since(started).Milliseconds())
+			statsMu.Lock()
+			stats.Requests++
+			stats.Expired++
+			stats.APIMs += elapsed
+			statsMu.Unlock()
+			return judgeResponse{}, errors.New("ranking budget expired")
 		case out := <-ch:
 			elapsed := float64(time.Since(started).Milliseconds())
 			statsMu.Lock()
@@ -2021,21 +2072,28 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 			}
 			stats.Requests++
 			stats.APIMs += elapsed
-			if out.err != nil {
-				stats.Failed++
+			errOut := out.err
+			if errOut != nil {
+				if phaseCtx.Err() != nil {
+					stats.Expired++
+					errOut = errors.New("ranking budget expired")
+				} else {
+					stats.Failed++
+				}
 			} else {
 				stats.InputTokens += out.resp.Usage.InputTokens
 				stats.OutputTokens += out.resp.Usage.OutputTokens
 				stats.Cost += out.resp.Usage.Cost
 			}
 			statsMu.Unlock()
-			return out.resp, out.err
+			return out.resp, errOut
 		}
 	}
 
 	// dispatch runs bounded-parallel judge jobs and returns immediately when
-	// deadlineCtx expires instead of waiting for abandoned provider calls.
-	dispatch := func(n int, runJob func(idx int) error) (deadlineHit bool, callerErr error) {
+	// phaseCtx (phase budget or total deadline) expires instead of waiting for
+	// abandoned provider calls.
+	dispatch := func(phaseCtx context.Context, n int, runJob func(idx int) error) (deadlineHit bool, callerErr error) {
 		if n == 0 {
 			return false, nil
 		}
@@ -2055,7 +2113,7 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 			go func() {
 				defer wg.Done()
 				for idx := range jobs {
-					if deadlineCtx.Err() != nil {
+					if phaseCtx.Err() != nil {
 						return
 					}
 					if err := runJob(idx); err != nil {
@@ -2077,6 +2135,13 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 		select {
 		case <-allDone:
 		case <-deadlineCtx.Done():
+		case <-phaseCtx.Done():
+			// Wait for in-flight askWith calls to see <-phaseCtx.Done() and settle
+			// their outcomes (e.g. sketch unknowns -> findSketchCutoff) before advancing.
+			select {
+			case <-allDone:
+			case <-deadlineCtx.Done():
+			}
 		}
 		if parentCtx.Err() != nil {
 			return false, parentCtx.Err()
@@ -2114,9 +2179,10 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 	named := 0
 	var namedMu sync.Mutex
 	progress(fmt.Sprintf("filename ranking 0/%d", len(ranked)))
-	deadlineHit, callerErr := dispatch(len(nameJobs), func(idx int) error {
+	nameCtx, cancelName := context.WithTimeout(deadlineCtx, phaseBudget(3))
+	deadlineHit, callerErr := dispatch(nameCtx, len(nameJobs), func(idx int) error {
 		job := nameJobs[idx]
-		resp, jErr := ask(job.req)
+		resp, jErr := askWith(opts.judge, nameCtx, job.req)
 		if deadlineCtx.Err() != nil {
 			return deadlineCtx.Err()
 		}
@@ -2149,6 +2215,7 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 		progress(fmt.Sprintf("filename ranking %d/%d", curNamed, len(ranked)))
 		return nil
 	})
+	cancelName()
 	if callerErr != nil {
 		return findCascadeResult{lastPhase: getLastPhase()}, callerErr
 	}
@@ -2256,10 +2323,11 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 		stats.MapCards += len(cards)
 		statsMu.Unlock()
 		progress(fmt.Sprintf("scoring %d passage sketches across %d files", len(cards), len(plans)))
+		sketchCtx, cancelSketch := context.WithTimeout(deadlineCtx, phaseBudget(2))
 		var hit bool
-		hit, callerErr = dispatch(len(sketchJobs), func(idx int) error {
+		hit, callerErr = dispatch(sketchCtx, len(sketchJobs), func(idx int) error {
 			job := sketchJobs[idx]
-			resp, jErr := ask(job.req)
+			resp, jErr := askWith(opts.judge, sketchCtx, job.req)
 			if deadlineCtx.Err() != nil {
 				return deadlineCtx.Err()
 			}
@@ -2272,7 +2340,8 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 				return deadlineCtx.Err()
 			}
 			for k, ref := range job.batch {
-				score := 1.0 // failure/unanswered routes onward, never negative evidence
+				// Unknowns still qualify, but must not crowd stronger answers out of verification.
+				score := findSketchCutoff
 				if jErr == nil {
 					if p, ok := resp.Answers[findPassageKey(k)]; ok {
 						score = p
@@ -2287,6 +2356,7 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 			sketchMu.Unlock()
 			return nil
 		})
+		cancelSketch()
 		if callerErr != nil {
 			return findCascadeResult{lastPhase: getLastPhase()}, callerErr
 		}
@@ -2328,44 +2398,47 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 		statsMu.Unlock()
 	}
 
-	chosen := make(map[int][]int)
-	for _, sc := range survivors {
-		chosen[sc.f] = append(chosen[sc.f], sc.p)
-	}
-
-	// Wave 3: verification of complete passages, grouped per file.
+	// Wave 3: verification of complete passages, queuing each batch at its
+	// strongest survivor's rank while grouping per file.
 	type verifyJob struct {
 		f        int
 		passages []findPassage
 		req      judgeRequest
 	}
-	var verifyJobs []verifyJob
-	chosenFiles := make([]int, 0, len(chosen))
-	for f := range chosen {
-		chosenFiles = append(chosenFiles, f)
+	type verifyBatch struct {
+		f        int
+		passages []findPassage
 	}
-	sort.Ints(chosenFiles)
 	verifyBatchSize := max(1, findVerifyStateBytes/findWindowBytes)
-	for _, f := range chosenFiles {
-		ps := chosen[f]
-		sort.Ints(ps)
-		rel := entries[plans[f].node].rel
-		for start := 0; start < len(ps); start += verifyBatchSize {
-			end := min(start+verifyBatchSize, len(ps))
-			batch := make([]findPassage, end-start)
-			for i := start; i < end; i++ {
-				batch[i-start] = plans[f].passages[ps[i]]
-			}
-			verifyJobs = append(verifyJobs, verifyJob{
-				f:        f,
-				passages: batch,
-				req:      buildPassageBatchRequest(opts.query, rel, batch),
+	var batches []verifyBatch
+	lastBatchIdx := make(map[int]int)
+	for _, sc := range survivors {
+		idx, ok := lastBatchIdx[sc.f]
+		if !ok || len(batches[idx].passages) == verifyBatchSize {
+			idx = len(batches)
+			batches = append(batches, verifyBatch{
+				f:        sc.f,
+				passages: make([]findPassage, 0, verifyBatchSize),
 			})
+			lastBatchIdx[sc.f] = idx
+		}
+		batches[idx].passages = append(batches[idx].passages, plans[sc.f].passages[sc.p])
+	}
+	verifyJobs := make([]verifyJob, len(batches))
+	for i, b := range batches {
+		sort.Slice(b.passages, func(a, c int) bool {
+			return b.passages[a].start < b.passages[c].start
+		})
+		rel := entries[plans[b.f].node].rel
+		verifyJobs[i] = verifyJob{
+			f:        b.f,
+			passages: b.passages,
+			req:      buildPassageBatchRequest(opts.query, rel, b.passages),
 		}
 	}
 
 	if !deadlineHit {
-		progress(fmt.Sprintf("verifying %d passages in %d files", len(survivors), len(chosen)))
+		progress(fmt.Sprintf("verifying %d passages in %d files", len(survivors), len(lastBatchIdx)))
 	}
 
 	type verifyAccum struct {
@@ -2381,9 +2454,13 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 		timeout = &FindTimeout{Verified: 0, Passages: 0}
 	}
 
-	verifyHit, callerErr := dispatch(len(verifyJobs), func(idx int) error {
+	verifier := opts.verifyJudge
+	if verifier == nil {
+		verifier = opts.judge
+	}
+	verifyHit, callerErr := dispatch(deadlineCtx, len(verifyJobs), func(idx int) error {
 		job := verifyJobs[idx]
-		resp, jErr := ask(job.req)
+		resp, jErr := askWith(verifier, deadlineCtx, job.req)
 		if deadlineCtx.Err() != nil {
 			return deadlineCtx.Err()
 		}
@@ -2494,9 +2571,9 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 	})
 
 	coverage := "complete"
-	if finalStats.Failed > 0 && finalStats.Failed == finalStats.Requests {
+	if finalStats.Failed > 0 && finalStats.Failed+finalStats.Expired == finalStats.Requests && timeout == nil {
 		coverage = "unavailable"
-	} else if finalStats.Failed > 0 || timeout != nil {
+	} else if finalStats.Failed > 0 || finalStats.Expired > 0 || timeout != nil || scanPartial {
 		coverage = "partial"
 	}
 
@@ -2781,6 +2858,7 @@ func runFindWithJudge(
 		query:         query,
 		extraKeywords: extraKeywords,
 		judge:         judge,
+		slots:         findJudgeSlots(urlCtx.SDK),
 		includeHidden: false,
 		threshold:     threshold,
 		deadline:      deadline,
@@ -2823,9 +2901,18 @@ func runFindWithJudge(
 	var out []string
 	switch {
 	case res.coverage == "unavailable":
-		out = append(out, fmt.Sprintf("find unavailable for %q%s: all %d judge requests failed, nothing was judged. This is not evidence of absence; use grep.", query, where, res.stats.Requests))
-	case res.timeout != nil && res.timeout.Passages == 0:
-		out = append(out, fmt.Sprintf("find timed out after %s at %q, before any passage was verified. This is not evidence of absence; narrow `path`, or use grep.", deadlineStr, res.lastPhase))
+		failed := fmt.Sprintf("all %d judge requests failed", res.stats.Requests)
+		if res.stats.Expired > 0 {
+			failed = fmt.Sprintf("%d judge requests failed and %d ran out of time", res.stats.Failed, res.stats.Expired)
+		}
+		out = append(out, fmt.Sprintf("find unavailable for %q%s: %s, nothing was judged. This is not evidence of absence; use grep.", query, where, failed))
+	case res.timeout != nil && res.timeout.Verified == 0:
+		// Every request sent ran out of its wave's time: the judge is slow, so a narrower scope alone may not help.
+		slow := ""
+		if res.stats.Requests > 0 && res.stats.Expired == res.stats.Requests {
+			slow = " (the judge answered no request in time)"
+		}
+		out = append(out, fmt.Sprintf("find timed out after %s at %q, before any passage was verified%s. This is not evidence of absence; narrow `path`, or use grep.", deadlineStr, res.lastPhase, slow))
 	case res.stats.Listed == 0:
 		loc := where
 		if loc == "" {
@@ -2838,11 +2925,14 @@ func runFindWithJudge(
 		out = append(out, fmt.Sprintf("%d hit(s) for %q%s (τ %.2f), strongest first", len(hits), query, where, res.threshold))
 	}
 
-	if res.timeout != nil && res.timeout.Passages > 0 {
+	if res.timeout != nil && res.timeout.Verified > 0 {
 		out = append(out, fmt.Sprintf("partial: timed out after %s with %d of %d passages verified; unverified files may still match. Narrow `path` for a complete search.", deadlineStr, res.timeout.Verified, res.timeout.Passages))
 	}
 	if res.coverage == "partial" && res.stats.Failed > 0 {
 		out = append(out, fmt.Sprintf("partial: %d of %d judge requests failed; unjudged files may still match", res.stats.Failed, res.stats.Requests))
+	}
+	if res.coverage == "partial" && res.stats.Expired > 0 && (res.timeout == nil || res.timeout.Verified != 0) {
+		out = append(out, fmt.Sprintf("partial: %d of %d judge requests ran out of time; unjudged files may still match", res.stats.Expired, res.stats.Requests))
 	}
 
 	if len(hits) > 0 {
@@ -2911,4 +3001,22 @@ func runFindWithJudge(
 		Details: details,
 		IsError: res.coverage == "unavailable",
 	}, nil
+}
+
+// findJudgeSlotsBySession holds one pool of findParallel judge request slots
+// per session, so concurrent find calls share them instead of each sending
+// findParallel requests at once.
+// upstream: packages/coding-agent/src/tools/jfind/index.ts (kJudgeSlots)
+var findJudgeSlotsBySession sync.Map // session id -> chan struct{}
+
+func findJudgeSlots(ctx sdk.Context) chan struct{} {
+	if !hashline.HasSessionID(ctx) {
+		return nil
+	}
+	sid, err := ctx.GetSessionID()
+	if err != nil || sid == "" {
+		return nil
+	}
+	slots, _ := findJudgeSlotsBySession.LoadOrStore(sid, make(chan struct{}, findParallel))
+	return slots.(chan struct{})
 }

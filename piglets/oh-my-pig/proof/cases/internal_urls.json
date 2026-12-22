@@ -33,7 +33,7 @@
   },
   {
     "name": "internal-urls-conflict-out-cfg",
-    "description": "Exercise conflict:// (read :conflicts, conflict://1, conflict://1/ours, write @ours), out:// (disabled refusal + read-only error), cfg:// leaf read and headless write refusal, and writes to read-only URL schemes (history://, help://, skill://).",
+    "description": "Exercise conflict:// (read :conflicts, conflict://1, conflict://1/ours, write @ours), out:// (removed in omp v19.8.8: write and read both fail), cfg:// leaf read and headless write refusal, and writes to read-only URL schemes (history://, help://, skill://).",
     "setup": "printf 'top\\n<<<<<<< ours\\nleft_line\\n=======\\nright_line\\n>>>>>>> theirs\\nbottom\\n' > merge.txt",
     "calls": [
       { "tool": "read", "arguments": { "path": "merge.txt:conflicts" } },
@@ -48,15 +48,6 @@
       { "tool": "write", "arguments": { "path": "history://foo", "content": "x" } },
       { "tool": "write", "arguments": { "path": "help://read", "content": "x" } },
       { "tool": "write", "arguments": { "path": "skill://demo", "content": "x" } }
-    ]
-  },
-  {
-    "name": "internal-urls-out-enabled",
-    "description": "Exercise out:// write when out.enabled is explicitly turned on in config.yml.",
-    "config_yml": "out:\n  enabled: true\n",
-    "setup": "",
-    "calls": [
-      { "tool": "write", "arguments": { "path": "out://", "content": "Progress update from print mode." } }
     ]
   },
   {

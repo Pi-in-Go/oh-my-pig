@@ -49,6 +49,7 @@ import (
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/shell"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/slashui"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/snapcompact"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ssh"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/tern"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/think"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/todo"
@@ -118,6 +119,8 @@ func wireSettings() {
 	modes.ClearForcedToolChoice = providerwire.ClearForcedToolChoice
 	todo.SetForcedToolChoice = providerwire.SetForcedToolChoice
 	todo.ForcedToolChoice = providerwire.ForcedToolChoice
+	agents.SetForcedToolChoice = providerwire.SetForcedToolChoice
+	agents.ClearForcedToolChoice = providerwire.ClearForcedToolChoice
 	modes.SpawnDetachedTask = func(ctx sdk.Context, req modes.DetachedTaskRequest) (modes.DetachedTaskResult, error) {
 		jobID, agentID, err := agents.SpawnDetached(ctx, agents.DetachedSpawnRequest{
 			Name:             req.Name,
@@ -204,6 +207,9 @@ func wireSettings() {
 	snapcompact.Setting = settings.Any
 	snapcompact.HandoffPrompt = modes.RenderHandoffPrompt
 	files.Setting = settings.Any
+	// `ssh.multiplexing: false` must reach the connection manager; without
+	// this only PI_SSH_MULTIPLEXING could turn the shared master off.
+	ssh.Setting = settings.Any
 	providerwire.Setting = settings.Any
 	providerwire.SetSetting = settings.Set
 	prompt.Skillful = func(ctx sdk.Context) bool {
@@ -543,6 +549,8 @@ func wireSettings() {
 	lsp.Setting = settings.Any
 	secrets.Setting = settings.Any
 	ompsession.Setting = settings.Any
+	ompsession.ResolveRole = providerwire.ResolveRoleWithThinking
+	ompsession.JudgeTitleDrift = ompsession.ClassifyTitleDrift
 }
 
 func wireToolCommands() {
@@ -567,6 +575,7 @@ func wireToolCommands() {
 func wireLineageAndIntent() {
 	modes.ParentSession = agents.ParentSession
 	modes.VibeActive = vibe.Active
+	modes.PredictNextUserMessage = prediction.RunEphemeralSinglePrediction
 	settings.ParentSession = agents.ParentSession
 	intent.ParentSession = agents.ParentSession
 	prompt.SubagentSession = agents.IsSubagent
@@ -593,6 +602,31 @@ func wireLineageAndIntent() {
 
 	// upstream: sdk.ts:4673, main.ts:2445 — cfg:// write approval is available
 	// only in top-level interactive TUI sessions (not print/RPC/subagents).
+	// upstream: sdk.ts (`interactiveChrome: options.printMode !== true`). A
+	// print run (text or JSON output) has no reader looking at rendered
+	// replies; RPC and TUI do.
+	prompt.InteractiveChrome = func(ctx sdk.Context) bool {
+		var zero sdk.Context
+		if ctx == zero {
+			return true
+		}
+		mode := ctx.Mode()
+		return mode != "print" && mode != "json"
+	}
+	// upstream: sdk.ts (`secretsEnabled: isSecretsPasteEnabled(...)`)
+	prompt.Secrets = secrets.PasteEnabled
+	// A model-instructions file that failed to parse is skipped; say so once
+	// where the user sees it instead of dropping the reason.
+	prompt.ModelInstructionWarning = func(ctx sdk.Context, message string) {
+		var zero sdk.Context
+		if ctx == zero || strings.TrimSpace(message) == "" {
+			return
+		}
+		ctx.Notify(message, "warning")
+	}
+	// prompt.RenderBlocks stays nil: the section that offers `:::` blocks and
+	// path chips must be off until a frontend draws them.
+
 	prompt.SettingsApproval = func(ctx sdk.Context) bool {
 		return !agents.IsSubagent(ctx) && isInteractiveTUI(ctx)
 	}
@@ -635,25 +669,6 @@ func wireSpillAndURLs() {
 		return root, true
 	})
 
-	// Single policy function shared by `urls.SetOutPolicyProvider` (write gate)
-	// and `prompt.OutReplies` (prompt advertisement; upstream: sdk.ts:4674).
-	outPolicy := func(ctx sdk.Context) urls.OutPolicy {
-		if agents.IsSubagent(ctx) {
-			return urls.OutPolicy{Enabled: false, Subagent: true}
-		}
-		store := settings.StoreFor(ctx)
-		if store.Provenance("out.enabled") != settings.ProvenanceDefault {
-			return urls.OutPolicy{Enabled: store.Bool("out.enabled")}
-		}
-		return urls.OutPolicy{Enabled: isInteractiveTUI(ctx)}
-	}
-	urls.SetOutPolicyProvider(func(c urls.Context) urls.OutPolicy {
-		return outPolicy(c.SDK)
-	})
-	prompt.OutReplies = func(ctx sdk.Context) bool {
-		return outPolicy(ctx).Enabled
-	}
-	approval.OutPolicy = outPolicy
 	prompt.RuleOptions = func(ctx sdk.Context) prompt.RuleDiscoveryOptions {
 		store := settings.StoreFor(ctx)
 		builtin := store.Bool("ttsr.builtinRules")
@@ -664,6 +679,9 @@ func wireSpillAndURLs() {
 	}
 	prompt.IncludeWorkspaceTree = func(ctx sdk.Context) bool {
 		return settings.Enabled(ctx, "includeWorkspaceTree", false)
+	}
+	prompt.ChildRepoDiscovery = func(ctx sdk.Context) bool {
+		return settings.Enabled(ctx, "git.childRepoDiscovery", true)
 	}
 	urls.SetRulesProvider(func(c urls.Context) []urls.RuleEntry {
 		return prompt.DiscoverRulesForContext(c.SDK, c.Cwd)

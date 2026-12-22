@@ -1,6 +1,7 @@
 package modes
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -168,14 +169,45 @@ func (m *manager) handleBtwCommand(ctx sdk.Context, args string) error {
 		req["systemPrompt"] = sysPrompt
 	}
 	// Ensure session state exists before ctx.Complete so a session shutdown
-	// during Complete removes it and we never recreate an ended session afterward.
-	if sid := strictSessionID(ctx); sid != "" {
+	// during Complete removes it and we never recreate an ended session afterward,
+	// and register a cancel hook so Escape interrupts an active /btw turn.
+	btwCtx, btwCancel := context.WithCancel(context.Background())
+	sid := strictSessionID(ctx)
+	if sid != "" {
 		m.mu.Lock()
-		_ = m.stateLocked(sid)
+		st := m.stateLocked(sid)
+		st.btwActive = true
+		st.btwCancel = btwCancel
 		m.mu.Unlock()
+		defer func() {
+			btwCancel()
+			m.mu.Lock()
+			if st := m.sessions[sid]; st != nil {
+				st.btwActive = false
+				st.btwCancel = nil
+			}
+			m.mu.Unlock()
+		}()
+	} else {
+		defer btwCancel()
 	}
 
-	raw, err := ctx.Complete(modelObj, req, auth)
+	type completeRes struct {
+		raw json.RawMessage
+		err error
+	}
+	ch := make(chan completeRes, 1)
+	go func() {
+		raw, err := ctx.Complete(modelObj, req, auth)
+		ch <- completeRes{raw: raw, err: err}
+	}()
+	var raw json.RawMessage
+	select {
+	case <-btwCtx.Done():
+		return nil
+	case r := <-ch:
+		raw, err = r.raw, r.err
+	}
 	if err != nil {
 		notifyError(ctx, fmt.Sprintf("/btw failed: %v", err))
 		return nil

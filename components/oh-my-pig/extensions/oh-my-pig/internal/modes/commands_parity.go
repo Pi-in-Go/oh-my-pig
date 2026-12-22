@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +14,7 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/skillshare"
 )
 
 // Remaining omp 19.4.7 slash commands:
@@ -31,7 +29,7 @@ import (
 //   - /schedule
 //   - /marketplace
 //   - /plugins (alias /plugin)
-//   - /reload-plugins
+//   - /refresh (alias of the host's /reload; /reload-plugins kept as the old name)
 //   - /trace
 //   - /skills registry client (search/install/update via skills.omp.sh)
 //   - /git interactive overlay (status/diff/stage/unstage/commit)
@@ -583,12 +581,12 @@ func (m *manager) handleScheduleCommand(ctx sdk.Context, args string) error {
 	}
 
 	if len(fields) < 2 {
-		notifyWarn(ctx, "Usage: /schedule <duration> <prompt> | /schedule list | /schedule cancel <id>|all")
+		notifyWarn(ctx, "Usage: /schedule <2h30m|14:05|reset> <prompt> | /schedule list | /schedule cancel <id>|all")
 		return nil
 	}
-	dur, err := time.ParseDuration(fields[0])
+	dur, err := parseScheduleDelay(fields[0], time.Now())
 	if err != nil || dur <= 0 {
-		notifyWarn(ctx, fmt.Sprintf("Invalid duration %q (use Go durations like 30s, 5m, 1h).", fields[0]))
+		notifyWarn(ctx, err.Error())
 		return nil
 	}
 	prompt := strings.TrimSpace(strings.TrimPrefix(trimmed, fields[0]))
@@ -622,6 +620,31 @@ func (m *manager) handleScheduleCommand(ctx sdk.Context, args string) error {
 
 	notifyInfo(ctx, fmt.Sprintf("Scheduled prompt #%d in %s: %s", id, dur, firstNonEmptyLine(prompt, 72)))
 	return nil
+}
+
+// parseScheduleDelay parses a `/schedule` timing token: Go duration (`30s`, `2h30m`),
+// 24-hour local wall-clock time (`14:05`, rolling to tomorrow if already passed),
+// or `reset` (reports clearly when no active rate-limit reset window is available).
+func parseScheduleDelay(token string, now time.Time) (time.Duration, error) {
+	raw := strings.TrimSpace(token)
+	if strings.EqualFold(raw, "reset") {
+		return 0, fmt.Errorf("No active provider rate-limit reset time is available; schedule with a duration (e.g. 15m) or time (e.g. 14:05).")
+	}
+	if dur, err := time.ParseDuration(raw); err == nil && dur > 0 {
+		return dur, nil
+	}
+	if colon := strings.IndexByte(raw, ':'); colon > 0 && colon < len(raw)-1 && strings.Count(raw, ":") == 1 {
+		hh, errH := strconv.Atoi(raw[:colon])
+		mm, errM := strconv.Atoi(raw[colon+1:])
+		if errH == nil && errM == nil && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && len(raw[colon+1:]) == 2 {
+			target := time.Date(now.Year(), now.Month(), now.Day(), hh, mm, 0, 0, now.Location())
+			if !target.After(now) {
+				target = target.Add(24 * time.Hour)
+			}
+			return target.Sub(now), nil
+		}
+	}
+	return 0, fmt.Errorf("Invalid schedule time %q (use a duration like 30s, 2h30m, or 24h time like 14:05).", raw)
 }
 
 // ── /marketplace, /plugins, /reload-plugins ──────────────────────────────────
@@ -770,11 +793,41 @@ func (m *manager) handlePluginsCommand(ctx sdk.Context, args string) error {
 	return nil
 }
 
-// handleReloadPluginsCommand implements `/reload-plugins`.
-// upstream: packages/coding-agent/src/slash-commands/builtin-marketplace.ts:358-365
+// handleRefreshCommand implements `/refresh`, omp's alias of `/reload`.
+//
+// `/reload` itself is the host's built-in, which reloads settings, context
+// files, skills, prompts, themes and extensions; this alias asks the host for
+// that same reload. omp's `keep` (hold changes for a warm prompt cache) and
+// `tree` (reload live subagents) have no host counterpart: they are refused with
+// the reason instead of being accepted and ignored.
+// upstream: packages/coding-agent/src/slash-commands/builtin-lifecycle.ts handleReload (v19.8.8)
+func (m *manager) handleRefreshCommand(ctx sdk.Context, args string) error {
+	for _, word := range strings.Fields(strings.ToLower(args)) {
+		switch word {
+		case "keep":
+			notifyWarn(ctx, "`keep` is not available here: a reload cannot hold changes back for the prompt cache. Run /refresh without it.")
+		case "tree":
+			notifyWarn(ctx, "`tree` is not available here: live subagents are not reloaded; they read the current context when they next start. Run /refresh without it.")
+		default:
+			notifyWarn(ctx, "Usage: /refresh")
+		}
+		return nil
+	}
+	// The reload replaces this extension's runner, so ctx may be stale once the
+	// call returns, even when it fails part-way: nothing is sent through it
+	// afterwards. The host shows the reload itself, and a returned error.
+	if err := ctx.Reload(); err != nil {
+		return fmt.Errorf("reload failed: %w", err)
+	}
+	return nil
+}
+
+// handleReloadPluginsCommand implements `/reload-plugins`, the pre-19.8 name of
+// omp's `/reload`. It refreshes this extension's skills, commands and tools
+// without the full host reload.
 func (m *manager) handleReloadPluginsCommand(ctx sdk.Context, _ string) error {
 	ctx.RefreshTools()
-	notifyInfo(ctx, "Reloaded plugin skills and slash commands. Extension hooks and tools are unchanged; restart oh-my-pig to apply their changes.")
+	notifyInfo(ctx, "Reloaded plugin skills and slash commands. Extension hooks and tools are unchanged; /reload reloads everything.")
 	return nil
 }
 
@@ -798,83 +851,21 @@ func (m *manager) handleTraceCommand(ctx sdk.Context, _ string) error {
 
 // ── /skills registry client (skills.omp.sh) ──────────────────────────────────
 
-var skillRegistryBaseURL = "https://skills.omp.sh"
-
-type skillSearchHit struct {
-	Scope           string   `json:"scope"`
-	Name            string   `json:"name"`
-	Description     string   `json:"description"`
-	Keywords        []string `json:"keywords"`
-	Version         string   `json:"version"`
-	WeeklyDownloads int      `json:"weeklyDownloads"`
-	Deprecated      string   `json:"deprecated,omitempty"`
-}
-
-type skillSearchResult struct {
-	Total   int              `json:"total"`
-	Page    int              `json:"page"`
-	PerPage int              `json:"perPage"`
-	Hits    []skillSearchHit `json:"hits"`
-}
+var skillRegistryBaseURL = skillshare.DefaultSkillsURL
 
 // searchSkillRegistry queries Skillshare's search endpoint
 // (`GET /api/v1/search?q=<query>[&sort=<sort>][&page=<page>]`) matching
-// upstream packages/wire/src/skillshare.ts:292 and packages/coding-agent/src/skillshare/client.ts:59-66.
+// upstream packages/wire/src/skillshare.ts:292 and packages/coding-agent/src/skillshare/client.ts:131-136.
 func searchSkillRegistry(ctx context.Context, query string) (string, error) {
-	params := url.Values{}
-	params.Set("q", query)
-	u := strings.TrimRight(skillRegistryBaseURL, "/") + "/api/v1/search?" + params.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	client, err := skillshare.NewClient(skillshare.ClientOptions{RegistryURL: skillRegistryBaseURL})
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Accept", "application/json")
-	client := &http.Client{Timeout: 8 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := client.Search(ctx, query, skillshare.SearchOptions{})
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var errBody struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(body, &errBody) == nil && errBody.Error != "" {
-			return "", fmt.Errorf("registry returned HTTP %d: %s", resp.StatusCode, errBody.Error)
-		}
-		return "", fmt.Errorf("registry returned HTTP %d", resp.StatusCode)
-	}
-	var parsed skillSearchResult
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return "", err
-	}
-	if len(parsed.Hits) == 0 {
-		return fmt.Sprintf("No skills found matching %q.", query), nil
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Registry skills matching %q (%d total):\n", query, parsed.Total)
-	for i, s := range parsed.Hits {
-		if i >= 15 {
-			break
-		}
-		full := s.Name
-		if s.Scope != "" && !strings.HasPrefix(full, "@") {
-			full = "@" + strings.TrimPrefix(s.Scope, "@") + "/" + full
-		}
-		if s.Version != "" {
-			full += "@" + s.Version
-		}
-		if s.Description != "" {
-			fmt.Fprintf(&b, "  %s — %s\n", full, s.Description)
-		} else {
-			fmt.Fprintf(&b, "  %s\n", full)
-		}
-	}
-	return strings.TrimRight(b.String(), "\n"), nil
+	return skillshare.FormatSkillSearch(resp), nil
 }
 
 // ── /git interactive overlay ─────────────────────────────────────────────────

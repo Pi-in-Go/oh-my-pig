@@ -20,25 +20,36 @@ func init() {
 // upstream: packages/tui/src/tools/bash.ts
 // ═══════════════════════════════════════════════════════════════════════════
 
+// The notices bash appends for the model. omp v19.8.8 brackets them
+// (`[exit code 1]`, `[took 2.00s]`, `[timed out after 5s]`, `[backgrounded as
+// <id>, ...]`); sessions written before it hold the earlier wording, so both
+// are read.
+// upstream: packages/coding-agent/src/tools/details/bash.ts
 var (
-	bashTimeoutRe     = regexp.MustCompile(`^\[Command timed out(?: after .+)?\]$`)
-	bashExitCodeRe    = regexp.MustCompile(`^Command exited with code (-?\d+)$`)
-	bashWallTimeRe    = regexp.MustCompile(`^Wall time: [\d.]+ (?:ms|seconds?)$`)
+	bashTimeoutRe     = regexp.MustCompile(`^\[(?:Command timed out(?: after .+)?|timed out(?: after .+)?)\]$`)
+	bashExitCodeRe    = regexp.MustCompile(`^(?:Command exited with code (-?\d+)|\[exit code (-?\d+)\])$`)
+	bashWallTimeRe    = regexp.MustCompile(`^(?:Wall time: [\d.]+ (?:ms|seconds?)|\[took [\d.]+s\])$`)
 	bashRawArtifactRe = regexp.MustCompile(`^\[raw output:\s*([^\]]+)\]$`)
 )
 
-// isBackgroundNotice mirrors packages/tui/src/tools/bash.ts:81-84:
-// matches `Backgrounded as job <jobId>` followed by `;` or ` `.
+// isBackgroundNotice reports whether line is the notice of a call that went
+// to the background as jobID: `[backgrounded as <id>, ...]` or
+// `[backgrounded as <id> (<reason>), ...]`, and before v19.8.8
+// `Backgrounded as job <id>` followed by `;` or a space.
+// upstream: packages/coding-agent/src/ui/tools/bash.tsx (stripNotices)
 func isBackgroundNotice(line, jobID string) bool {
 	if jobID == "" {
 		return false
 	}
-	prefix := "Backgrounded as job " + jobID
-	if !strings.HasPrefix(line, prefix) || len(line) <= len(prefix) {
-		return false
+	for _, c := range []struct{ prefix, next string }{
+		{"[backgrounded as " + jobID, ", "},
+		{"Backgrounded as job " + jobID, "; "},
+	} {
+		if strings.HasPrefix(line, c.prefix) && len(line) > len(c.prefix) && strings.IndexByte(c.next, line[len(c.prefix)]) >= 0 {
+			return true
+		}
 	}
-	next := line[len(prefix)]
-	return next == ';' || next == ' '
+	return false
 }
 
 // stripBashNotices strips trailing LLM-facing notices in omp's exact order
@@ -68,9 +79,9 @@ func stripBashNotices(raw string, details map[string]any) (text string, artifact
 
 	// 3. Exit-code notice
 	if exitCode, ok := intField(details, "exitCode"); ok {
-		exact := fmt.Sprintf("Command exited with code %d", exitCode)
+		exact, old := fmt.Sprintf("[exit code %d]", exitCode), fmt.Sprintf("Command exited with code %d", exitCode)
 		cur = stripTrailingNotice(cur, func(line string) bool {
-			return line == exact || bashExitCodeRe.MatchString(line)
+			return line == exact || line == old || bashExitCodeRe.MatchString(line)
 		})
 	} else {
 		cur = stripTrailingNotice(cur, func(line string) bool {

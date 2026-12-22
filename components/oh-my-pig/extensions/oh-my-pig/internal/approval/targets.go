@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/files"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
 )
@@ -33,6 +34,9 @@ const (
 type ApprovalRestrictions struct {
 	RestrictedFolders []string
 	Cwd               string
+	// EditMode is the session's edit.mode, which decides how an `edit`
+	// payload names its files. Empty means the default mode.
+	EditMode string
 }
 
 type restrictionSubject struct {
@@ -551,6 +555,37 @@ func splitGlobBase(entry string) (basePath string, globPattern string) {
 	return base, cleaned[lastSep+1:]
 }
 
+var singleSlashURLRe = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*):/([^/].*)?$`)
+
+// globApprovalBase is the folder or URL a glob entry walks. An internal URL is
+// split at its first glob segment and keeps its `scheme://` root; the one-slash
+// spelling `scheme:/x` of a registered scheme is read as that URL, as omp's
+// router reads it. Read as a plain path, `local:/*.go` would name a folder
+// that does not exist, key nothing, and so never ask.
+// upstream: packages/coding-agent/src/tools/path-utils.ts (parseUrlSearchPath)
+func globApprovalBase(entry string) string {
+	cleaned := strings.TrimSpace(entry)
+	if m := singleSlashURLRe.FindStringSubmatch(cleaned); m != nil {
+		if _, isURL := isInternalOrUpstreamURL(m[1] + "://"); isURL {
+			cleaned = m[1] + "://" + m[2]
+		}
+	}
+	if i := strings.Index(cleaned, "://"); i > 0 {
+		root := cleaned[:i+3]
+		if _, isURL := isInternalOrUpstreamURL(root); isURL {
+			segments := strings.Split(cleaned[i+3:], "/")
+			for n, segment := range segments {
+				if strings.ContainsAny(segment, globMetaChars) {
+					return root + strings.Join(segments[:n], "/")
+				}
+			}
+			return cleaned
+		}
+	}
+	base, _ := splitGlobBase(entry)
+	return base
+}
+
 func splitReadSelector(rawPath, cwd string) (selectorless, sel string) {
 	// If literal path exists, do not peel selector (`read.ts:1281`).
 	if _, err := os.Lstat(resolvePathToCwd(rawPath, cwd)); err == nil {
@@ -653,7 +688,7 @@ func searchApprovalCacheTargets(
 // upstream: read.ts:1274, write.ts:563, edit/index.ts:484, glob.ts:169,
 //
 //	grep.ts:572, jfind/index.ts:76, ast-grep.ts:148
-func toolApprovalCacheTargets(toolName string, input map[string]any, cwd string) []string {
+func toolApprovalCacheTargets(toolName string, input map[string]any, cwd, editMode string) []string {
 	switch toolName {
 	case "read":
 		rawPath, _ := input["path"].(string)
@@ -697,32 +732,76 @@ func toolApprovalCacheTargets(toolName string, input map[string]any, cwd string)
 		return []string{key}
 
 	case "edit":
-		raw, _ := input["input"].(string)
-		if strings.TrimSpace(raw) == "" {
+		// A payload that did not parse in full keys nothing: in
+		// `always-ask-cached` a write with no keys always asks, as it did
+		// before the non-hashline modes had their targets read.
+		insp := inspectEdit(editMode, input)
+		if !insp.Certain {
 			return nil
 		}
-		paths, moves := extractEditPathsAndMoves(raw)
-		targets := append(append([]string(nil), paths...), moves...)
-		var keys []string
-		for _, t := range targets {
-			if key, ok := ApprovalTargetKey(cwd, t); ok {
-				keys = append(keys, key)
-			}
-		}
-		return keys
+		return editTargetKeys(insp, cwd)
 
 	case "glob":
 		raw := globSearchPath(input)
 		roots := extractStringPathList(raw)
+		// `!glob` exclusions search nothing and key nothing, and a list made only of
+		// them searches cwd. Any exclusion in the list keys cwd too: over-keying only
+		// adds a prompt, under-keying auto-allows a recursive cwd read.
+		// upstream: tools/search-exclusions.ts (exclusionAwareApprovalCacheTargets)
+		hasExcl := false
+		for _, r := range roots {
+			norm := normalizePathLike(r)
+			if isExclusionEntry(norm, cwd) {
+				hasExcl = true
+				break
+			}
+			for _, part := range approvalRootDelimsRE.Split(norm, -1) {
+				if part != "" && isExclusionEntry(part, cwd) {
+					hasExcl = true
+					break
+				}
+			}
+			if hasExcl {
+				break
+			}
+		}
+		if hasExcl {
+			roots = append(append([]string(nil), roots...), ".")
+		}
 		return searchApprovalCacheTargets(
 			roots,
 			cwd,
-			func(e string) string { base, _ := splitGlobBase(e); return base },
+			globApprovalBase,
 			func(e string) bool {
 				_, pat := splitGlobBase(e)
-				return pat == "" || strings.Contains(pat, "**")
+				if pat == "" || strings.Contains(pat, "**") {
+					return true
+				}
+				// A bare pattern recurses (`*.ts` matches at any depth); only a
+				// pattern under an explicit base (`dir/*.ts`, `./*.ts`, a URL)
+				// stays inside that folder's own entries.
+				// upstream: tools/path-utils.ts parseFindPattern (firstGlobIndex === 0)
+				cleaned := strings.TrimSpace(e)
+				first := strings.IndexAny(cleaned, globMetaChars)
+				return first >= 0 && !strings.ContainsAny(cleaned[:first], `/\\`)
 			},
-			nil,
+			func(cand string, wholeList bool) bool {
+				if wholeList {
+					hasPartExcl := false
+					for _, p := range approvalRootCandidates(cand)[1:] {
+						if isExclusionEntry(p, cwd) {
+							hasPartExcl = true
+							break
+						}
+					}
+					if !hasPartExcl {
+						return false
+					}
+					_, err := os.Lstat(resolvePathToCwd(cand, cwd))
+					return os.IsNotExist(err)
+				}
+				return isExclusionEntry(cand, cwd)
+			},
 		)
 
 	case "grep":
@@ -797,18 +876,70 @@ func toolApprovalCacheTargets(toolName string, input map[string]any, cwd string)
 	return nil
 }
 
+// globSearchPath is the `path` a glob call searches, as execution reads it:
+// each `;` entry of a `pattern` argument is scoped under each `path` entry
+// unless it is absolute, home-relative or a URL. Approval reads the same value,
+// so a `pattern` that reaches outside `path` is approved, restricted and shown
+// where it actually searches.
+// upstream: packages/coding-agent/src/tools/details/glob.ts (globSearchPath)
 func globSearchPath(input map[string]any) any {
 	if input == nil {
 		return nil
 	}
-	if p, ok := input["path"]; ok && p != nil {
-		return p
+	base, hasBase := input["path"].(string)
+	pattern, hasPattern := input["pattern"].(string)
+	if !hasPattern {
+		if hasBase {
+			return base
+		}
+		// The port's glob also takes the legacy `paths`.
+		if p, ok := input["path"]; ok && p != nil {
+			return p
+		}
+		if p, ok := input["paths"]; ok && p != nil {
+			return p
+		}
+		return nil
 	}
-	if p, ok := input["paths"]; ok && p != nil {
-		return p
+	split := func(raw string) []string {
+		var out []string
+		for _, entry := range strings.Split(raw, ";") {
+			if entry = strings.TrimSpace(entry); entry != "" {
+				out = append(out, entry)
+			}
+		}
+		return out
 	}
-	return nil
+	patterns := split(pattern)
+	if len(patterns) == 0 {
+		return base
+	}
+	var bases []string
+	if hasBase {
+		bases = split(base)
+	}
+	if len(bases) == 0 {
+		return strings.Join(patterns, ";")
+	}
+	seen := map[string]bool{}
+	var scoped []string
+	for _, dir := range bases {
+		dir = strings.TrimRight(dir, `/\`)
+		for _, pat := range patterns {
+			entry := pat
+			if !(filepath.IsAbs(pat) || strings.HasPrefix(pat, "/") || strings.HasPrefix(pat, "~") || globPatternSchemeRe.MatchString(pat)) {
+				entry = dir + "/" + pat
+			}
+			if !seen[entry] {
+				seen[entry] = true
+				scoped = append(scoped, entry)
+			}
+		}
+	}
+	return strings.Join(scoped, ";")
 }
+
+var globPatternSchemeRe = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
 
 // ── Restricted folders (tools.restrictedFolders) ─────────────────────────────
 
@@ -828,10 +959,24 @@ func isWithinFolder(root, candidate string) bool {
 }
 
 // restrictionSubjects ports omp's `restrictionSubjects` (`tools/approval.ts:509-542`).
-func restrictionSubjects(toolName string, input map[string]any, cwd string) []restrictionSubject {
+func editTargetKeys(insp files.EditCallInspection, cwd string) []string {
+	var keys []string
+	for _, t := range insp.Targets() {
+		if key, ok := ApprovalTargetKey(cwd, t); ok {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+func restrictionSubjects(toolName string, input map[string]any, cwd, editMode string) []restrictionSubject {
 	// ast_edit names paths[] directly (does not declare approvalCacheTargets in omp,
 	// but touches those workspace paths; include them alongside cwd fallback).
-	targets := toolApprovalCacheTargets(toolName, input, cwd)
+	targets := toolApprovalCacheTargets(toolName, input, cwd, editMode)
+	if toolName == "edit" {
+		// Every file the payload names counts, parsed in full or not.
+		targets = editTargetKeys(inspectEdit(editMode, input), cwd)
+	}
 	if len(targets) > 0 {
 		var subjects []restrictionSubject
 		for _, target := range targets {
@@ -908,7 +1053,7 @@ func RestrictedFolderReason(toolName string, input map[string]any, restrictions 
 	if len(folders) == 0 {
 		return ""
 	}
-	for _, sub := range restrictionSubjects(toolName, input, restrictions.Cwd) {
+	for _, sub := range restrictionSubjects(toolName, input, restrictions.Cwd, restrictions.EditMode) {
 		for _, f := range folders {
 			if isWithinFolder(f.key, sub.path) || (sub.recursive && isWithinFolder(sub.path, f.key)) {
 				return "Restricted folder: " + shortenHomePath(f.label)

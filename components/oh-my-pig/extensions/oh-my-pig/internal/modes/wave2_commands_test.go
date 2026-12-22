@@ -187,6 +187,28 @@ func TestModelPresetSlashCommand(t *testing.T) {
 		t.Fatalf("expected switched notice, got %q", got)
 	}
 
+	// 5b. Clear (omp 19.6.1) leaves the preset for what the session was on before
+	// the switch: thinking level "low" here.
+	h.callCommand("modelpreset", "clear now")
+	if got := h.lastNotify(); got != "Usage: /modelpreset clear" {
+		t.Fatalf("clear with an argument = %q", got)
+	}
+	h.callCommand("modelpreset", "clear")
+	if got := h.lastNotify(); !strings.HasPrefix(got, "Left model preset; on config roles (") || !strings.Contains(got, "· low)") {
+		t.Fatalf("clear notice = %q", got)
+	}
+	if currentThinking != "low" {
+		t.Fatalf("clear left thinking at %q, want the pre-switch level low", currentThinking)
+	}
+	h.callCommand("modelpreset", "clear")
+	if got := h.lastNotify(); got != "Session is on no model preset." {
+		t.Fatalf("second clear = %q", got)
+	}
+	h.callCommand("modelpreset", "bogus")
+	if got := h.lastNotify(); !strings.Contains(got, "switch <name> | clear | delete <name>") {
+		t.Fatalf("usage = %q", got)
+	}
+
 	// 6. Delete preset.
 	h.callCommand("modelpreset", "delete fast")
 	if got := h.lastNotify(); got != `Deleted model preset "fast"` {

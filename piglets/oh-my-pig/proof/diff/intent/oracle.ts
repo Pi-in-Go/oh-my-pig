@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Michael Kinsy
-// Drives omp's REAL argument validation from $OMP_SRC (tag v19.1.1, commit 31ffee513f27a01bba7d4dfbe12bae239cdc646a).
+// Drives omp's REAL argument validation from $OMP_SRC (tag v19.8.8, commit 70577af35713198c959a130d1bc7b650e6d0d3ad).
 // Embeds no omp source code; imports omp's own modules at runtime via NODE_PATH.
 //
-//   OMP_SRC=/path/to/omp-v19.1.1 bun --no-install oracle.ts schemas [real_wire.json]
-//   OMP_SRC=/path/to/omp-v19.1.1 bun --no-install oracle.ts run <cases.jsonl> <corpus.jsonl>
+//   OMP_SRC=/path/to/omp-v19.8.8 bun --no-install oracle.ts schemas [real_wire.json]
+//   OMP_SRC=/path/to/omp-v19.8.8 bun --no-install oracle.ts run <cases.jsonl> <corpus.jsonl>
 //
 // Entry point is the function the agent loop calls for tool arguments:
 //   packages/agent/src/agent-loop.ts:3226 -> validateAgentToolArguments (packages/agent/src/tool-arguments.ts:23)
@@ -38,8 +38,8 @@ interface OmpVerdict {
 
 type ToolFactory = (session: unknown) => Promise<OmpTool | null | undefined>;
 
-const EXPECTED_TAG = "v19.1.1";
-const EXPECTED_COMMIT = "31ffee513f27a01bba7d4dfbe12bae239cdc646a";
+const EXPECTED_TAG = "v19.8.8";
+const EXPECTED_COMMIT = "70577af35713198c959a130d1bc7b650e6d0d3ad";
 const mode = process.argv[2];
 const HERE = import.meta.dir;
 const OMP_SRC = process.env.OMP_SRC ?? "";

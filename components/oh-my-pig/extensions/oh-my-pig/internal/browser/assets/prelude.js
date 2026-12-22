@@ -15,6 +15,7 @@
 		}
 		return source;
 	};
+	const MARKER_KEYS = ["__omp_fn", "__omp_re", "__omp_lit"];
 	// Functions and RegExps nested in plain objects and arrays (`requests({filter: /x/})`) are encoded too.
 	const encodeArg = (label, value) => {
 		if (typeof value === "function") return { __omp_fn: serializeFunction(label, value) };
@@ -23,7 +24,12 @@
 		if (value !== null && typeof value === "object") {
 			const prototype = Object.getPrototypeOf(value);
 			if (prototype === Object.prototype || prototype === null) {
-				return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, encodeArg(label, item)]));
+				const encoded = Object.fromEntries(
+					Object.entries(value).map(([key, item]) => [key, encodeArg(label, item)]),
+				);
+				// An object already shaped like a marker (page data can be) is sent as a literal, never run.
+				const keys = Object.keys(encoded);
+				return keys.length === 1 && MARKER_KEYS.includes(keys[0]) ? { __omp_lit: encoded } : encoded;
 			}
 		}
 		return value;
@@ -96,6 +102,8 @@
 		const element = Object.assign(Object.create(null), entry);
 		const role = element.role;
 		let line = `[${showField(element.id, inspect)}] ${typeof role === "string" && /^\S+$/.test(role) ? role : showField(role, inspect)}`;
+		// States before the free text, so the output's column cap cuts the text first.
+		if (Array.isArray(element.states) && element.states.length > 0) line += ` ${element.states.join(" ")}`;
 		for (const key of ["name", "value", "description", "keyshortcuts"]) {
 			if (element[key] !== undefined)
 				line += ` ${key === "name" ? "" : `${key}=`}${showField(element[key], inspect)}`;
@@ -103,7 +111,6 @@
 		for (const [key, value] of Object.entries(element)) {
 			if (!knownElementKeys.has(key) && value !== undefined) line += ` ${key}=${showField(value, inspect)}`;
 		}
-		if (Array.isArray(element.states) && element.states.length > 0) line += ` ${element.states.join(" ")}`;
 		return line;
 	};
 	const withPrintForm = observation => {
@@ -329,6 +336,21 @@
 		"values",
 		"with",
 	];
+	// Playwright and Puppeteer names a tab does not have: calling one says what does the job here, instead of
+	// failing with "tab.wait is not a function".
+	const waitInstead =
+		'pause with await Bun.sleep(ms); wait for the page with tab.waitFor(selector), tab.waitForText(text) or tab.waitForUrl(pattern); for network idle pass { waitUntil: "networkidle0" } to tab.goto(url, …) or wait_until to browser.open';
+	const missingTabMembers = {
+		wait: waitInstead,
+		waitForTimeout: waitInstead,
+		waitForLoadState: waitInstead,
+		waitForURL: "did you mean tab.waitForUrl(pattern)?",
+		navigate: "did you mean tab.goto(url)?",
+		$: "act on a selector directly (tab.click(selector), tab.text(selector), tab.count(selector))",
+		$$: "act on a selector directly (tab.click(selector), tab.text(selector), tab.count(selector))",
+		on: "a tab emits no events; read what the page did with tab.console(), tab.errors() and tab.requests(), or wait with tab.waitForText(text) or tab.waitForUrl(pattern)",
+		setExtraHTTPHeaders: "did you mean tab.emulate({ headers })?",
+	};
 	const captureResult = (method, result) => {
 		if (result === null || typeof result !== "object" || !Array.isArray(result.entries)) return result;
 		const readEntries = member =>
@@ -358,6 +380,7 @@
 		const element = {};
 		const renderedArgs = handleArgs.map(value => JSON.stringify(value)).join(", ");
 		element.toString = () => `<element tab.${handleMethod}(${renderedArgs}) on ${name}>`;
+		Object.defineProperty(element, inspectCustom, { value: element.toString });
 		for (const method of elementMethods) {
 			element[method] = (...args) =>
 				callValue(name, [
@@ -370,6 +393,7 @@
 	const makeFrame = (name, selector) => {
 		const frame = {};
 		frame.toString = () => `<frame tab.frame(${JSON.stringify(selector)}) on ${name}>`;
+		Object.defineProperty(frame, inspectCustom, { value: frame.toString });
 		for (const method of frameMethods) {
 			frame[method] = (...args) =>
 				callValue(name, [
@@ -383,6 +407,8 @@
 		const tab = {};
 		Object.defineProperty(tab, "name", { value: name, enumerable: true });
 		tab.toString = () => `<tab ${name}>`;
+		// `print(tab)` shows the handle, not its hundred-odd helper methods.
+		Object.defineProperty(tab, inspectCustom, { value: tab.toString });
 		for (const method of directMethods) {
 			tab[method] = (...args) => callValue(name, [{ method, args: encodeArgs("tab helper argument", args) }]);
 		}
@@ -391,6 +417,14 @@
 				callValue(name, [{ method, args: encodeArgs("tab helper argument", args) }]).then(result =>
 					captureResult(method, result),
 				);
+		}
+		for (const member in missingTabMembers) {
+			const hint = missingTabMembers[member];
+			Object.defineProperty(tab, member, {
+				value: () => {
+					throw new TypeError(`tab.${member}() does not exist; ${hint}`);
+				},
+			});
 		}
 		tab.id = id => makeElement(name, "id", encodeArgs("tab helper argument", [id]));
 		tab.ref = id => makeElement(name, "ref", encodeArgs("tab helper argument", [id]));

@@ -19,6 +19,7 @@ import (
 	"sync"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/projecttrust"
 )
@@ -1315,22 +1316,31 @@ func isWithinDir(parent, child string) bool {
 
 // projectSkillWalkDirs walks from cwd up to the git repository root (or home),
 // excluding home itself (since home's skill dirs are scanned in the user tier).
-// upstream: packages/coding-agent/src/discovery/agents.ts:64-81, claude.ts:58-75
+//
+// Home and the stopping directory are compared through the filesystem, so a
+// home reached through a symlink (/home -> /var/home) still matches a cwd
+// spelled by its real path. Compared by spelling, such a walk never met home:
+// it took ~/.claude/skills and ~/.agents/skills for project skills and went on
+// to the filesystem root, reading skill folders from every ancestor of home.
+// The directories returned keep the spelling of cwd.
+// upstream: packages/coding-agent/src/discovery/helpers.ts getProjectWalkDirs
+// (omp v19.8.8, issues #1116 and #23128), agents.ts, claude.ts
 func projectSkillWalkDirs(cwd, home string) []string {
 	cur := filepath.Clean(cwd)
-	cleanHome := ""
+	sameHome := func(string) bool { return false }
 	if home != "" {
-		cleanHome = filepath.Clean(home)
+		normHome := dirs.NormalizePathForComparison(home)
+		sameHome = func(dir string) bool { return dirs.NormalizePathForComparison(dir) == normHome }
 	}
 	// Locate git root if inside a repo.
-	stopAt := cleanHome
+	stopAtGit := ""
 	probe := cur
 	for {
 		if _, err := os.Stat(filepath.Join(probe, ".git")); err == nil {
-			stopAt = probe
+			stopAtGit = probe
 			break
 		}
-		if cleanHome != "" && probe == cleanHome {
+		if sameHome(probe) {
 			break
 		}
 		parent := filepath.Dir(probe)
@@ -1339,13 +1349,18 @@ func projectSkillWalkDirs(cwd, home string) []string {
 		}
 		probe = parent
 	}
-	var dirs []string
+	var out []string
 	dir := cur
 	for {
-		if cleanHome == "" || dir != cleanHome {
-			dirs = append(dirs, dir)
+		atHome := sameHome(dir)
+		if !atHome {
+			out = append(out, dir)
 		}
-		if stopAt != "" && dir == stopAt {
+		if stopAtGit != "" {
+			if dir == stopAtGit {
+				break
+			}
+		} else if atHome {
 			break
 		}
 		parent := filepath.Dir(dir)
@@ -1354,5 +1369,5 @@ func projectSkillWalkDirs(cwd, home string) []string {
 		}
 		dir = parent
 	}
-	return dirs
+	return out
 }

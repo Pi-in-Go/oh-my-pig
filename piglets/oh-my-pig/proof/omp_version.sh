@@ -3,7 +3,7 @@
 # oh-my-pig follows omp at one version. omp updates itself, so `omp` on PATH is soon a later one, and a
 # comparison with it reports what omp changed since as differences of the port. The harnesses refuse it.
 
-OMP_REFERENCE_VERSION="19.1.1"
+OMP_REFERENCE_VERSION="19.8.8"
 
 # require_omp_reference <omp binary>: exits 2 unless the binary is omp at the reference version.
 require_omp_reference() {

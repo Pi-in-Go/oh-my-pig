@@ -1,9 +1,11 @@
 // Chromium browsers on this machine and their profiles, read from their user data directories without touching them:
 // where oh-my-pig registers its native messaging host, and whether a profile already loads an oh-my-pig install folder.
 //
-// upstream: packages/coding-agent/src/tools/browser/relay/chromium-profiles.ts (omp v19.1.1)
+// upstream: packages/coding-agent/src/tools/browser/relay/chromium-profiles.ts (omp v19.1.1; the browser list, its
+// ids and the browser.relayBrowser filter of findUnpackedInstalls follow v19.8.8)
 // Note: Chrome process management and unattended profile installation helpers (stopBrowser, startBrowser,
-// seedPaks, installedChromiumBrowsers, lastUsedProfile) are intentionally omitted — unattended install is not ported.
+// seedPaks, installedChromiumBrowsers, lastUsedProfile, relayChromiumBrowser) are intentionally omitted: unattended
+// install and `browser-relay chill` are not ported.
 package relay
 
 import (
@@ -16,6 +18,8 @@ import (
 )
 
 type browserDefinition struct {
+	// id is the `browser.relayBrowser` value that selects the browser.
+	id      string
 	name    string
 	darwin  string
 	linux   string
@@ -25,41 +29,79 @@ type browserDefinition struct {
 // supportedBrowsers matches upstream BROWSERS in chromium-profiles.ts:25-86.
 var supportedBrowsers = []browserDefinition{
 	{
+		id:      "chrome",
 		name:    "Google Chrome",
 		darwin:  "Google/Chrome",
 		linux:   "google-chrome",
 		windows: "Google/Chrome/User Data",
 	},
 	{
+		id:      "chrome-beta",
 		name:    "Google Chrome Beta",
 		darwin:  "Google/Chrome Beta",
 		linux:   "google-chrome-beta",
 		windows: "Google/Chrome Beta/User Data",
 	},
 	{
+		id:      "chrome-dev",
 		name:    "Google Chrome Dev",
 		darwin:  "Google/Chrome Dev",
 		linux:   "google-chrome-unstable",
 		windows: "Google/Chrome Dev/User Data",
 	},
 	{
+		id:      "chrome-canary",
 		name:    "Google Chrome Canary",
 		darwin:  "Google/Chrome Canary",
 		linux:   "google-chrome-canary",
 		windows: "Google/Chrome SxS/User Data",
 	},
 	{
+		id:      "chromium",
 		name:    "Chromium",
 		darwin:  "Chromium",
 		linux:   "chromium",
 		windows: "Chromium/User Data",
 	},
 	{
+		id:      "brave",
 		name:    "Brave",
 		darwin:  "BraveSoftware/Brave-Browser",
 		linux:   "BraveSoftware/Brave-Browser",
 		windows: "BraveSoftware/Brave-Browser/User Data",
 	},
+	{
+		id:      "helium",
+		name:    "Helium",
+		darwin:  "net.imput.helium",
+		linux:   "net.imput.helium",
+		windows: "imput/Helium/User Data",
+	},
+}
+
+// RelayBrowserAuto is the `browser.relayBrowser` value that names no browser.
+const RelayBrowserAuto = "auto"
+
+// RelayBrowserIDs lists the values of `browser.relayBrowser` that name a browser, in omp's order.
+// upstream: packages/coding-agent/src/tools/browser/settings.ts (RELAY_BROWSER_IDS)
+func RelayBrowserIDs() []string {
+	ids := make([]string, len(supportedBrowsers))
+	for i, b := range supportedBrowsers {
+		ids[i] = b.id
+	}
+	return ids
+}
+
+// RelayBrowserName returns the display name of the browser a `browser.relayBrowser` id names, and
+// whether the id names one ("auto" and unknown values do not).
+// upstream: packages/coding-agent/src/tools/browser/relay/chromium-profiles.ts (relayBrowserName)
+func RelayBrowserName(id string) (string, bool) {
+	for _, b := range supportedBrowsers {
+		if b.id == id {
+			return b.name, true
+		}
+	}
+	return "", false
 }
 
 // ChromiumLocations overrides where to look for browser user data; empty fields default to this user's.
@@ -75,6 +117,8 @@ type ChromiumLocations struct {
 // and on macOS/Linux NativeMessagingHosts).
 // upstream: packages/coding-agent/src/tools/browser/relay/chromium-profiles.ts:99-102
 type ChromiumUserData struct {
+	// ID is the `browser.relayBrowser` value that selects the browser.
+	ID      string
 	Browser string
 	Dir     string
 }
@@ -128,6 +172,7 @@ func ChromiumUserDataDirs(opts ChromiumLocations) []ChromiumUserData {
 	for _, b := range supportedBrowsers {
 		parts := append([]string{base}, strings.Split(pick(b), "/")...)
 		out = append(out, ChromiumUserData{
+			ID:      b.id,
 			Browser: b.name,
 			Dir:     filepath.Join(parts...),
 		})
@@ -152,8 +197,19 @@ const unpackedLocation = 4
 // supported Chromium browser without modifying any file. Unreadable files count as absent.
 // upstream: packages/coding-agent/src/tools/browser/relay/chromium-profiles.ts:158-187
 func FindUnpackedInstalls(extensionID string, opts ChromiumLocations) []ChromiumProfileInstall {
+	return FindUnpackedInstallsFor(extensionID, opts, RelayBrowserAuto)
+}
+
+// FindUnpackedInstallsFor is FindUnpackedInstalls for the browser `browser.relayBrowser` names:
+// every supported browser for "auto" (or ""), only the named one otherwise. A value that names no
+// supported browser finds nothing: a named browser is never replaced by another.
+// upstream: packages/coding-agent/src/tools/browser/relay/chromium-profiles.ts:165-193 (v19.8.8)
+func FindUnpackedInstallsFor(extensionID string, opts ChromiumLocations, preference string) []ChromiumProfileInstall {
 	var found []ChromiumProfileInstall
 	for _, entry := range ChromiumUserDataDirs(opts) {
+		if preference != "" && preference != RelayBrowserAuto && entry.ID != preference {
+			continue
+		}
 		localState := readJSONMap(filepath.Join(entry.Dir, "Local State"))
 		profileMap, _ := localState["profile"].(map[string]any)
 		infoCache, _ := profileMap["info_cache"].(map[string]any)

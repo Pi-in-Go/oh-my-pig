@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -49,6 +52,33 @@ type fakeExtTab struct {
 
 // 1x1 valid PNG (base64).
 const tinyPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+// registeredRelayExtensionIDs records n install folders in the default relay install
+// registry (under the test's agent dir) and returns their extension ids. A follower
+// reaches the leader over /ext, which admits only registered ids.
+func registeredRelayExtensionIDs(t *testing.T, n int) []string {
+	t.Helper()
+	base := t.TempDir()
+	rows := make([]map[string]any, 0, n)
+	ids := make([]string, 0, n)
+	for i := range n {
+		dir := filepath.Join(base, fmt.Sprintf("extension-%d", i))
+		rows = append(rows, map[string]any{"dir": dir, "ompVersion": nil, "writtenAt": 1})
+		ids = append(ids, relay.ExtensionIDForPath(dir, runtime.GOOS))
+	}
+	data, err := json.Marshal(map[string]any{"installs": rows})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := relay.InstallsFile()
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
 
 func startFakeRelayExtension(t *testing.T, instanceID, extID string, relayPort int, initialTabs []fakeExtTab) *fakeRelayExtension {
 	t.Helper()
@@ -677,7 +707,8 @@ func TestRelayFollowerAndReconnectEndToEnd(t *testing.T) {
 	relayURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 
 	// Start leader browser 1 and follower browser 2 on the same relay port.
-	fe1 := startFakeRelayExtension(t, "chrome-a", strings.Repeat("a", 32), port, []fakeExtTab{
+	extIDs := registeredRelayExtensionIDs(t, 2)
+	fe1 := startFakeRelayExtension(t, "chrome-a", extIDs[0], port, []fakeExtTab{
 		{
 			snap:  relay.TabSnapshot{TabID: 1, URL: "https://browser-a.example/", Title: "Browser A", Active: true, WindowID: 1, GroupID: -1},
 			text:  "From A",
@@ -686,7 +717,7 @@ func TestRelayFollowerAndReconnectEndToEnd(t *testing.T) {
 	})
 	fe1.waitLinked()
 
-	fe2 := startFakeRelayExtension(t, "edge-b", strings.Repeat("b", 32), port, []fakeExtTab{
+	fe2 := startFakeRelayExtension(t, "edge-b", extIDs[1], port, []fakeExtTab{
 		{
 			snap:  relay.TabSnapshot{TabID: 2, URL: "https://browser-b.example/", Title: "Browser B", Active: true, WindowID: 1, GroupID: -1},
 			text:  "From B",

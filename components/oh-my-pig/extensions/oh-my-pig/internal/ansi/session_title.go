@@ -95,9 +95,9 @@ var (
 	reTitleWord          = regexp.MustCompile(`[\p{L}\p{N}]+`)
 	reTitleTag           = regexp.MustCompile(`(?is)<title(\s[^>]*?)?\s*(?:/>|>([\s\S]*?)</title>)`)
 	reTitleAttr          = regexp.MustCompile(`(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-	reTitleCode          = regexp.MustCompile(`^[A-Z0-9]{1,6}$`)
-	reTitleCardLine      = regexp.MustCompile(`^(\S+) ([A-Z0-9]{1,6}): (\S.*)$`)
-	reTitleLeadingCode   = regexp.MustCompile(`^([A-Z0-9]{2,6}):? (\S.*)$`)
+	reTitleCode          = regexp.MustCompile(`^[A-Z0-9]+$`)
+	reTitleCardLine      = regexp.MustCompile(`^(\S+) ([A-Z0-9]{1,8}): (\S.*)$`)
+	reTitleLeadingCode   = regexp.MustCompile(`^([A-Z0-9]{2,8}):? (\S.*)$`)
 	reLeadingThinkTag    = regexp.MustCompile(`(?is)^\s*<(think|thinking|reasoning)>\s*[\s\S]*?</(?:think|thinking|reasoning)>\s*`)
 	reLeadingThinkFence  = regexp.MustCompile("(?is)^\\s*```(?:thinking|reasoning)\\b[\\s\\S]*?```\\s*")
 	reAllDigits          = regexp.MustCompile(`^\d+$`)
@@ -211,6 +211,7 @@ func parseCardTitleReply(reply string) string {
 	if !reTitleCode.MatchString(code) {
 		code = ""
 	}
+	code = fitTitleCode(code)
 	if !isCardIcon(emoji) {
 		emoji = ""
 	}
@@ -346,10 +347,25 @@ func firstUserPromptFromBranch(ctx sdk.Context) string {
 	return ""
 }
 
+func hasInteractiveUI(ctx sdk.Context) (ok bool) {
+	var zero sdk.Context
+	if ctx == zero {
+		return false
+	}
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	return ctx.HasUI()
+}
+
 // maybeStartAutoTitle launches one background title-generation request for an
-// unnamed top-level session once its first turn runs or finishes.
+// unnamed top-level interactive session once its first turn runs or finishes.
+// Non-interactive/headless sessions (e.g. `-p --mode json`, where HasUI() is
+// false) skip background auto-titling so they never consume extra LLM turns.
 func (s *chromeState) maybeStartAutoTitle(ctx sdk.Context) {
-	if !isTopLevelSession(ctx) || os.Getenv("PI_NO_TITLE") != "" {
+	if !hasInteractiveUI(ctx) || !isTopLevelSession(ctx) || os.Getenv("PI_NO_TITLE") != "" {
 		return
 	}
 	if !settingBool(ctx, "title.enabled", true) {
@@ -457,4 +473,22 @@ func (s *chromeState) runAutoTitle(ctx sdk.Context, firstMessage string) {
 		_, _ = ompsession.OverwriteTitleSlotInPlace(*sf, title, ompsession.TitleSourceAuto, time.Now().UTC().Format(time.RFC3339Nano))
 	}
 	s.requestFooterRepaint()
+}
+
+// fitTitleCode keeps a card code within 8 characters, the most Tern reads as a card:
+// a longer one keeps its first character and drops its later vowels before
+// the cut (NOTIFICATIONS becomes NTFCTNS).
+// upstream: packages/coding-agent/src/utils/title-card.ts (fitCode)
+func fitTitleCode(code string) string {
+	const max = 8
+	if len(code) <= max {
+		return code
+	}
+	out := []byte{code[0]}
+	for i := 1; i < len(code) && len(out) < max; i++ {
+		if !strings.ContainsRune("AEIOU", rune(code[i])) {
+			out = append(out, code[i])
+		}
+	}
+	return string(out)
 }

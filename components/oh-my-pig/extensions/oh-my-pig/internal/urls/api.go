@@ -114,6 +114,8 @@ type Context struct {
 	SDK sdk.Context
 	// Cwd is the working directory of the calling session.
 	Cwd string
+	// ActiveRepoRoot is the selected active repository root when set.
+	ActiveRepoRoot string
 	// SkipDirectoryListing asks handlers to return the directory shape with
 	// empty content where a listing is expensive.
 	SkipDirectoryListing bool
@@ -202,7 +204,6 @@ type SchemeHost struct {
 	MemoryBackend       string
 	SecurityEnabled     bool
 	SettingsApproval    bool
-	OutReplies          bool
 	CrossInstanceAgents bool
 	Subagent            bool
 }

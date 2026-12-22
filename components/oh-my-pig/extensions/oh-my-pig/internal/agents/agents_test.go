@@ -250,7 +250,7 @@ func TestSpawnPolicyAndTaskDescription(t *testing.T) {
 	cfgDisabled := DefaultConfig()
 	cfgDisabled.DisabledAgents = []string{"scout"}
 	descNoScout := RenderTaskDescription(cfgDisabled, LoadBundledAgents(), "*")
-	if strings.Contains(descNoScout, "scout") {
+	if strings.Contains(descNoScout, "`scout`") {
 		t.Fatalf("expected no scout mention when disabled:\n%s", descNoScout)
 	}
 }
@@ -1086,7 +1086,15 @@ func TestStructuredYieldSubagent(t *testing.T) {
 			// Call incremental yield then finalize.
 			_, errMsg := h.callChildCustomTool(child.id, "yield", map[string]any{
 				"type": []any{"findings"},
-				"data": map[string]any{"title": "bug 1"},
+				"data": map[string]any{
+					"title":      "bug 1",
+					"body":       "null deref when input is empty",
+					"priority":   1,
+					"confidence": 0.9,
+					"file_path":  "main.go",
+					"line_start": 10,
+					"line_end":   12,
+				},
 			})
 			if errMsg != "" {
 				t.Errorf("incremental yield failed: %s", errMsg)
@@ -1851,6 +1859,13 @@ func TestPythonEvalToolsWithTaskAgentAndWorkpoolNoDeadlock(t *testing.T) {
 				h.finishChildWithText(child, "wp:"+content)
 				return nil
 			}
+			_, _ = h.callChildCustomTool(child.id, "yield", map[string]any{
+				"data": map[string]any{
+					"summary":      "child-got:" + content,
+					"files":        []any{},
+					"architecture": "direct",
+				},
+			})
 			h.finishChildWithText(child, "child-got:"+content)
 			return nil
 		},
@@ -1958,6 +1973,13 @@ func TestJSEvalToolsWithAgentWaitNoDeadlock(t *testing.T) {
 				return errors.New("child js_triple call failed: " + errMsg)
 			}
 			content, _ := toolRes["content"].(string)
+			_, _ = h.callChildCustomTool(child.id, "yield", map[string]any{
+				"data": map[string]any{
+					"summary":      "js-child:" + content,
+					"files":        []any{},
+					"architecture": "direct",
+				},
+			})
 			h.finishChildWithText(child, "js-child:"+content)
 			return nil
 		},

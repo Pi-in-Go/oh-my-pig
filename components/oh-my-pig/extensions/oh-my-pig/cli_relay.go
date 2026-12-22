@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/signal"
 	"runtime"
 	"strings"
@@ -17,6 +18,8 @@ import (
 	"github.com/MichaelKinsy/PiG/extensions/sdk/clihook"
 
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/relay"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/secrets"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/settings"
 )
 
 // browserRelayCLIOptions holds parsed arguments for `oh-my-pig browser-relay`.
@@ -29,6 +32,31 @@ type browserRelayCLIOptions struct {
 	help     bool
 	// rest are trailing args after `native-host` (Chrome passes the calling extension's origin).
 	rest []string
+	// relayBrowser is the `browser.relayBrowser` setting: "auto" (or "") for
+	// every supported browser, else the one browser to look in.
+	relayBrowser string
+}
+
+// cliRelayBrowserPreference reads `browser.relayBrowser` from the user's own
+// settings. The project layer is not read: a repository must not pick the
+// browser the extension is looked for in. An unreadable config or an unknown
+// value gives "auto".
+// upstream: packages/coding-agent/src/cli/browser-relay-cli.ts (cfgBrowserRelayBrowser.get)
+func cliRelayBrowserPreference() string {
+	agentDir, fallbackDir := secrets.DefaultCLIDirs()
+	store, err := settings.NewStore(settings.StoreOptions{
+		AgentDir:           agentDir,
+		OmpAgentDir:        fallbackDir,
+		DisableOmpFallback: fallbackDir == "",
+	})
+	if err != nil || store == nil {
+		return relay.RelayBrowserAuto
+	}
+	pref := strings.TrimSpace(store.String("browser.relayBrowser"))
+	if _, named := relay.RelayBrowserName(pref); named {
+		return pref
+	}
+	return relay.RelayBrowserAuto
 }
 
 func browserRelayHelpText() string {
@@ -138,6 +166,7 @@ func runBrowserRelayCLI(h clihook.Env) int {
 
 	switch opts.action {
 	case "install":
+		opts.relayBrowser = cliRelayBrowserPreference()
 		return runBrowserRelayInstall(opts, h.Stdout, h.Stderr, relay.InstallLocations{}, relay.NativeHostOptions{}, relay.ChromiumLocations{})
 	case "sync":
 		return runBrowserRelaySync(h.Stdout, h.Stderr, relay.InstallSyncOptions{})
@@ -176,6 +205,15 @@ func runBrowserRelayInstall(
 		return 2
 	}
 
+	// Looked at before anything is written: registering the native host
+	// creates a directory for every supported browser.
+	preference := opts.relayBrowser
+	browserName, named := relay.RelayBrowserName(preference)
+	if !named {
+		preference, browserName = relay.RelayBrowserAuto, "Chrome"
+	}
+	browserPresent := named && relayBrowserInstalled(chromiumLoc, preference)
+
 	targetDir := opts.dir
 	if targetDir == "" {
 		if installLoc.DefaultDir != "" {
@@ -204,7 +242,12 @@ func runBrowserRelayInstall(
 	_, _ = fmt.Fprintf(stdout, "Installed the %s extension to %s\n", relay.ExtensionName, dir)
 
 	extensionID := relay.ExtensionIDForPath(dir, runtime.GOOS)
-	profiles := relay.FindUnpackedInstalls(extensionID, chromiumLoc)
+	// A named browser is the only one looked in, whether or not another
+	// browser already loads the extension.
+	profiles := relay.FindUnpackedInstallsFor(extensionID, chromiumLoc, preference)
+	if named && !browserPresent {
+		_, _ = fmt.Fprintf(stderr, "%s is not installed (browser.relayBrowser is %q).\n", browserName, preference)
+	}
 
 	var loaded []relay.ChromiumProfileInstall
 	developerMode := false
@@ -231,7 +274,7 @@ func runBrowserRelayInstall(
 	}
 
 	_, _ = io.WriteString(stdout, "\n")
-	_, _ = io.WriteString(stdout, "No Chrome profile has it loaded yet. Chrome reserves that for you, once:\n")
+	_, _ = io.WriteString(stdout, fmt.Sprintf("No %s profile has it loaded yet. %s reserves that for you, once:\n", browserName, browserName))
 	devModeStep := ", turn on Developer mode"
 	if developerMode {
 		devModeStep = ""
@@ -268,4 +311,16 @@ func runBrowserRelaySync(stdout, stderr io.Writer, opts relay.InstallSyncOptions
 		return 1
 	}
 	return 0
+}
+
+// relayBrowserInstalled reports whether the named browser has a user data
+// directory on this machine.
+func relayBrowserInstalled(loc relay.ChromiumLocations, id string) bool {
+	for _, entry := range relay.ChromiumUserDataDirs(loc) {
+		if entry.ID == id {
+			info, err := os.Stat(entry.Dir)
+			return err == nil && info.IsDir()
+		}
+	}
+	return false
 }

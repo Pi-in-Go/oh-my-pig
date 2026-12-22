@@ -109,13 +109,18 @@ type FormAnswer struct {
 	Answer   string `json:"answer"`
 }
 
-// OptionNote is a note attached to one checked choice option.
-// upstream: packages/tui/src/html-form/data.ts:31-45
+// OptionNote is a note attached to one choice option, checked or not.
+// upstream: packages/coding-agent/src/tools/html-form/data.ts OptionNote
 type OptionNote struct {
 	Name     string `json:"name"`
 	Question string `json:"question"`
 	Option   string `json:"option"`
-	Value    string `json:"value"`
+	// Value is the submitted value as it appears in the form data: a string,
+	// or nil for an option the user left unchosen.
+	Value any `json:"value,omitempty"`
+	// Unchosen marks a note on an option the user did not pick: a remark on
+	// it, not a choice.
+	Unchosen bool   `json:"unchosen,omitempty"`
 	Text     string `json:"text"`
 }
 

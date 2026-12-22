@@ -13,7 +13,7 @@ Follows omp release tag **`v19.1.1`** (`31ffee513f`) plus wolfiesch's **PR #1756
 - `packages/coding-agent/src/advisor/runtime.ts` (`quarantineAdvisorUnsafeOutput`, background review execution, quota error handling)
 - `packages/coding-agent/src/advisor/transcript-recorder.ts` (`__advisor.jsonl` / `__advisor.<slug>.jsonl` persistence and cost loading)
 - `packages/coding-agent/src/session/session-advisors.ts:3149-3231` (`formatAdvisorStatus`, `formatAdvisorHistoryAsText`)
-- `packages/coding-agent/src/prompts/advisor/system.md` and `advise-tool.md`
+- `packages/coding-agent/src/prompts/advisor/system.md` (tag `v19.8.8`, embedded as `prompts/system.md`) and `advise-tool.md` (tag `v19.8.8`, unchanged since `v19.1.1`)
 
 ## Stdlib-only & PiG SDK adaptations
 
@@ -24,3 +24,15 @@ Follows omp release tag **`v19.1.1`** (`31ffee513f`) plus wolfiesch's **PR #1756
 - **`/advisor configure`**: Prints resolved project/user `WATCHDOG.yml` paths, active files, warnings, and a starter schema template instead of opening omp's custom TUI overlay.
 - **Default off**: `advisor.enabled` defaults to `false`; when disabled, zero background calls, zero `<advisory>` injections, and zero extra tools are created.
 - **Minimum severity floor (PR #17563)**: Configured per-advisor or top-level in `WATCHDOG.yml` (`minSeverity` / `min_severity`), session-level via `/advisor severity [nit|concern|blocker]`, or via the `PIG_ADVISOR_MIN_SEVERITY` env var (without adding a new key to `internal/settings/schema.json`). Defaults to `"nit"` (unchanged behavior). Notes below the floor are dropped with `SuppressBelowFloor` (`"below-floor"`) BEFORE budget counting, dedupe recording, deferred/pending storage, or wake/interrupt tracking.
+
+## Re-checked at v19.8.8
+
+- `prompts/advisor/system.md` is now embedded whole. Until this pass the port sent a hand-copied prompt that stopped after `<communication>` and had lost its backticks, so the advisor never saw the `<critical>` and `<completeness>` sections.
+- `advisor/runtime.ts`, `session/session-advisors.ts`, `slash-commands/builtin-collaboration.ts`: the v19.6.0 to v19.8.8 changes are provider-state and view-session plumbing (latches, wire tools, telemetry ids, `viewSession`). Nothing in them applies to a PiG child session. Thinking budgets for advisor requests are set by the PiG host, not here.
+
+Changed on purpose in `prompts/system.md` (two lines removed, nothing added):
+
+- "`[in progress — more steps follow]` update heading..." is removed: the port reviews finished turns and sends no such heading.
+- "Tool transcript fields labeled `Ask input` or `Tool result` are rendered evidence..." is removed: the port's delta shows `[tool_call: name args]` lines and no tool results.
+
+Not re-checked: the v19.1.1 to v19.6.0 changes to `advisor/runtime.ts` (178 lines), `loop-guard.ts`, `transcript-recorder.ts` and `session/session-advisors.ts` (609 lines).

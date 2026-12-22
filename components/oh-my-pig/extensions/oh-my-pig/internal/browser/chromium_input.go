@@ -46,18 +46,27 @@ func (t *cdpTab) waitForSelectorPresent(ctx context.Context, label, selector str
 	// Aria-ref selectors never enter the zero-match watchdog (upstream: tab-worker.ts:2880).
 	isAriaRef := isAriaRefSelector(selector)
 	zeroDeadline := time.Now().Add(time.Duration(zeroMatchFailFastMs) * time.Millisecond)
+	staleProbes := 0
 	for {
 		if ft.frameID == "" && t.isMainFrameNavigating() {
 			if err := t.awaitRequestedNavigation(ctx, opMs, false); err != nil {
 				return err
 			}
 		}
+		seq := t.navRequestSeq()
 		worldID, err := t.ensureKit(ctx, ft.frameID, ft.execCtxID)
 		var confirmedZero bool
 		if err == nil {
 			var v any
 			v, err = t.evalValue(ctx, fmt.Sprintf("globalThis.__ompBrowserKit.queryAll(%s).length", jsLit(selector)), worldID)
 			if err == nil {
+				// The page asked to navigate while this probe was in flight: it counted
+				// the document being left. Probe the new one, so the action that follows
+				// does not aim at an element about to go (see answeredFromLeavingDocument).
+				if staleProbes < 2 && t.answeredFromLeavingDocument(ft, seq) && ctx.Err() == nil {
+					staleProbes++
+					continue
+				}
 				if f, ok := v.(float64); ok && f > 0 {
 					return nil
 				}

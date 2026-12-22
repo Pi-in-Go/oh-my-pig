@@ -119,11 +119,12 @@ func TestMultiSessionIsolationRegisterTwiceAndLifecycleEnd(t *testing.T) {
 	if varErr != "" || !strings.Contains(string(varRaw), "fromB") {
 		t.Fatalf("sess-B state lost after sess-A ended: raw=%s err=%s", varRaw, varErr)
 	}
+	restoreWindow2 := startCallsBackgrounded()
 	asyncRaw, asyncErr := hB.callTool("bash", map[string]any{
 		"command": "echo still-alive-async",
 		"cwd":     dirB,
-		"async":   true,
 	})
+	restoreWindow2()
 	if asyncErr != "" || !strings.Contains(string(asyncRaw), "bg_") {
 		t.Fatalf("sess-B async bash broken after sess-A ended: raw=%s err=%s", asyncRaw, asyncErr)
 	}

@@ -368,11 +368,12 @@ func TestFakeHostAsyncJobCompletionAndDelivery(t *testing.T) {
 	pidFile := filepath.Join(dir, "bg.pid")
 	cmd := fmt.Sprintf("echo $$ > %s; sleep 0.08; printf 'hello-from-bg'", singleQuotePosix(pidFile))
 
+	restoreWindow1 := startCallsBackgrounded()
 	raw, errMsg := h.callTool("bash", map[string]any{
 		"command": cmd,
 		"cwd":     dir,
-		"async":   true,
 	})
+	restoreWindow1()
 	if errMsg != "" {
 		t.Fatalf("tool call failed: %s", errMsg)
 	}
@@ -712,11 +713,12 @@ func TestBashNotifyRegexDelivery(t *testing.T) {
 		"command": "echo 'ok'; echo 'ERROR boom'; sleep 0.4; echo 'done'",
 		"cwd":     dir,
 		"notify":  "ERROR",
+		"async":   true,
 	})
 	if err != nil {
 		t.Fatalf("notify bash call: %v", err)
 	}
-	if !strings.Contains(res.Content, "Output lines matching /ERROR/ arrive as follow-ups while it runs.") {
+	if !strings.Contains(res.Content, "[/ERROR/ matches arrive as follow-ups]") {
 		t.Fatalf("expected notify start notice, got %q", res.Content)
 	}
 
@@ -911,7 +913,7 @@ func TestBashCommandPreambleAndDirectCommandHooks(t *testing.T) {
 			"cwd":     dir,
 			"pty":     true,
 		})
-		if err == nil || !strings.Contains(err.Error(), "is a session tool command and cannot run in a PTY; run it without `pty`.") {
+		if err == nil || !strings.Contains(err.Error(), "runs only in the embedded shell and cannot run in a PTY; run it without `pty`.") {
 			t.Fatalf("pty refusal for %q: got err=%v", cmd, err)
 		}
 	}
@@ -946,21 +948,21 @@ func TestBashCommandPreambleAndDirectCommandHooks(t *testing.T) {
 		t.Fatalf("DirectCommand args: cwd=%q timeout=%v, want cwd=%q timeout=12s", gotCwd, gotTimeout, wantDir)
 	}
 	res, err = runTool(t, tool, map[string]any{"command": "direct-fail", "cwd": dir})
-	if err != nil || !res.IsError || !strings.Contains(res.Content, "bad args") || !strings.Contains(res.Content, "Command exited with code 2") {
+	if err != nil || !res.IsError || !strings.Contains(res.Content, "bad args") || !strings.Contains(res.Content, "[exit code 2]") {
 		t.Fatalf("direct-fail: res=%+v err=%v", res, err)
 	}
 	if det, _ := res.Details.(map[string]any); det["exitCode"] != 2 {
 		t.Fatalf("direct-fail exitCode=%v, want 2", det["exitCode"])
 	}
 	res, err = runTool(t, tool, map[string]any{"command": "direct-timeout", "cwd": dir, "timeout": 5})
-	if err != nil || !res.IsError || !strings.Contains(res.Content, "Command timed out after 5 seconds") {
+	if err != nil || !res.IsError || !strings.Contains(res.Content, "[timed out after 5s]") {
 		t.Fatalf("direct-timeout: res=%+v err=%v", res, err)
 	}
 	if det, _ := res.Details.(map[string]any); det["timedOut"] != true {
 		t.Fatalf("direct-timeout details.timedOut=%v, want true", det["timedOut"])
 	}
 	_, err = runTool(t, tool, map[string]any{"command": "direct-cancel", "cwd": dir})
-	if err == nil || !strings.Contains(err.Error(), "Command cancelled") {
+	if err == nil || !strings.Contains(err.Error(), "[cancelled]") {
 		t.Fatalf("direct-cancel: expected abort ToolError, got err=%v", err)
 	}
 }

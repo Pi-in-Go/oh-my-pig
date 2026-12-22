@@ -480,18 +480,23 @@ func (tc *TitleController) effectiveStateLocked() TitleState {
 	return tc.flowState
 }
 
+func (tc *TitleController) usesNativeTitleLocked() bool {
+	// A TERM_PROGRAM=tern another emulator inherited gets the classic title.
+	return IsTernProgramEnv(tc.lookup) && !ProgramInherited() && !IsTSPOptedOutEnv(tc.lookup)
+}
+
 func (tc *TitleController) shouldSpinLocked() bool {
 	return !tc.disposed &&
 		tc.setTitleFn != nil &&
 		tc.effectiveStateLocked() == TitleWorking &&
 		tc.enabled &&
-		!IsTernProgramEnv(tc.lookup) &&
+		!tc.usesNativeTitleLocked() &&
 		!IsWSLForPlatform(tc.goos, tc.lookup) &&
 		tc.interval > 0
 }
 
 func (tc *TitleController) composeLocked() string {
-	if IsTernProgramEnv(tc.lookup) {
+	if tc.usesNativeTitleLocked() {
 		// Native Tern title uses the session name only ("oh-my-pig" before named),
 		// never the cwd basename.
 		// upstream: packages/coding-agent/src/utils/title-generator.ts:896-897,994-997,1005

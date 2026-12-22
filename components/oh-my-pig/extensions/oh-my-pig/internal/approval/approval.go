@@ -17,9 +17,11 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/files"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/settings"
@@ -109,17 +111,48 @@ var OperatorConfigError func(ctx sdk.Context) error
 // Assigned by the integrator (`approval.IsSubagent = agents.IsSubagent`).
 var IsSubagent func(ctx sdk.Context) bool
 
-// OutPolicy evaluates whether `out://` replies are allowed for ctx, matching
-// omp's `out-protocol.ts:50-65` `replyTier`. When wired (matching
-// `urls.SetOutPolicyProvider`), disabled or subagent `out://` writes return a
-// tool-owned deny at the approval gate.
-var OutPolicy func(ctx sdk.Context) urls.OutPolicy
-
 // BeforeVeto optionally runs before approval evaluation inside the single
 // `EventToolCall` handler (used by internal/pause to park tool calls while
 // paused without subscribing a second `EventToolCall` IPC handler on default
 // sessions). Returning a non-nil error blocks the tool call.
 var BeforeVeto func(ctx sdk.Context) error
+
+// PromptInfo describes one tool approval prompt about to be shown.
+// upstream: tools/approval.ts buildApprovalPrompt (`shellCommand`) and
+// presentApproval (`toolCallId`, `parentToolCallId`), omp v19.8.8.
+type PromptInfo struct {
+	ToolName string
+	// Text is the prompt as the select dialog shows it.
+	Text string
+	// ShellCommand is a bash call's whole command, with control characters shown
+	// as escapes, so a host can draw it as the transcript draws the call. Empty
+	// for other tools and for a missing or empty command.
+	ShellCommand string
+	// ToolCallID names the gated tool call, for a host that shows the prompt on
+	// it. ParentToolCallID names the call it runs under, when the event gives one.
+	ToolCallID       string
+	ParentToolCallID string
+}
+
+// OnPrompt, when set, is called just before a tool approval prompt is shown.
+// The host's select dialog takes a title and choices only, so this hook is how
+// the three v19.8.8 prompt fields leave the package. It must not block: the
+// prompt waits for it. Not called for eval prelude prompts, which gate no tool
+// call of their own, nor when no prompt is shown.
+var OnPrompt func(ctx sdk.Context, info PromptInfo)
+
+// promptInfo builds the PromptInfo for a tool_call event.
+func promptInfo(toolName string, input map[string]any, event map[string]any, text string) PromptInfo {
+	info := PromptInfo{ToolName: toolName, Text: text}
+	if toolName == "bash" {
+		if cmd, ok := input["command"].(string); ok && cmd != "" {
+			info.ShellCommand = VisibleControls(cmd)
+		}
+	}
+	info.ToolCallID, _ = event["toolCallId"].(string)
+	info.ParentToolCallID, _ = event["parentToolCallId"].(string)
+	return info
+}
 
 // BashEvaluator evaluates bash's tool-owned approval decision (bashInterceptor,
 // bash.patterns, CRITICAL_BASH_PATTERNS, tool-command-line read tier).
@@ -305,6 +338,7 @@ func ResetForTests() {
 	sessionTargetGrants = map[string]map[string]bool{}
 	configWarned = map[string]bool{}
 	sessionGrantsMu.Unlock()
+	resetReturnedCallsForTests()
 }
 
 // TierRank returns the privilege rank of tier (read=0, write=1, exec=2).
@@ -715,6 +749,7 @@ func restrictedFoldersInView(readFn func(sdk.Context, string) any, ctx sdk.Conte
 	return &ApprovalRestrictions{
 		RestrictedFolders: folders,
 		Cwd:               safeCwd(ctx),
+		EditMode:          editModeFor(ctx),
 	}
 }
 
@@ -805,6 +840,7 @@ func EffectiveRestrictedFolders(ctx sdk.Context) *ApprovalRestrictions {
 	return &ApprovalRestrictions{
 		RestrictedFolders: folders,
 		Cwd:               safeCwd(ctx),
+		EditMode:          editModeFor(ctx),
 	}
 }
 
@@ -857,6 +893,10 @@ func resolveTwoViews(
 		return viewResolution{resolved: res, mode: ModeAlwaysAsk}
 	}
 
+	editMode := ""
+	if toolName == "edit" {
+		editMode = editModeFor(ctx)
+	}
 	opMode := modeInView(readOperatorSetting, ctx)
 	opPol := lookupToolPolicyInView(readOperatorSetting, ctx, toolName)
 	opRestr := restrictedFoldersInView(readOperatorSetting, ctx)
@@ -867,7 +907,7 @@ func resolveTwoViews(
 
 	var targets []string
 	if opMode == ModeAlwaysAskCached || sessMode == ModeAlwaysAskCached {
-		targets = toolApprovalCacheTargets(toolName, input, cwd)
+		targets = toolApprovalCacheTargets(toolName, input, cwd, editMode)
 	}
 
 	var opTargets, sessTargets []string
@@ -1076,32 +1116,13 @@ func urlWriteTierWithOptions(ctx sdk.Context, rawTarget string, unwrapHeader, wi
 	switch scheme {
 	case "local", "agent":
 		return ToolDecision{Tier: TierRead}
-	case "out":
-		if withSession && OutPolicy != nil {
-			pol := OutPolicy(ctx)
-			if pol.Subagent {
-				return ToolDecision{
-					Tier:   TierRead,
-					Policy: PolicyDeny,
-					Reason: "Subagents cannot reply to the user through out://; report through your result instead.",
-				}
-			}
-			if !pol.Enabled {
-				return ToolDecision{
-					Tier:   TierRead,
-					Policy: PolicyDeny,
-					Reason: "out:// is off in this session (`out.enabled`; by default on only in the interactive TUI); reply in your final message instead.",
-				}
-			}
-		}
-		return ToolDecision{Tier: TierRead}
 	case "proc", "ssh":
 		return ToolDecision{Tier: TierExec}
 	case "cfg", "conflict", "vault":
 		return ToolDecision{Tier: TierWrite}
 	default:
 		switch spec.Write.Scope {
-		case "sandbox", "coordination", "reply":
+		case "sandbox", "coordination":
 			return ToolDecision{Tier: TierRead}
 		default:
 			return ToolDecision{Tier: TierWrite}
@@ -1203,59 +1224,48 @@ func writeToolDecision(ctx sdk.Context, input map[string]any) ToolDecision {
 	return urlWriteTierWithOptions(ctx, rawPath, true, true)
 }
 
-type editMoveOp struct {
-	from string
-	to   string
+// editModeFor is the edit.mode the session's `edit` tool runs under. The same
+// function decides how execution reads the payload, so a prompt is computed
+// from the reading that will be executed.
+func editModeFor(ctx sdk.Context) string {
+	return files.EditMode(ctx)
 }
 
-func extractEditPathsAndMoves(raw string) (paths []string, moves []string) {
-	p, mv := inspectEditInput(raw)
-	for _, m := range mv {
-		moves = append(moves, m.to)
+// inspectEdit lists what an `edit` call writes under the given edit.mode. An
+// empty mode means the default one.
+func inspectEdit(editMode string, input map[string]any) files.EditCallInspection {
+	if strings.TrimSpace(editMode) == "" {
+		editMode = files.DefaultEditMode
 	}
-	return p, moves
+	return files.InspectEditCall(editMode, input)
 }
 
-func inspectEditInput(raw string) (paths []string, moves []editMoveOp) {
-	patch, err := hashline.ParsePatchInput(raw, hashline.SplitOptions{})
-	if err == nil && patch != nil && len(patch.Sections) > 0 {
-		for _, sec := range patch.Sections {
-			if sec.Path != "" {
-				paths = append(paths, sec.Path)
-			}
-			if op, opErr := sec.FileOp(); opErr == nil && op != nil && op.Kind == hashline.FileOpMove && op.Dest != "" {
-				moves = append(moves, editMoveOp{from: sec.Path, to: op.Dest})
-			}
-		}
-		if len(paths) > 0 || len(moves) > 0 {
-			return paths, moves
-		}
-	}
-	if first, ok := hashline.FirstHeaderPath(raw, hashline.SplitOptions{}); ok && first != "" {
-		return []string{first}, nil
-	}
-	return nil, nil
-}
-
-// editToolDecision mirrors EditTool.approval (`edit/index.ts:460-467`).
-// Extracts every section target path and MV destination using the same
-// `hashline.ParsePatchInput` parser that `internal/files/edit.go` uses.
+// editToolDecision mirrors EditTool.approval (`edit/index.ts`, `approval`):
+// the strictest write decision over every file the payload names and every
+// move destination, read with the parser the active edit.mode executes with.
+// A payload that did not parse in full, or whose shape is not the `input`
+// string of the hashline and sloppy modes, never resolves below the write
+// tier, whatever its named targets are: that was the answer before targets
+// were read for those modes, and it must not get weaker.
 func editToolDecision(ctx sdk.Context, input map[string]any) ToolDecision {
+	return editDecisionForMode(ctx, editModeFor(ctx), input)
+}
+
+func editDecisionForMode(ctx sdk.Context, editMode string, input map[string]any) ToolDecision {
 	if input == nil {
 		return ToolDecision{Tier: TierWrite}
 	}
-	raw, _ := input["input"].(string)
-	if strings.TrimSpace(raw) == "" {
-		return ToolDecision{Tier: TierWrite}
-	}
-	paths, moveDests := extractEditPathsAndMoves(raw)
-	targets := append(append([]string(nil), paths...), moveDests...)
+	insp := inspectEdit(editMode, input)
+	targets := insp.Targets()
 	if len(targets) == 0 {
 		return ToolDecision{Tier: TierWrite}
 	}
-	decisions := make([]ToolDecision, 0, len(targets))
+	decisions := make([]ToolDecision, 0, len(targets)+1)
 	for _, target := range targets {
 		decisions = append(decisions, urlWriteTierWithOptions(ctx, target, false, true))
+	}
+	if !insp.Certain || insp.LocalOnly {
+		decisions = append(decisions, ToolDecision{Tier: TierWrite})
 	}
 	return StrictestDecision(decisions)
 }
@@ -1407,17 +1417,10 @@ func EvaluateToolDecision(ctx sdk.Context, toolName string, input map[string]any
 		return ToolDecision{Tier: TierRead}
 
 	case "learn":
-		// upstream: tools/learn.ts:36-39
+		// upstream: tools/learn.ts:57-83 (requestedSkill, approval)
 		if input != nil {
-			if skill, hasSkill := input["skill"]; hasSkill && skill != nil {
-				switch v := skill.(type) {
-				case string:
-					if strings.TrimSpace(v) != "" {
-						return ToolDecision{Tier: TierWrite}
-					}
-				default:
-					return ToolDecision{Tier: TierWrite}
-				}
+			if learnRequestsSkill(input["skill"]) {
+				return ToolDecision{Tier: TierWrite}
 			}
 			if scope, _ := input["scope"].(string); scope == "global" {
 				return ToolDecision{Tier: TierWrite}
@@ -1598,22 +1601,127 @@ func FormatApprovalArguments(args any) []string {
 	return []string{"Arguments:\n" + TruncateForPrompt(formatted, defaultPromptTruncateChars)}
 }
 
+// learnRequestsSkill reports whether a learn call's `skill` argument asks for a
+// managed skill. Strict tool schemas make `skill` required-nullable, and some
+// models spell "absent" as an object of blank strings instead of null: that
+// placeholder is a lesson-only call. The arguments are unvalidated here, so only
+// a string counts as blank: an object with any field missing, non-string or
+// non-blank still requests a skill, and so does any other non-null value.
+// upstream: tools/learn.ts:57-67 (requestedSkill)
+func learnRequestsSkill(skill any) bool {
+	switch v := skill.(type) {
+	case nil:
+		return false
+	case string:
+		// Not a shape omp's schema allows; a blank one names nothing to write.
+		return strings.TrimSpace(v) != ""
+	case map[string]any:
+		blank := func(key string) bool {
+			s, ok := v[key].(string)
+			return ok && strings.TrimSpace(s) == ""
+		}
+		return !(blank("name") && blank("description") && blank("body"))
+	default:
+		return true
+	}
+}
+
 // FormatApprovalPrompt formats omp's approval prompt header and per-tool
 // details shown in `ctx.Select`.
 // Note: MCP tools (`mcp__*`) declare `approval = "write"` in omp
 // (`mcp/tool-bridge.ts:811`), so omp does NOT print `Origin: MCP server tool`
 // (`tools/approval.ts:701`).
 // upstream: tools/approval.ts:698-726
+//
+// The text is built from the call's arguments, which the model writes, and from
+// file names. Control characters in it are shown as escapes (see VisibleControls),
+// so a command cannot redraw the prompt it is being approved in.
 func FormatApprovalPrompt(toolName string, input map[string]any, reason string) string {
+	return formatApprovalPromptMode(toolName, input, reason, "", "")
+}
+
+// FormatApprovalPromptFor is FormatApprovalPrompt for a session: an `edit`
+// payload is read under that session's edit.mode.
+func FormatApprovalPromptFor(ctx sdk.Context, toolName string, input map[string]any, reason string) string {
+	editMode := ""
+	if toolName == "edit" {
+		editMode = editModeFor(ctx)
+	}
+	cwd := ""
+	if ctx != (sdk.Context{}) {
+		cwd = ctx.Cwd()
+	}
+	return formatApprovalPromptMode(toolName, input, reason, editMode, cwd)
+}
+
+func formatApprovalPromptMode(toolName string, input map[string]any, reason, editMode, cwd string) string {
 	lines := []string{fmt.Sprintf("Allow tool: %s", toolName)}
 	if reason != "" {
 		lines = append(lines, fmt.Sprintf("Reason: %s", reason))
 	}
-	lines = append(lines, formatToolDetails(toolName, input)...)
-	return strings.Join(lines, "\n")
+	lines = append(lines, formatToolDetails(toolName, input, editMode, cwd)...)
+	return VisibleControls(strings.Join(lines, "\n"))
 }
 
-func formatToolDetails(toolName string, input map[string]any) []string {
+// VisibleControls returns s with every character that can move the cursor, erase
+// or reorder what a terminal shows replaced by a visible escape: C0 controls
+// other than newline and tab, DEL, C1 controls, the line and paragraph
+// separators, bidirectional overrides and isolates, and bytes that are not
+// valid UTF-8. An ESC becomes the four characters `\x1b`. Text an approval
+// prompt shows passes through it: the prompt must show what will run, and a
+// stripped sequence would hide that something was there.
+//
+// This is a port addition. omp builds the same text unescaped and relies on
+// its own dialog to draw it safely; here the text goes to the host's select
+// dialog, which this package does not control.
+func VisibleControls(s string) string {
+	clean := true
+	for i := 0; i < len(s) && clean; {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		clean = !(r == utf8.RuneError && size == 1) && !hiddenInPrompt(r)
+		i += size
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 16)
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case r == '\r':
+			b.WriteString(`\r`)
+		case !hiddenInPrompt(r):
+			b.WriteRune(r)
+		case r < 0x100:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+		i += size
+	}
+	return b.String()
+}
+
+func hiddenInPrompt(r rune) bool {
+	switch {
+	case r == '\n' || r == '\t':
+		return false
+	case r < 0x20 || r == 0x7f:
+		return true
+	case r >= 0x80 && r <= 0x9f:
+		return true
+	case r == 0x2028 || r == 0x2029:
+		return true
+	case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r == 0x200e, r == 0x200f, r == 0x061c:
+		return true
+	}
+	return false
+}
+
+func formatToolDetails(toolName string, input map[string]any, editMode, cwd string) []string {
 	switch toolName {
 	case "bash":
 		hookMu.RLock()
@@ -1650,16 +1758,15 @@ func formatToolDetails(toolName string, input map[string]any) []string {
 
 	case "edit":
 		// upstream: edit/index.ts:469-478 (`File: <path>` per section + `Move: <from> → <to>`).
-		raw, _ := input["input"].(string)
-		paths, moves := inspectEditInput(raw)
+		insp := inspectEdit(editMode, input)
 		var out []string
-		for _, p := range paths {
+		for _, p := range insp.Paths {
 			out = append(out, "File: "+TruncateForPrompt(p, defaultPromptTruncateChars))
 		}
-		for _, mv := range moves {
+		for _, mv := range insp.Moves {
 			out = append(out, fmt.Sprintf("Move: %s → %s",
-				TruncateForPrompt(mv.from, defaultPromptTruncateChars),
-				TruncateForPrompt(mv.to, defaultPromptTruncateChars)))
+				TruncateForPrompt(mv.From, defaultPromptTruncateChars),
+				TruncateForPrompt(mv.To, defaultPromptTruncateChars)))
 		}
 		if len(out) == 0 {
 			return []string{"File: (unknown)"}
@@ -1825,12 +1932,117 @@ func formatToolDetails(toolName string, input map[string]any) []string {
 		}
 		return out
 
-	default:
-		if strings.HasPrefix(toolName, "mcp__") {
-			return FormatApprovalArguments(input)
+	case "read":
+		// upstream: tools/read.ts formatApprovalDetails
+		raw := ""
+		if v, ok := input["path"]; ok && v != nil {
+			raw = fmt.Sprint(v)
 		}
-		return nil
+		if raw == "" {
+			return []string{"Path: (missing)"}
+		}
+		return []string{"Path: " + TruncateForPrompt(raw, defaultPromptTruncateChars)}
+
+	case "grep":
+		// upstream: tools/grep.ts formatApprovalDetails
+		roots := input["path"]
+		if roots == nil {
+			roots = input["paths"]
+		}
+		return searchApprovalDetails(cwd, approvalPathList(roots), "Pattern", input["pattern"], true)
+
+	case "glob":
+		// upstream: tools/glob.ts formatApprovalDetails
+		return searchApprovalDetails(cwd, approvalPathList(globSearchPath(input)), "", nil, false)
+
+	case "ast_grep":
+		// upstream: tools/ast-grep.ts formatApprovalDetails
+		return searchApprovalDetails(cwd, approvalPathList(input["path"]), "Pattern", input["pat"], true)
+
+	case "find":
+		// upstream: tools/jfind/index.ts formatApprovalDetails
+		var roots []string
+		if p, ok := input["path"].(string); ok {
+			roots = []string{p}
+		}
+		return searchApprovalDetails(cwd, roots, "Query", input["query"], true)
+
+	case "web_search":
+		// upstream: web/search/index.ts formatSearchApprovalDetails
+		if q, ok := input["query"].(string); ok {
+			return []string{"Query: " + TruncateForPrompt(q, defaultPromptTruncateChars)}
+		}
+		return []string{"Query: (missing)"}
+
+	default:
+		// A tool without its own detail rows shows its arguments: no prompt asks
+		// for approval without naming what it allows. Until omp v19.6 only MCP
+		// tools did.
+		// upstream: tools/approval.ts approvalDetails
+		return FormatApprovalArguments(input)
 	}
+}
+
+// searchApprovalDetails is the detail rows of a search call: what it looks
+// for, when the tool takes a pattern or query, then the roots it searches as
+// given, or the working directory when none are.
+// upstream: packages/coding-agent/src/tools/search-approval-targets.ts (searchApprovalDetails)
+func searchApprovalDetails(cwd string, roots []string, label string, value any, hasMatch bool) []string {
+	given := make([]string, 0, len(roots))
+	for _, root := range roots {
+		if root = strings.TrimSpace(root); root != "" {
+			given = append(given, root)
+		}
+	}
+	where := shortenHomePath(cwd)
+	if len(given) > 0 {
+		where = strings.Join(given, "; ")
+	}
+	where = "Path: " + TruncateForPrompt(where, defaultPromptTruncateChars)
+	if !hasMatch {
+		return []string{where}
+	}
+	shown := "(missing)"
+	if text, ok := value.(string); ok {
+		shown = TruncateForPrompt(text, defaultPromptTruncateChars)
+	}
+	return []string{label + ": " + shown, where}
+}
+
+// approvalPathList reads a path argument as omp's toPathList does: a list, a
+// string holding a JSON array of strings, or one path.
+// upstream: packages/coding-agent/src/utils/render-utils.ts (toPathList)
+func approvalPathList(raw any) []string {
+	switch v := raw.(type) {
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			var parsed []any
+			if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
+				out := make([]string, 0, len(parsed))
+				for _, entry := range parsed {
+					text, ok := entry.(string)
+					if !ok {
+						return []string{v}
+					}
+					out = append(out, text)
+				}
+				return out
+			}
+		}
+		return []string{v}
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, entry := range v {
+			if text, ok := entry.(string); ok {
+				out = append(out, text)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 const (
@@ -1936,6 +2148,16 @@ func HandleToolCallVeto(ctx sdk.Context, event map[string]any) (any, error) {
 		}, nil
 
 	case PolicyPrompt:
+		// A job or service whose starting call has returned runs unattended:
+		// its tool command fails instead of opening a prompt nobody expects.
+		// Allow policies and session grants were applied above and still hold.
+		// upstream: extensibility/extensions/wrapper.ts (approvalUnavailable)
+		if startedByReturnedCall(event) {
+			return map[string]any{
+				"block":  true,
+				"reason": fmt.Sprintf("Tool %q requires approval, but %s.", toolName, JobApprovalUnavailable),
+			}, nil
+		}
 		grantable := mode == ModeAlwaysAskCached && resolved.Source == "mode" && len(cacheTargets) > 0
 		scopeKey := ""
 		if !grantable {
@@ -1946,7 +2168,7 @@ func HandleToolCallVeto(ctx sdk.Context, event map[string]any) (any, error) {
 		}
 		offerSession := sessionID != "" && scopeKey != ""
 		offerTargetGrants := sessionID != "" && grantable
-		answer, grantScope, blockRes := promptOrDenyHeadless(ctx, toolName, input, resolved, cacheTargets, offerSession, offerTargetGrants)
+		answer, grantScope, blockRes := promptOrDenyHeadless(ctx, toolName, input, event, resolved, cacheTargets, offerSession, offerTargetGrants)
 		if blockRes != nil {
 			return blockRes, nil
 		}
@@ -2000,7 +2222,7 @@ func CheckPrelude(ctx sdk.Context, name, tierStr string, parameters json.RawMess
 			name, name,
 		)
 	}
-	title := FormatApprovalPrompt(name, args, resolved.Reason)
+	title := FormatApprovalPromptFor(ctx, name, args, resolved.Reason)
 	selected, ok, err := ctx.Select(title, []string{choiceOnce, choiceDeny})
 	if err != nil || !ok {
 		return fmt.Errorf("Eval prelude call denied by user: %s", name)
@@ -2015,6 +2237,7 @@ func promptOrDenyHeadless(
 	ctx sdk.Context,
 	toolName string,
 	input map[string]any,
+	event map[string]any,
 	resolved Resolved,
 	cacheTargets []string,
 	offerSession bool,
@@ -2026,15 +2249,20 @@ func promptOrDenyHeadless(
 		if offerTargetGrants && len(cacheTargets) > 0 {
 			folderKey, folderLabel, hasFolder := approvalFolderCandidate(cacheTargets)
 			grants = approvalGrantChoices(cacheTargets, folderKey, folderLabel, hasFolder)
+			// A folder name comes from the filesystem; the labels are shown and matched as escaped.
+			for i := range grants {
+				grants[i].label = VisibleControls(grants[i].label)
+				grants[i].alwaysLabel = VisibleControls(grants[i].alwaysLabel)
+			}
 			if hasFolder {
 				listing := readApprovalFolderListing(folderKey, approvalFolderFullLimit)
 				folderBlock = formatApprovalFolderBlock(folderLabel, listing, approvalFolderFullLimit)
 			}
 		}
 
-		title := FormatApprovalPrompt(toolName, input, resolved.Reason)
+		title := FormatApprovalPromptFor(ctx, toolName, input, resolved.Reason)
 		if folderBlock != "" {
-			title = title + "\n" + folderBlock
+			title = title + "\n" + VisibleControls(folderBlock)
 		}
 
 		// Choice order matches omp's `approvalChoiceLabels` (`tools/approval.ts:914-923`):
@@ -2057,6 +2285,9 @@ func promptOrDenyHeadless(
 		}
 		choices = append(choices, choiceDeny)
 
+		if fn := OnPrompt; fn != nil {
+			fn(ctx, promptInfo(toolName, input, event, title))
+		}
 		selected, ok, err := ctx.Select(title, choices)
 		if err != nil || !ok {
 			return "deny", "", map[string]any{

@@ -506,6 +506,8 @@ func (m *manager) onTurnEnd(ctx sdk.Context, data map[string]any) (any, error) {
 		return nil, nil
 	}
 
+	m.checkToolCallLoopGuard(ctx, sid, data)
+
 	m.mu.Lock()
 	st := m.sessions[sid]
 	if st == nil || !st.prewalk.armed {

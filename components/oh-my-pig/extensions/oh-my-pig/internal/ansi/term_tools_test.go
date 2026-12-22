@@ -18,6 +18,10 @@ import (
 // genuine sdk.ToolResult payloads through PiG SDK's view encoder at widths
 // 20, 80, and 200, verifying omp's cards and strict width/node invariants.
 func TestRealGoToolsRenderedAtWidths20_80_200(t *testing.T) {
+	// This test feeds a read's anchor header back to edit, so it runs in hashline mode.
+	prevEditMode := files.DefaultEditMode
+	files.DefaultEditMode = "hashline"
+	t.Cleanup(func() { files.DefaultEditMode = prevEditMode })
 	workDir := t.TempDir()
 	notesPath := filepath.Join(workDir, "notes.txt")
 	if err := os.WriteFile(notesPath, []byte("project: oh-my-pig\nstatus: draft\nowner: proof-harness\n"), 0o644); err != nil {
@@ -1223,5 +1227,130 @@ func TestPass3M3WaitAndM4DefaultYieldParity(t *testing.T) {
 	ynJoined := StripANSI(strings.Join(assertTerminalViewInvariants(t, "m4-yield-null", vYieldNull, 80), "\n"))
 	if !strings.Contains(ynJoined, "null") || strings.Contains(ynJoined, "Ends with the sections") {
 		t.Errorf("yield with explicit data: null should render null, not absent-data note:\n%s", ynJoined)
+	}
+}
+
+// onlySGR reports the first escape in row that is not an SGR colour or style
+// (`ESC [ ... m`), or "" when there is none.
+func onlySGR(row string) string {
+	for i := 0; i < len(row); i++ {
+		if row[i] != 0x1b {
+			continue
+		}
+		j := i + 1
+		if j >= len(row) || row[j] != '[' {
+			return row[i:min(len(row), i+12)]
+		}
+		for j++; j < len(row) && (row[j] == ';' || row[j] == ':' || (row[j] >= '0' && row[j] <= '9')); j++ {
+		}
+		if j >= len(row) || row[j] != 'm' {
+			return row[i:min(len(row), j+1)]
+		}
+		i = j
+	}
+	return ""
+}
+
+// File previews and every other painter draw file text as plain text: a
+// file's own escape sequences (an OSC 52 clipboard write, cursor moves, a
+// screen clear) never reach the terminal, whether they arrive in the result's
+// text, its details (keys included) or the call's arguments.
+// upstream: packages/tui/src/term/painters/code.ts (cd55e1deb1)
+func TestFilePreviewsStripTerminalControlSequences(t *testing.T) {
+	h := startAnsiTestHost(t, "", nil)
+	const osc52 = "\x1b]52;c;ZXZpbA==\x07"
+	hostile := "line one " + osc52 + "\x1b[2J\x1b[H\x1b[5A\x1b[?1049h\x1bc\x1b7 two\nthree \x1b[31mred\x1b[0m \x9b2J\x1bPq\x1b\\ end"
+	hostileKey := "key" + osc52 + "\x1b[2J"
+	args := map[string]any{
+		"path":     "src/evil" + osc52 + ".go",
+		"content":  hostile,
+		"command":  "cat evil.txt " + hostile,
+		"pattern":  hostile,
+		"code":     hostile,
+		"cells":    []any{map[string]any{"code": hostile, "language": "py", "title": hostile}},
+		"edits":    []any{map[string]any{"old_text": hostile, "new_text": hostile}},
+		hostileKey: hostile,
+	}
+	details := map[string]any{
+		"diff":         "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-" + hostile + "\n+" + hostile,
+		"path":         "src/evil" + osc52 + ".go",
+		"resolvedPath": "/tmp/evil" + osc52 + ".go",
+		"contentType":  "text/plain",
+		hostileKey:     map[string]any{hostileKey: hostile, "list": []any{hostile}},
+	}
+	tools := []string{
+		"read", "write", "edit", "bash", "grep", "glob", "find", "ast_grep",
+		"ast_edit", "eval", "fetch", "lsp", "github", "debug", "task", "todo",
+		"web_search", "checkpoint", "yield", "resolve",
+	}
+	for _, name := range tools {
+		rid, use := h.resolveRenderer(name)
+		if use != "own" {
+			t.Fatalf("resolveRenderer(%s) use=%q", name, use)
+		}
+		for _, expanded := range []bool{false, true} {
+			for _, phase := range []string{"call", "result"} {
+				var res *sdk.ToolRenderResult
+				if phase == "result" {
+					res = &sdk.ToolRenderResult{
+						Content: []map[string]any{{"type": "text", "text": hostile}},
+						Details: details,
+					}
+				}
+				label := fmt.Sprintf("s6-%s-%s-%v", name, phase, expanded)
+				v := h.renderToolView(rid, label, name, phase, args, res, false, expanded, phase == "call", 80)
+				for i, row := range assertTerminalViewInvariants(t, label, v, 80) {
+					if bad := onlySGR(row); bad != "" {
+						t.Errorf("%s row %d carries a terminal control sequence %q: %q", label, i, bad, row)
+					}
+					if strings.Contains(row, "ZXZpbA==") && strings.Contains(row, "]52;") && strings.ContainsRune(row, 0x07) {
+						t.Errorf("%s row %d keeps the clipboard write: %q", label, i, row)
+					}
+				}
+			}
+		}
+	}
+}
+
+// A hostile key cleans to plain text, and a clash with a clean key keeps the
+// clean one.
+func TestSanitizeDeepCleansKeys(t *testing.T) {
+	got := sanitizeDeep(map[string]any{
+		"a\x1b]52;c;eA==\x07": "dirty",
+		"a":                   "clean",
+		"b\x1b[2J":            map[string]any{"c\x1b[1m": "x\x1b[H"},
+	}).(map[string]any)
+	if got["a"] != "clean" {
+		t.Fatalf("clashing key: %#v", got)
+	}
+	inner, _ := got["b"].(map[string]any)
+	if len(got) != 2 || inner["c"] != "x" {
+		t.Fatalf("sanitizeDeep keys = %#v", got)
+	}
+}
+
+// JSON a renderer parses out of result text is file text too: an escape
+// written as \u001b in the JSON must not become a live one once decoded.
+func TestParsedJSONStaysPlain(t *testing.T) {
+	h := startAnsiTestHost(t, "", nil)
+	payload := `{"note":"a\u001b]52;c;ZXZpbA==\u0007b\u001b[2Jc","k\u001b[Hey":["x\u009b2Jy"],"data":{"deep\u001bc":"v\u0000w"}}`
+	for _, name := range []string{"checkpoint", "yield", "rewind", "browser", "github", "lsp", "debug", "web_search", "task", "eval", "fetch", "resolve", "todo"} {
+		rid, _ := h.resolveRenderer(name)
+		for _, expanded := range []bool{false, true} {
+			label := fmt.Sprintf("s6-json-%s-%v", name, expanded)
+			v := h.renderToolView(rid, label, name, "result", nil, &sdk.ToolRenderResult{
+				Content: []map[string]any{{"type": "text", "text": payload}},
+			}, false, expanded, false, 80)
+			rows := assertTerminalViewInvariants(t, label, v, 80)
+			for i, row := range rows {
+				if bad := onlySGR(row); bad != "" {
+					t.Errorf("%s row %d carries a terminal control sequence %q: %q", label, i, bad, row)
+				}
+			}
+			// The tree is drawn, so the check above saw the decoded values.
+			if name == "checkpoint" && expanded && !strings.Contains(StripANSI(strings.Join(rows, "\n")), `note: "abc"`) {
+				t.Errorf("%s did not draw the parsed JSON: %q", label, rows)
+			}
+		}
 	}
 }

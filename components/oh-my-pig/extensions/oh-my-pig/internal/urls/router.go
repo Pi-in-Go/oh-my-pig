@@ -658,7 +658,6 @@ var ompSchemeOrder = map[string]int{
 	"skill":      1,
 	"rule":       2,
 	"memory":     3,
-	"out":        4,
 	"agent":      5,
 	"history":    6,
 	"local":      7,
@@ -670,11 +669,12 @@ var ompSchemeOrder = map[string]int{
 	"issue":      13,
 	"pr":         14,
 	"mr":         15,
-	"mcp":        16,
-	"omp":        17,
-	"help":       18,
-	"attachment": 19,
-	"conflict":   20,
+	"git":        16,
+	"mcp":        17,
+	"omp":        18,
+	"help":       19,
+	"attachment": 20,
+	"conflict":   21,
 }
 
 func orderedPromptSchemes() []string {

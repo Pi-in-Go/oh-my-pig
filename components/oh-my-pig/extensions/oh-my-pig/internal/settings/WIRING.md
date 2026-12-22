@@ -69,8 +69,6 @@ Every area can accept a feature-toggle function variable (e.g. `var enabledFn = 
 | `bash.enabled` | boolean | `true` | Enable the `bash` tool |
 | `shellPath` | string | unset | Explicit shell executable path |
 | `bash.allowCompoundCommands` | boolean | `false` | Evaluate literal `&&` chains per command against allow patterns |
-| `bash.autoBackground.enabled` | boolean | `true` | Automatically background long-running bash commands |
-| `bash.autoBackground.thresholdMs` | number | `60000` | Threshold in ms before auto-backgrounding a bash command |
 | `bash.gitGuard` | boolean | `false` | Refuse destructive git commands on main checkout |
 | `bash.patterns` | array | `[]` | Ordered bash command approval rules (path-scoped, `merge: prepend`; operator `deny`/`prompt` rules must also be checked via `OperatorAny`) |
 | `bash.allowedEnvVars` | array | `[]` | Allowed leading `KEY=VALUE` env var names for allow rules |
@@ -78,7 +76,6 @@ Every area can accept a feature-toggle function variable (e.g. `var enabledFn = 
 | `bash.direnvLoadTimeoutMs` | number | `30000` | Timeout for initial `direnv export` |
 | `bashInterceptor.enabled` | boolean | `false` | Redirect shell commands that have dedicated tools |
 | `bashInterceptor.patterns` | array | (builtin rules) | Interceptor regex rules (path-scoped, `merge: prepend`) |
-| `async.enabled` | boolean | `true` | Enable async bash commands and background task execution |
 | `async.maxJobs` | number | `100` | Maximum concurrent background jobs |
 | `launch.enabled` | boolean | `true` | Enable named bash services and `proc://` supervision |
 | `launch.persist` | boolean | `false` | Keep services alive past process exit |
@@ -133,8 +130,6 @@ Every area can accept a feature-toggle function variable (e.g. `var enabledFn = 
 | `eval.autoProvision` | boolean | `true` | Auto-provision managed JS eval package environment |
 | `eval.tools.enabled` | boolean | `true` | Allow `@tool` / `tool(fn)` definitions in eval cells |
 | `eval.workpool.freshAgents` | boolean | `false` | Spawn fresh subagent per workpool item |
-| `eval.autoBackground.enabled` | boolean | `false` | Auto-background long-running eval cells |
-| `eval.autoBackground.thresholdMs` | number | `60000` | Auto-background threshold in ms |
 | `python.kernelMode` | enum | `"session"` | Python kernel lifetime (`session` / `per-call`) |
 | `python.interpreter` | string | `""` | Explicit Python executable path |
 | `archive.enabled` | boolean | `true` | Enable `archive` eval prelude |
@@ -203,7 +198,6 @@ Every area can accept a feature-toggle function variable (e.g. `var enabledFn = 
 | `plan.defaultOnStartup` | boolean | `false` | Start sessions in plan mode |
 | `plan.autosave` | boolean | `false` | Autosave approved plans |
 | `plan.autosaveDir` | string | unset | Directory for autosaved plans |
-| `out.enabled` | boolean | `true` | Enable `out://` mid-task replies |
 | `debug.enabled` | boolean | `true` | Enable `debug` DAP tool |
 | `github.enabled` | boolean | `false` | Enable `github` tool |
 | `github.cache.enabled` | boolean | `true` | Cache rendered issue/PR view output |

@@ -214,7 +214,8 @@ func projectRuleDirs(cwd, home string) []string {
 		if ceilings[pathKey(cur)] {
 			break
 		}
-		if absHome == "" || !sameCleanPath(cur, absHome) {
+		atHome := isHomeDir(cur, absHome)
+		if !atHome {
 			for _, rel := range relDirs {
 				cand := filepath.Join(cur, rel)
 				if info, err := os.Stat(cand); err == nil && info.IsDir() {
@@ -222,7 +223,8 @@ func projectRuleDirs(cwd, home string) []string {
 				}
 			}
 		}
-		if stopAt != "" && sameCleanPath(cur, stopAt) {
+		// Home ends the walk when no repository does, even reached through a symlink.
+		if (stopAt != "" && sameCleanPath(cur, stopAt)) || (atHome && sameCleanPath(stopAt, absHome)) {
 			break
 		}
 		parent := filepath.Dir(cur)
@@ -232,6 +234,17 @@ func projectRuleDirs(cwd, home string) []string {
 		cur = parent
 	}
 	return dirs
+}
+
+// isHomeDir reports whether dir is the user's home. The comparison is canonical, so
+// a $HOME reached through a symlink (`/home -> /var/home`) still matches a resolved
+// cwd: home's config dirs are user-level, never a project's.
+// upstream: packages/coding-agent/src/discovery/helpers.ts (getProjectWalkDirs)
+func isHomeDir(dir, absHome string) bool {
+	if absHome == "" {
+		return false
+	}
+	return sameCleanPath(dir, absHome) || sameCanonicalPath(dir, absHome)
 }
 
 func userRuleDirs(agentDir, home string) []string {

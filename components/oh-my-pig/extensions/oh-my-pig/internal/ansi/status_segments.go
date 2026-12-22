@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -455,6 +456,9 @@ func (p palette) formatStatusSegment(id string, d StatusLineData, spec StatusPre
 	case "pi":
 		if d.FocusedAgentID != "" {
 			return p.fg("warning", syms.iconGhost+" "+sanitizeDisplayText(d.FocusedAgentID)), nil
+		}
+		if d.Draft != nil {
+			return p.formatDraftMode(*d.Draft, syms), nil
 		}
 		profileSuffix := func(s string) string {
 			prof := flattenLine(d.Profile)
@@ -1223,6 +1227,9 @@ func formatModeSegmentFull(syms symbolSet, d StatusLineData, now time.Time) (str
 	if d.ModeVibe {
 		return syms.iconAgents + " Vibe", "accent"
 	}
+	if d.ModePrecise {
+		return strings.TrimSpace(syms.iconPrecise + " Precise"), "accent"
+	}
 	if d.GoalState != nil && (d.GoalState.Enabled || d.GoalState.Paused) {
 		g := d.GoalState
 		status := g.Status
@@ -1326,6 +1333,8 @@ func formatModeSegmentFor(syms symbolSet, raw string) (string, string) {
 		return syms.iconPrewalk + " Prewalk", "accent"
 	case upper == "VIBE":
 		return syms.iconAgents + " Vibe", "accent"
+	case upper == "PRECISE":
+		return strings.TrimSpace(syms.iconPrecise + " Precise"), "accent"
 	case upper == "GOAL (PAUSED)":
 		return syms.iconPause + " Goal", "warning"
 	case upper == "GOAL" || strings.HasPrefix(upper, "GOAL "):
@@ -1391,6 +1400,16 @@ func (p palette) buildStatusSegmentsWithPriority(d StatusLineData, spec StatusPr
 				shrink func(int) string
 			}{id, txt, shrink})
 		}
+	}
+
+	// The draft's mode takes the brand's place; a bar without the brand leads
+	// with it (status-line.tsx).
+	if d.Draft != nil && !slices.Contains(spec.LeftSegments, "pi") && !slices.Contains(spec.RightSegments, "pi") {
+		leftRaw = append([]struct {
+			id     string
+			text   string
+			shrink func(int) string
+		}{{id: "draft", text: p.formatDraftMode(*d.Draft, syms)}}, leftRaw...)
 	}
 
 	// Auto-injected right-side badges (status-line.tsx:15-47).
@@ -1611,6 +1630,61 @@ func (p palette) segmentPalette(count int) []string {
 	out := make([]string, count)
 	for i := range count {
 		out[i] = distinct[i%len(distinct)]
+	}
+	return out
+}
+
+// StatusDraftMode is the mode of a draft that is not a plain prompt.
+// upstream: packages/coding-agent/src/ui/composer/composer.tsx (ComposerDraftMode)
+type StatusDraftMode struct {
+	// Kind is "bash", "python", "btw" or "tangent".
+	Kind string
+	// ID names the tangent the draft goes to (Kind "tangent").
+	ID string
+	// Excluded says a `!!` or `$$` run is kept from the model.
+	Excluded bool
+}
+
+// DraftModeFromText reads a draft's mode from its sigil: `!` runs in the
+// shell, `$` in Python, and a doubled sigil keeps the run from the model. It
+// returns nil for a draft that is sent as a prompt.
+// upstream: packages/coding-agent/src/ui/composer/composer.tsx (ComposerState.shell)
+func DraftModeFromText(text string) *StatusDraftMode {
+	plain := strings.TrimLeft(text, " \t")
+	switch {
+	case strings.HasPrefix(plain, "!!"):
+		return &StatusDraftMode{Kind: "bash", Excluded: true}
+	case strings.HasPrefix(plain, "!"):
+		return &StatusDraftMode{Kind: "bash"}
+	case strings.HasPrefix(plain, "$$"):
+		return &StatusDraftMode{Kind: "python", Excluded: true}
+	case strings.HasPrefix(plain, "$"):
+		return &StatusDraftMode{Kind: "python"}
+	}
+	return nil
+}
+
+// formatDraftMode draws the draft's mode in its colour, in the brand's place:
+// a shell's language icon (faint for a run kept from the model), `btw`, or a
+// tangent's branch and id.
+// upstream: packages/coding-agent/src/ui/status/segments.ts (draftModeView)
+func (p palette) formatDraftMode(draft StatusDraftMode, syms symbolSet) string {
+	switch draft.Kind {
+	case "tangent":
+		return p.fg("accent", strings.TrimSpace(syms.iconBranch+" "+sanitizeDisplayText(draft.ID)))
+	case "btw":
+		return p.fg("btwMode", "btw")
+	}
+	icon, tok := syms.langShell, "bashMode"
+	if draft.Kind == "python" {
+		icon, tok = syms.langPython, "pythonMode"
+	}
+	if icon == "" {
+		icon = draft.Kind
+	}
+	out := p.fg(tok, icon)
+	if draft.Excluded && !noColorActive() {
+		out = p.faint(out)
 	}
 	return out
 }

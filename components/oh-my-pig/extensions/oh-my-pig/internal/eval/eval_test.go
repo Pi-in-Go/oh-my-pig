@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -135,7 +136,7 @@ func TestDescriptionRendersOnlyAvailableRuntimes(t *testing.T) {
 	}
 	// Embedded eval.md template with JS disabled keeps the single blank line produced by line 16.
 	pyDesc := RenderDescription(DescriptionOptions{Py: true, JS: false})
-	if !strings.Contains(pyDesc, "Top-level `await` works; `asyncio.run(…)` fails.\n\nOn error,") {
+	if !strings.Contains(pyDesc, "Top-level `await` works; so does `asyncio.run(…)`, but its coroutine runs on a worker thread, where main-thread-only APIs (`loop.add_signal_handler`, `signal.signal`) fail.\n\nOn error,") {
 		t.Fatalf("expected blank line from eval.md line 16 when js=false:\n%s", pyDesc)
 	}
 }
@@ -228,7 +229,7 @@ func TestDescriptionGoldenDefaultRender(t *testing.T) {
 		"A cell without `timeout` stops after 30s; pass a larger `timeout` for slow subprocesses, network calls or large scans.",
 		"Python: plain Python subprocess, not IPython (no `get_ipython()`, `obj?`, or %matplotlib).",
 		"Magics like %pip, %load, %time and `!cmd` are rewritten to Python.",
-		"Top-level `await` works; `asyncio.run(…)` fails.",
+		"Top-level `await` works; so does `asyncio.run(…)`, but its coroutine runs on a worker thread, where main-thread-only APIs (`loop.add_signal_handler`, `signal.signal`) fail.",
 		"JS: Bun (Bun.file, Bun.write, Bun.$); top-level `await`/`return` work.",
 		"On error, retry only the failed step; earlier steps may have taken effect.",
 		"Printing an image or figure attaches it.",
@@ -241,15 +242,15 @@ func TestDescriptionGoldenDefaultRender(t *testing.T) {
 		"read(path, offset?, limit?)  write(path, content)  output(*ids, format?, query?, offset?, limit?); JS: await read(…)  await write(…)  await output(…)",
 		"wait(handles, timeout?=None, raise_errors?=True); JS: await wait(…) — agent/completion barrier, ordered results; raise_errors=False retains failures",
 		"await tool.<name>(args) — session tool; `args` is its parameter object",
-		"sh(command, cwd?, timeout?); JS: await sh(…) or await sh`cmd ${arg}` — embedded bash engine, runs to completion (never backgrounded)",
+		"sh(command, timeout?); JS: await sh(…) or await sh`cmd ${arg}` — embedded bash engine, runs to completion (never backgrounded)",
 		"  returns stdout+stderr; non-zero exit raises ShellError (.exit_code/.exitCode, .output)",
-		"  JS interpolations are shell-quoted; starts in the session cwd unless cwd is given",
+		"  JS interpolations are shell-quoted; each call starts in the session cwd",
 		"```",
 		"</prelude>",
 		"",
 		"<namespaces>",
 		"More globals; `read` the linked docs before first use:",
-		"- `judge`, `judge_batch`, `completion`: classification, bulk judgment, model calls → help://eval/judge",
+		"- `judge`, `judge_batch` (Py) / `judgeBatch` (JS), `completion`: classification, bulk judgment, model calls → help://eval/judge",
 		"- `%load`, `%pip`, `%bun add`, `budget`, `@tool`/`tool(fn)`: setup, installs, utilities → help://eval/helpers",
 		"</namespaces>",
 		"",
@@ -2121,7 +2122,7 @@ func TestEvalSettingHookControlsDescriptionSchemaAndExecution(t *testing.T) {
 		if isErr {
 			t.Fatalf("expected ok js result, got error: %q", text)
 		}
-		wantNotice := "Eval timeout clamped from 100s to 7s."
+		wantNotice := "[timeout clamped: 100s → 7s]"
 		if details.Notice != wantNotice || !strings.HasPrefix(text, wantNotice) {
 			t.Fatalf("expected timeout clamp notice %q, got details.Notice=%q text=%q", wantNotice, details.Notice, text)
 		}
@@ -2881,12 +2882,13 @@ func TestDescriptionRendersAutoBackgroundNoteWhenEnabled(t *testing.T) {
 	registerWithManager(ext, mgr)
 
 	h := startHost(t, ext, hostOptions{})
-	// Before session_start, initial description stays default-off.
+	// v19.8.8: the foreground window is unconditional, so the description
+	// carries the note from registration on.
 	h.mu.Lock()
 	initialDesc := h.tools["eval"].Description
 	h.mu.Unlock()
-	if strings.Contains(initialDesc, wantLine1) {
-		t.Fatalf("expected initial registration description to stay default-off:\n%s", initialDesc)
+	if !strings.Contains(initialDesc, wantLine1) {
+		t.Fatalf("expected the registration description to carry the note:\n%s", initialDesc)
 	}
 	if _, errMsg := h.emitEvent("session_start", nil); errMsg != "" {
 		t.Fatalf("session_start failed: %s", errMsg)
@@ -3109,11 +3111,11 @@ func TestEvalAutoBackgroundSlowCellDeliversViaJobs(t *testing.T) {
 		close(releaseCell)
 		t.Fatalf("expected running eval async details, got %+v", details.Async)
 	}
-	if !strings.Contains(text, "Backgrounded as job "+details.Async.JobID) || !strings.Contains(text, "kernel stays busy") {
+	if !strings.Contains(text, "[backgrounded as "+details.Async.JobID) {
 		close(releaseCell)
 		t.Fatalf("expected background notice in text, got:\n%s", text)
 	}
-	if !strings.Contains(text, "(killed once it has run 30s in total; `timeout: 0` disables the deadline)") {
+	if !strings.Contains(text, ", deadline 30s total;") {
 		close(releaseCell)
 		t.Fatalf("expected default 30s deadline in background notice, got:\n%s", text)
 	}
@@ -3232,8 +3234,8 @@ func TestEvalAutoBackgroundCancelInterruptsCell(t *testing.T) {
 	if details.Async == nil || details.Async.JobID == "" {
 		t.Fatalf("expected auto-backgrounded job, got text=%q details=%+v", text, details)
 	}
-	if !strings.Contains(text, "(no deadline)") {
-		t.Fatalf("expected (no deadline) for timeout: 0, got:\n%s", text)
+	if !strings.Contains(text, ", no deadline;") {
+		t.Fatalf("expected no deadline for timeout: 0, got:\n%s", text)
 	}
 	j, ok := jobs.Get(sessID, details.Async.JobID)
 	if !ok {
@@ -3354,5 +3356,233 @@ func TestEvalAutoBackgroundLifecycleEndCancelsRunningJob(t *testing.T) {
 	}
 	if _, still := jobs.Get(sessID, details.Async.JobID); still {
 		t.Fatalf("expected job removed from jobs registry after lifecycle.End")
+	}
+}
+
+// upstream: packages/coding-agent/test/eval/js-tool-call-cancel.test.ts (#22369)
+func TestJSToolCallPerCallAbortSignal(t *testing.T) {
+	runtimes := requireJSRuntimes(t, "neither bun nor node 22+ found on PATH; skipping JS per-call abort test")
+	bridge, err := ensureBridgeServer()
+	if err != nil {
+		t.Fatalf("ensureBridgeServer: %v", err)
+	}
+
+	runJS := func(t *testing.T, rt jsRuntimeInfo, cwd string, code string, executor ToolExecutor) kernelResult {
+		t.Helper()
+		sessID := "js-tool-cancel-" + rt.Kind + "-" + newRandomID()
+		runID := "run-" + newRandomID()
+		k, err := startJSKernelWithRuntime(context.Background(), rt, cwd, sessID, nil, bridge)
+		if err != nil {
+			t.Fatalf("start %s kernel: %v", rt.Kind, err)
+		}
+		defer k.shutdown()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		unregister := bridge.register(sessID, runID, &bridgeRun{
+			ctx:          ctx,
+			cwd:          cwd,
+			sessionID:    sessID,
+			language:     string(LangJS),
+			toolFallback: executor,
+		})
+		defer unregister()
+
+		res, execErr := k.exec(ctx, runID, code, "cancel-test.js", cwd, nil, bridge, sessID, nil, nil, nil)
+		if execErr != nil {
+			t.Fatalf("%s k.exec error: %v", rt.Kind, execErr)
+		}
+		return res
+	}
+
+	for _, rt := range runtimes {
+		t.Run(rt.Kind, func(t *testing.T) {
+			t.Run("aborts_only_target_call", func(t *testing.T) {
+				started := make(chan struct{})
+				abortSeen := make(chan struct{})
+				var slowAborted, peerAborted atomic.Bool
+				var startedOnce, abortOnce sync.Once
+
+				res := runJS(t, rt, t.TempDir(), `
+const ac = new AbortController();
+const a = tool.slow({}, { signal: ac.signal });
+const b = tool.peer({});
+await tool.started({});
+ac.abort(new Error("stop slow"));
+const settled = await a.then(() => "resolved", error => error.message);
+print(settled + "," + (await b));
+`, func(ctx context.Context, name string, _ map[string]any) (sdk.AgentToolResult, error) {
+					switch name {
+					case "slow":
+						startedOnce.Do(func() { close(started) })
+						<-ctx.Done()
+						slowAborted.Store(true)
+						abortOnce.Do(func() { close(abortSeen) })
+						return sdk.AgentToolResult{Content: []sdk.ToolResultContent{{Type: "text", Text: "slow stopped"}}}, nil
+					case "peer":
+						<-abortSeen
+						peerAborted.Store(ctx.Err() != nil)
+						return sdk.AgentToolResult{Content: []sdk.ToolResultContent{{Type: "text", Text: "peer finished"}}}, nil
+					case "started":
+						<-started
+						return sdk.AgentToolResult{Content: []sdk.ToolResultContent{{Type: "text", Text: "started"}}}, nil
+					default:
+						return sdk.AgentToolResult{}, fmt.Errorf("unknown tool %s", name)
+					}
+				})
+				if res.ExitCode == nil || *res.ExitCode != 0 {
+					t.Fatalf("cell failed: %s", res.Output)
+				}
+				if !strings.Contains(res.Output, "stop slow,peer finished") {
+					t.Fatalf("expected 'stop slow,peer finished' in output, got %q", res.Output)
+				}
+				if !slowAborted.Load() || peerAborted.Load() {
+					t.Fatalf("unexpected abort state: slowAborted=%v peerAborted=%v", slowAborted.Load(), peerAborted.Load())
+				}
+			})
+
+			t.Run("rejects_with_exact_reason_even_when_tool_ignores_cancel", func(t *testing.T) {
+				started := make(chan struct{})
+				var startedOnce sync.Once
+				release := make(chan struct{})
+				var releaseOnce sync.Once
+				t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+
+				var outcomeMu sync.Mutex
+				var outcome string
+				sawCancel := make(chan bool, 1)
+
+				res := runJS(t, rt, t.TempDir(), `
+const ac = new AbortController();
+const call = tool.stubborn({}, { signal: ac.signal });
+await tool.started({});
+const reason = new Error("gave up");
+ac.abort(reason);
+const outcome = await call.then(() => "resolved", error => (error === reason ? "same reason" : String(error)));
+await tool.settled({ outcome });
+`, func(ctx context.Context, name string, args map[string]any) (sdk.AgentToolResult, error) {
+					switch name {
+					case "stubborn":
+						startedOnce.Do(func() { close(started) })
+						<-release
+						// The abort is acknowledged by the host before the
+						// later `settled` call is sent, so the cancel is
+						// already visible here, with no grace period.
+						sawCancel <- (ctx.Err() != nil)
+						return sdk.AgentToolResult{Content: []sdk.ToolResultContent{{Type: "text", Text: "too late"}}}, nil
+					case "started":
+						<-started
+						return sdk.AgentToolResult{Content: []sdk.ToolResultContent{{Type: "text", Text: "ok"}}}, nil
+					case "settled":
+						outcomeMu.Lock()
+						outcome, _ = args["outcome"].(string)
+						outcomeMu.Unlock()
+						releaseOnce.Do(func() { close(release) })
+						return sdk.AgentToolResult{Content: []sdk.ToolResultContent{{Type: "text", Text: ""}}}, nil
+					default:
+						return sdk.AgentToolResult{}, fmt.Errorf("unknown tool %s", name)
+					}
+				})
+				if res.ExitCode == nil || *res.ExitCode != 0 {
+					t.Fatalf("cell failed: %s", res.Output)
+				}
+				outcomeMu.Lock()
+				gotOutcome := outcome
+				outcomeMu.Unlock()
+				if gotOutcome != "same reason" {
+					t.Fatalf("outcome = %q, want %q", gotOutcome, "same reason")
+				}
+				select {
+				case gotCancel := <-sawCancel:
+					if !gotCancel {
+						t.Fatalf("expected host stubborn call context to be cancelled")
+					}
+				case <-time.After(15 * time.Second):
+					t.Fatalf("timed out waiting for stubborn tool goroutine to observe cancel")
+				}
+			})
+
+			t.Run("rejects_without_starting_when_already_aborted", func(t *testing.T) {
+				var started atomic.Bool
+				res := runJS(t, rt, t.TempDir(), `
+const ac = new AbortController();
+ac.abort();
+try {
+	await tool.never({}, { signal: ac.signal });
+	print("resolved");
+} catch (e) {
+	print("rejected");
+}
+`, func(_ context.Context, _ string, _ map[string]any) (sdk.AgentToolResult, error) {
+					started.Store(true)
+					return sdk.AgentToolResult{Content: []sdk.ToolResultContent{{Type: "text", Text: "ran"}}}, nil
+				})
+				if res.ExitCode == nil || *res.ExitCode != 0 {
+					t.Fatalf("cell failed: %s", res.Output)
+				}
+				if !strings.Contains(res.Output, "rejected") || started.Load() {
+					t.Fatalf("expected pre-aborted rejection without starting host call, output=%q started=%v", res.Output, started.Load())
+				}
+			})
+
+			if runtime.GOOS != "windows" {
+				t.Run("kills_running_process_when_call_aborted", func(t *testing.T) {
+					dir := t.TempDir()
+					pidFile := filepath.Join(dir, "pid")
+					pidJSON, _ := json.Marshal(pidFile)
+					cmdStr := fmt.Sprintf("/bin/sh -c 'echo $$ > %s; exec /bin/sleep 30'", pidFile)
+					cmdJSON, _ := json.Marshal(cmdStr)
+					code := fmt.Sprintf(`
+const fs = require("node:fs");
+const ac = new AbortController();
+const call = tool.bash({ command: %s }, { signal: ac.signal });
+let pid = "";
+while (!pid) {
+	await new Promise(r => setTimeout(r, 10));
+	try { pid = fs.readFileSync(%s, "utf8").trim(); } catch {}
+}
+const liveBefore = (() => { try { process.kill(Number(pid), 0); return true; } catch { return false; } })();
+ac.abort();
+await call.catch(() => {});
+const live = () => { try { process.kill(Number(pid), 0); return true; } catch { return false; } };
+const deadline = Date.now() + 5000;
+while (live() && Date.now() < deadline) {
+	await new Promise(r => setTimeout(r, 10));
+}
+print(JSON.stringify({ pid: Number(pid), liveBefore, liveAfter: live() }));
+`, string(cmdJSON), string(pidJSON))
+
+					res := runJS(t, rt, dir, code, func(ctx context.Context, name string, args map[string]any) (sdk.AgentToolResult, error) {
+						if name != "bash" {
+							return sdk.AgentToolResult{}, fmt.Errorf("unexpected tool %s", name)
+						}
+						command, _ := args["command"].(string)
+						cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
+						configureProcessGroup(cmd)
+						cmd.Cancel = func() error {
+							killProcessTreeImmediate(cmd.Process)
+							return nil
+						}
+						out, runErr := cmd.CombinedOutput()
+						return sdk.AgentToolResult{Content: []sdk.ToolResultContent{{Type: "text", Text: string(out)}}}, runErr
+					})
+					if res.ExitCode == nil || *res.ExitCode != 0 {
+						t.Fatalf("cell failed: %s", res.Output)
+					}
+					var parsed struct {
+						PID        int  `json:"pid"`
+						LiveBefore bool `json:"liveBefore"`
+						LiveAfter  bool `json:"liveAfter"`
+					}
+					if err := json.Unmarshal([]byte(strings.TrimSpace(res.Output)), &parsed); err != nil {
+						t.Fatalf("parse output %q: %v", res.Output, err)
+					}
+					if parsed.PID <= 1 || !parsed.LiveBefore || parsed.LiveAfter {
+						t.Fatalf("unexpected process kill outcome: %+v", parsed)
+					}
+					_ = strconv.Itoa(parsed.PID)
+				})
+			}
+		})
 	}
 }

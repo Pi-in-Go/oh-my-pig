@@ -499,6 +499,10 @@ func (m *manager) goalCreate(ctx sdk.Context, sid, objective string, tokenBudget
 		m.mu.Unlock()
 		return Goal{}, fmt.Errorf("Exit plan mode first.")
 	}
+	if st.preciseEnabled {
+		m.mu.Unlock()
+		return Goal{}, fmt.Errorf("Exit precise mode first.")
+	}
 	if st.goalState != nil && st.goalState.Goal.Status != GoalStatusDropped && st.goalState.Goal.Status != GoalStatusComplete {
 		m.mu.Unlock()
 		return Goal{}, fmt.Errorf("cannot create a new goal because this session already has a goal")
@@ -599,6 +603,10 @@ func (m *manager) goalResume(ctx sdk.Context, sid string) (Goal, error) {
 	usage := m.readCurrentSessionUsage(ctx)
 	m.mu.Lock()
 	st := m.stateLocked(sid)
+	if st.preciseEnabled {
+		m.mu.Unlock()
+		return Goal{}, fmt.Errorf("Exit precise mode first.")
+	}
 	if st.goalState == nil {
 		m.mu.Unlock()
 		return Goal{}, fmt.Errorf("No paused goal.")
@@ -965,6 +973,11 @@ func (m *manager) handleGoalCommand(ctx sdk.Context, args string) error {
 		}
 		return nil
 	}
+	if st.preciseEnabled {
+		m.mu.Unlock()
+		notifyWarn(ctx, "Exit precise mode first.")
+		return nil
+	}
 	goalEnabled := st.goalState != nil && st.goalState.Enabled
 	goalPaused := st.goalState != nil && !st.goalState.Enabled && st.goalState.Goal.Status == GoalStatusPaused
 	hasGoal := st.goalState != nil && st.goalState.Goal.Status != GoalStatusDropped && st.goalState.Goal.Status != GoalStatusComplete
@@ -1190,11 +1203,26 @@ func (m *manager) promptGoalBudgetEdit(ctx sdk.Context, sid string) error {
 	return m.applyGoalBudgetArg(ctx, sid, raw)
 }
 
+// parseGoalBudgetDigits reads a budget made only of ASCII digits.
+func parseGoalBudgetDigits(s string) (int, error) {
+	if s == "" {
+		return 0, strconv.ErrSyntax
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return 0, strconv.ErrSyntax
+		}
+	}
+	return strconv.Atoi(s)
+}
+
 func (m *manager) applyGoalBudgetArg(ctx sdk.Context, sid, raw string) error {
 	trimmed := strings.ToLower(strings.TrimSpace(raw))
 	var next *int
 	if trimmed != "off" {
-		n, err := strconv.Atoi(trimmed)
+		// The whole argument must be the number: `12k`, `1e6` or `+5` is refused,
+		// not read as part of it (omp 19.8.x).
+		n, err := parseGoalBudgetDigits(trimmed)
 		if err != nil || n <= 0 {
 			notifyError(ctx, "Goal budget must be a positive integer or `off`.")
 			return nil
@@ -1291,6 +1319,11 @@ func (m *manager) handleGuidedGoalCommand(ctx sdk.Context, args string) error {
 		} else {
 			notifyWarn(ctx, "Exit plan mode first.")
 		}
+		return nil
+	}
+	if st.preciseEnabled {
+		m.mu.Unlock()
+		notifyWarn(ctx, "Exit precise mode first.")
 		return nil
 	}
 	if st.goalState != nil && st.goalState.Enabled {

@@ -454,6 +454,58 @@ const helperBundle = {
 // Host HTTP loopback bridge call
 // ---------------------------------------------------------------------------
 
+function abortReason(signal) {
+	if (signal && signal.reason !== undefined) {
+		return signal.reason;
+	}
+	return new Error("Tool invocation aborted");
+}
+
+// Aborts sent to the host and not yet acknowledged. A later bridge call waits
+// for them, so it can never reach the host before the abort of an earlier call
+// does: closing the aborted call's socket alone is noticed by the host on its
+// own schedule, after a call on a fresh connection may already have started.
+const pendingBridgeAborts = new Set();
+let bridgeCallSeq = 0;
+
+function bridgeRequestOptions(bridge, pathname, payload) {
+	const target = new URL(pathname, bridge.url);
+	return {
+		hostname: target.hostname,
+		port: target.port,
+		path: target.pathname,
+		method: "POST",
+		agent: false,
+		headers: {
+			"Content-Type": "application/json",
+			"Content-Length": payload.byteLength,
+			Authorization: `Bearer ${bridge.token}`,
+		},
+	};
+}
+
+function bridgeAbort(bridge, runId, callId) {
+	const ack = new Promise(resolve => {
+		const payload = Buffer.from(JSON.stringify({ session: bridge.session, run: runId, call: callId }), "utf8");
+		// The host answers at once; the bound only covers a host that is gone.
+		const timer = setTimeout(resolve, 2000);
+		const done = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+		const req = http.request(bridgeRequestOptions(bridge, "/v1/cancel", payload), res => {
+			res.on("data", () => {});
+			res.on("end", done);
+			res.on("error", done);
+		});
+		req.on("error", done);
+		req.write(payload);
+		req.end();
+	});
+	pendingBridgeAborts.add(ack);
+	ack.then(() => pendingBridgeAborts.delete(ack));
+}
+
 function bridgePost(bridge, runId, name, args, signal) {
 	return new Promise((resolve, reject) => {
 		if (!bridge || !bridge.url || !bridge.token || !bridge.session) {
@@ -461,39 +513,41 @@ function bridgePost(bridge, runId, name, args, signal) {
 			return;
 		}
 		if (signal && signal.aborted) {
-			reject(signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason || "Tool invocation aborted")));
+			reject(abortReason(signal));
 			return;
 		}
-		const target = new URL("/v1/tool", bridge.url);
+		const callId = String(++bridgeCallSeq);
 		const payload = Buffer.from(
 			JSON.stringify({
 				session: bridge.session,
 				run: runId,
 				name,
 				args,
+				call: callId,
 			}),
 			"utf8",
 		);
 		let settled = false;
+		let req;
 		const finish = (fn, val) => {
 			if (settled) return;
 			settled = true;
 			if (signal) signal.removeEventListener("abort", onAbort);
 			fn(val);
 		};
-		const req = http.request(
-			{
-				hostname: target.hostname,
-				port: target.port,
-				path: target.pathname,
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					"Content-Length": payload.byteLength,
-					Authorization: `Bearer ${bridge.token}`,
-				},
-			},
-			res => {
+		const onAbort = () => {
+			const reason = abortReason(signal);
+			finish(reject, reason);
+			// Sent only if the request was: a call still held back never reaches the host.
+			if (req) {
+				bridgeAbort(bridge, runId, callId);
+				req.destroy();
+			}
+		};
+		if (signal) signal.addEventListener("abort", onAbort, { once: true });
+		const send = () => {
+			if (settled) return;
+			req = http.request(bridgeRequestOptions(bridge, "/v1/tool", payload), res => {
 				const chunks = [];
 				res.on("data", chunk => chunks.push(chunk));
 				res.on("end", () => {
@@ -511,20 +565,13 @@ function bridgePost(bridge, runId, name, args, signal) {
 					}
 					finish(resolve, parsed.value);
 				});
-			},
-		);
-		const onAbort = () => {
-			const err =
-				signal && signal.reason instanceof Error
-					? signal.reason
-					: new Error(String((signal && signal.reason) || "Tool invocation aborted"));
-			req.destroy(err);
-			finish(reject, err);
+			});
+			req.on("error", err => finish(reject, err));
+			req.write(payload);
+			req.end();
 		};
-		if (signal) signal.addEventListener("abort", onAbort, { once: true });
-		req.on("error", err => finish(reject, err));
-		req.write(payload);
-		req.end();
+		if (pendingBridgeAborts.size > 0) Promise.all([...pendingBridgeAborts]).then(send);
+		else send();
 	});
 }
 
@@ -990,10 +1037,31 @@ function initRuntime(msg) {
 			run.callOccurrences.set(siteId, occurrence + 1);
 			return callSiteAls.run({ siteId, occurrence }, action);
 		},
-		__omp_call_tool__: async (name, args) => {
+		__omp_call_tool__: async (name, args, options) => {
 			const run = activeRun();
 			if (!run) throw new Error(`bridge call ${JSON.stringify(name)} ran outside an executing cell`);
-			const val = await bridgePost(run.bridge || runtimeState.bridge, run.runId, name, args, run.signal);
+			const callSignal =
+				options && typeof options === "object" && typeof AbortSignal !== "undefined" && options.signal instanceof AbortSignal
+					? options.signal
+					: undefined;
+			if (callSignal && callSignal.aborted) {
+				if (typeof callSignal.throwIfAborted === "function") callSignal.throwIfAborted();
+				throw abortReason(callSignal);
+			}
+			let effectiveSignal = run.signal;
+			if (run.signal && callSignal) {
+				if (typeof AbortSignal.any === "function") {
+					effectiveSignal = AbortSignal.any([run.signal, callSignal]);
+				} else {
+					const combined = new AbortController();
+					run.signal.addEventListener("abort", () => combined.abort(run.signal.reason), { once: true });
+					callSignal.addEventListener("abort", () => combined.abort(callSignal.reason), { once: true });
+					effectiveSignal = combined.signal;
+				}
+			} else if (callSignal) {
+				effectiveSignal = callSignal;
+			}
+			const val = await bridgePost(run.bridge || runtimeState.bridge, run.runId, name, args, effectiveSignal);
 			return surfaceBridgedToolImages(val, run.runId);
 		},
 		__omp_prelude__: async (name, parameters) => {

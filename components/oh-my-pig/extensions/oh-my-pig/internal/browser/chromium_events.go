@@ -202,6 +202,7 @@ func (t *cdpTab) onCDPEvent(ev CDPEvent) {
 				t.mu.Lock()
 				if t.mainFrameID == "" || p.FrameID == t.mainFrameID {
 					t.mainFrameNavigationRequested = true
+					t.mainFrameNavRequests++
 				}
 				t.mu.Unlock()
 			}

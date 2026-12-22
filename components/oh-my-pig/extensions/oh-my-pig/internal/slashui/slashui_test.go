@@ -227,6 +227,7 @@ func TestLiveDescriptions(t *testing.T) {
 		"plan":             "Plan: off",
 		"plan-review":      "Plan review: plan mode inactive",
 		"vibe":             "Vibe: off",
+		"precise":          "Precise: off",
 		"loop":             "Loop: off",
 		"modelpreset":      "Presets: none saved",
 		"effort":           "Thinking: high",
@@ -245,6 +246,23 @@ func TestLiveDescriptions(t *testing.T) {
 	for cmd, want := range cases {
 		if got := snap.liveDescription(cmd); got != want {
 			t.Errorf("liveDescription(%q) = %q, want %q", cmd, got, want)
+		}
+	}
+
+	// Precise mode active & mutual-exclusion live descriptions.
+	snapPrecise := &snapshot{
+		state: &LiveStateProvider{
+			ModeState: func(sdk.Context) string { return "precise" },
+		},
+	}
+	for cmd, want := range map[string]string{
+		"precise": "Precise: on",
+		"plan":    "Plan: blocked by precise mode",
+		"vibe":    "Vibe: blocked by precise mode",
+		"goal":    "Goal: blocked by precise mode",
+	} {
+		if got := snapPrecise.liveDescription(cmd); got != want {
+			t.Errorf("precise active liveDescription(%q) = %q, want %q", cmd, got, want)
 		}
 	}
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture omp v19.1.1's real advertised tool schemas over loopback HTTP.
+"""Capture omp v19.8.8's real advertised tool schemas over loopback HTTP.
 
 Drives the installed `omp` binary with 0 network access (loopback-only macOS
 sandbox + refusing proxy + disabled built-in providers) and `PI_NO_INTENT=1`
@@ -749,13 +749,13 @@ def _record_tools(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Capture omp v19.1.1 advertised tool schemas")
+    parser = argparse.ArgumentParser(description="Capture omp v19.8.8 advertised tool schemas")
     parser.add_argument("--omp-bin", default=shutil.which("omp") or "omp")
     parser.add_argument("--out", default=str(SCRIPT_DIR / "captured.json"))
     parser.add_argument("--schemas-out", default="", help="Write omp_schemas.json to this path")
     parser.add_argument("--manifest-out", default="", help="Write omp_schemas.manifest.json to this path")
-    parser.add_argument("--omp-tag", default="v19.1.1")
-    parser.add_argument("--omp-commit", default="31ffee513f27a01bba7d4dfbe12bae239cdc646a")
+    parser.add_argument("--omp-tag", default="v19.8.8")
+    parser.add_argument("--omp-commit", default="70577af35713198c959a130d1bc7b650e6d0d3ad")
     parser.add_argument("--timeout", type=int, default=45)
     args = parser.parse_args()
     work_root = Path(tempfile.mkdtemp(prefix="omp-schema-capture-", dir=str(SCRIPT_DIR)))
@@ -986,7 +986,7 @@ plan:
                 pass
             manifest = {
                 "generator": "internal/schemaorder/gen/capture.py",
-                "ompVersion": omp_ver or "omp/19.1.1",
+                "ompVersion": omp_ver or "omp/19.8.8",
                 "ompTag": args.omp_tag,
                 "ompCommit": args.omp_commit,
                 "toolCount": len(schemas_doc),

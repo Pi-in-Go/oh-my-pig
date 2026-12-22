@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Michael Kinsy
-// Drives omp v19.1.1's REAL approval engine from $OMP_SRC (tag v19.1.1, commit 31ffee513f27a01bba7d4dfbe12bae239cdc646a).
+// Drives omp v19.8.8's REAL approval engine from $OMP_SRC (tag v19.8.8, commit 70577af35713198c959a130d1bc7b650e6d0d3ad).
 //
-//   OMP_SRC=/path/to/omp-v19.1.1 bun --no-install oracle.ts <cases.jsonl> <corpus.jsonl>
+//   OMP_SRC=/path/to/omp-v19.8.8 bun --no-install oracle.ts <cases.jsonl> <corpus.jsonl>
 //
 // What runs is omp's own code from $OMP_SRC:
 //   tools/approval.ts   resolveApprovalFromContext, approvalRestrictions, resolveApproval, sessionApprovalScope,
@@ -119,8 +119,8 @@ interface Env {
 
 type ToolFactory = (session: unknown) => Promise<OmpTool | null | undefined>;
 
-const EXPECTED_TAG = "v19.1.1";
-const EXPECTED_COMMIT = "31ffee513f27a01bba7d4dfbe12bae239cdc646a";
+const EXPECTED_TAG = "v19.8.8";
+const EXPECTED_COMMIT = "70577af35713198c959a130d1bc7b650e6d0d3ad";
 const OMP_SRC = process.env.OMP_SRC ?? "";
 if (!OMP_SRC || !fs.existsSync(path.join(OMP_SRC, "packages", "coding-agent", "package.json"))) {
 	console.error(`error: OMP_SRC=${JSON.stringify(OMP_SRC)} does not point to an omp ${EXPECTED_TAG} (commit ${EXPECTED_COMMIT}) source tree.`);
@@ -467,7 +467,7 @@ for (const c of cases) {
 fs.closeSync(out);
 fs.writeFileSync(
 	path.join(path.dirname(process.argv[3]!), "meta.json"),
-	JSON.stringify({ omp: "v19.1.1 (31ffee513f)", cases: cases.length, mounted: MOUNTED, active: ACTIVE, ompDecisions: stats }, null, 1) + "\n",
+	JSON.stringify({ omp: "v19.8.8 (70577af357)", cases: cases.length, mounted: MOUNTED, active: ACTIVE, ompDecisions: stats }, null, 1) + "\n",
 );
 console.error("cases", cases.length, JSON.stringify(stats));
 fs.rmSync(root, { recursive: true, force: true });

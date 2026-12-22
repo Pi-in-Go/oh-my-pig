@@ -42,6 +42,13 @@ type fakeServerSpec struct {
 	RegisterDynamic   string              `json:"registerDynamic,omitempty"`
 	EchoHoverPos      bool                `json:"echoHoverPos,omitempty"`
 	CommandApplyEdit  *WorkspaceEdit      `json:"commandApplyEdit,omitempty"`
+	// ContentModifiedOnce lists methods whose first request is cancelled with -32801.
+	ContentModifiedOnce []string `json:"contentModifiedOnce,omitempty"`
+	// RenameIndex is what the server indexed from disk for files it does not
+	// have open (uri -> text); never refreshed. With RenameSymbol set, rename
+	// replaces every occurrence of the symbol in the open text, else the index.
+	RenameIndex  map[string]string `json:"renameIndex,omitempty"`
+	RenameSymbol string            `json:"renameSymbol,omitempty"`
 }
 
 // runFakeLSPServer speaks JSON-RPC LSP over os.Stdin/os.Stdout for subprocess tests.
@@ -182,6 +189,20 @@ func runFakeLSPServer(specJSON string) {
 			continue
 		}
 		receivedMethods = append(receivedMethods, msg.Method)
+		if len(msg.ID) > 0 {
+			cancelled := false
+			for i, method := range spec.ContentModifiedOnce {
+				if method == msg.Method {
+					spec.ContentModifiedOnce = append(spec.ContentModifiedOnce[:i:i], spec.ContentModifiedOnce[i+1:]...)
+					respond(msg.ID, nil, &jsonRPCError{Code: -32801, Message: "content modified"})
+					cancelled = true
+					break
+				}
+			}
+			if cancelled {
+				continue
+			}
+		}
 
 		switch msg.Method {
 		case "initialize":
@@ -381,6 +402,35 @@ func runFakeLSPServer(specJSON string) {
 		case "textDocument/rename":
 			if spec.Mode == "no_rename" {
 				respond(msg.ID, nil, &jsonRPCError{Code: -32601, Message: "Method not found: textDocument/rename"})
+				continue
+			}
+			if spec.RenameSymbol != "" {
+				var p struct {
+					NewName string `json:"newName"`
+				}
+				_ = json.Unmarshal(msg.Params, &p)
+				changes := map[string][]TextEdit{}
+				for uri, indexed := range spec.RenameIndex {
+					text, open := docs[uri]
+					if !open {
+						text = indexed
+					}
+					for lineNo, line := range strings.Split(text, "\n") {
+						for from := 0; ; {
+							idx := strings.Index(line[from:], spec.RenameSymbol)
+							if idx < 0 {
+								break
+							}
+							start := from + idx
+							from = start + len(spec.RenameSymbol)
+							changes[uri] = append(changes[uri], TextEdit{
+								Range:   Range{Start: Position{Line: lineNo, Character: start}, End: Position{Line: lineNo, Character: from}},
+								NewText: p.NewName,
+							})
+						}
+					}
+				}
+				respond(msg.ID, map[string]any{"changes": changes}, nil)
 				continue
 			}
 			respond(msg.ID, spec.RenameEdit, nil)

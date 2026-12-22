@@ -70,3 +70,15 @@ Settings are read at use via package variable `tern.Setting func(ctx sdk.Context
 | Managed install detection (`cli/managed-install.ts`) | Specific to `omp update`, omp's auto-updater, setup wizard, and WebKit engine installer; PiG/Piglet binaries are managed by Pigpen. |
 | Native TSP drawing (`tray.ts`, `btw-controller.ts`, `apps/*`, `blobcache`, `cwd` OSC 7, `program_status` OSC 7501, `[NO-TERN]` tips, forced nerd preset, extension link claims, streaming pacing) | Owned by the frontend lane (`piglets/pig-tern/frontend/`). |
 | Tern browser PiPs, `/stats` ("beside"), and `omp stats` ("over") | Owned by the ternwire/browser lane (`internal/ternwire`, `internal/browser`). |
+
+## Re-check against `v19.8.8`
+
+Only the files below were re-checked; the rest of this file is as of `v19.1.1`.
+
+- `packages/tui/src/driver/caps/identity.ts` (`detectTerminalId`, moved from `packages/tui/src/terminal-capabilities.ts`): `DetectTerminalIDWith` follows its order. kitty and alacritty under their own `TERM` come first, a known `TERM_PROGRAM` outranks the marker variables, and markers count only without `TERM_PROGRAM` or inside a multiplexer. `DetectOptions.InheritedProgram` is omp's "the terminal did not answer the hello" case: an inherited `TERM_PROGRAM=tern` is ignored. `zed`, `xterm-kitty`, `xterm-ghostty` and `xterm-rex` are recognised.
+- Behaviour change: a Tern pane that also has `KITTY_WINDOW_ID` is now Tern, as in omp.
+- `SetProgramInherited` turns the Tern checks (`IsTernProgram`, the native title) off for a pane whose terminal did not answer. Nothing calls it yet; see the pig-tern `Options.OnHello` hook.
+- Tests cover the inherited `TERM_PROGRAM` cases and the new order.
+
+
+Second pass: `title_card.go` takes title card codes of up to 8 characters and fits longer ones (`session/session-title.ts` at `v19.8.8`).

@@ -1,6 +1,6 @@
 # omp Tool Schema Capture Generator
 
-Captures the exact wire-level `tools[].function.parameters` JSON Schemas advertised by `omp` (`v19.1.1`, commit `31ffee513f27a01bba7d4dfbe12bae239cdc646a`) with key order preserved and intent tracing disabled (`PI_NO_INTENT=1`).
+Captures the exact wire-level `tools[].function.parameters` JSON Schemas advertised by `omp` (`v19.8.8`, commit `70577af35713198c959a130d1bc7b650e6d0d3ad`) with key order preserved and intent tracing disabled (`PI_NO_INTENT=1`).
 
 ## How It Works
 
@@ -29,6 +29,6 @@ python3 -B internal/schemaorder/gen/capture.py \
 ```
 
 Requirements:
-- `omp` `v19.1.1` on `PATH` (or pass `--omp-bin /path/to/omp`)
+- `omp` `v19.8.8` on `PATH` (or pass `--omp-bin /path/to/omp`)
 - `gh` on `PATH` (so `github` tool passes `github.available()` at startup; no network is used)
 - Python 3.10+

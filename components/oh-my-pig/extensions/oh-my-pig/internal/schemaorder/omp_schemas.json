@@ -1,7 +1,7 @@
 {
   "read": {
     "source": "captured",
-    "description_len": 1523,
+    "description_len": 1377,
     "parameters": {
       "type": "object",
       "properties": {
@@ -38,12 +38,13 @@
   },
   "edit": {
     "source": "captured",
-    "description_len": 1954,
+    "description_len": 1402,
     "parameters": {
       "type": "object",
       "properties": {
         "input": {
-          "type": "string"
+          "type": "string",
+          "description": "Under `@@:open path`, put literal old lines under `@@:find`, then literal new lines under `@@:rep` (one match) or `@@:repn` (all matches; whole words for a bare identifier). No diff prefixes. No new rows deletes; one blank row replaces with a blank line. To insert beside the Find text, use `@@:before` or `@@:after` instead."
         }
       },
       "required": [
@@ -85,7 +86,7 @@
   },
   "glob": {
     "source": "captured",
-    "description_len": 256,
+    "description_len": 682,
     "parameters": {
       "type": "object",
       "properties": {
@@ -100,8 +101,7 @@
         },
         "limit": {
           "type": "integer",
-          "minimum": 1,
-          "maximum": 200
+          "minimum": 1
         }
       },
       "additionalProperties": false
@@ -135,7 +135,7 @@
   },
   "bash": {
     "source": "captured",
-    "description_len": 1816,
+    "description_len": 2500,
     "parameters": {
       "type": "object",
       "properties": {
@@ -144,15 +144,9 @@
         },
         "timeout": {
           "type": "number",
-          "description": "timeout in seconds; 0 disables the command deadline; nonzero values are clamped to 1-3600"
-        },
-        "cwd": {
-          "type": "string"
+          "description": "timeout in seconds; 0 disables the command deadline unless tools.maxTimeout caps it; nonzero values are clamped to 1-3600"
         },
         "pty": {
-          "type": "boolean"
-        },
-        "async": {
           "type": "boolean"
         },
         "notify": {
@@ -161,7 +155,7 @@
         "name": {
           "type": "string",
           "pattern": "^(?:\\s*|[A-Za-z0-9][A-Za-z0-9._-]{0,47})$",
-          "description": "starts a long-lived supervised service under this name; omit for finite commands, async jobs included. 1-48 of [A-Za-z0-9._-]"
+          "description": "starts a long-lived supervised service under this name; omit for finite commands. 1-48 of [A-Za-z0-9._-]"
         },
         "ready": {
           "type": "object",
@@ -195,7 +189,7 @@
   },
   "ask": {
     "source": "captured",
-    "description_len": 2722,
+    "description_len": 3766,
     "parameters": {
       "type": "object",
       "properties": {
@@ -212,7 +206,7 @@
   },
   "todo": {
     "source": "captured",
-    "description_len": 1041,
+    "description_len": 1370,
     "parameters": {
       "type": "object",
       "properties": {
@@ -264,7 +258,7 @@
               }
             }
           ],
-          "description": "verbatim task content; array targets several (not start)"
+          "description": "exact task text, never an index or ID; array targets several (not start)"
         },
         "phase": {
           "type": "string"
@@ -322,7 +316,7 @@
   },
   "eval": {
     "source": "captured",
-    "description_len": 2986,
+    "description_len": 3422,
     "parameters": {
       "type": "object",
       "properties": {
@@ -360,7 +354,7 @@
   },
   "task": {
     "source": "captured",
-    "description_len": 2024,
+    "description_len": 2461,
     "parameters": {
       "type": "object",
       "properties": {
@@ -384,11 +378,12 @@
               "agent": {
                 "type": "string"
               },
-              "tools": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
+              "wake": {
+                "enum": [
+                  "each",
+                  "all"
+                ],
+                "type": "string"
               }
             },
             "required": [
@@ -397,6 +392,13 @@
             ],
             "additionalProperties": false
           }
+        },
+        "wake": {
+          "enum": [
+            "each",
+            "all"
+          ],
+          "type": "string"
         }
       },
       "required": [
@@ -408,7 +410,7 @@
   },
   "wait": {
     "source": "captured",
-    "description_len": 827,
+    "description_len": 1406,
     "parameters": {
       "type": "object",
       "properties": {},
@@ -417,7 +419,7 @@
   },
   "yield": {
     "source": "captured",
-    "description_len": 410,
+    "description_len": 573,
     "parameters": {
       "type": "object",
       "additionalProperties": false,
@@ -828,7 +830,7 @@
   },
   "github": {
     "source": "captured",
-    "description_len": 1769,
+    "description_len": 2336,
     "parameters": {
       "type": "object",
       "properties": {
@@ -837,6 +839,7 @@
             "repo_view",
             "file_read",
             "pr_create",
+            "pr_update",
             "pr_checkout",
             "pr_push",
             "search_issues",
@@ -859,7 +862,7 @@
         },
         "path": {
           "type": "string",
-          "description": "repository-relative file path"
+          "description": "repository-relative file or directory path (optional :start-end line range)"
         },
         "pr": {
           "anyOf": [
@@ -901,7 +904,7 @@
         },
         "draft": {
           "type": "boolean",
-          "description": "open pr as draft"
+          "description": "open pr as draft or toggle draft state on pr_update"
         },
         "fill": {
           "type": "boolean",
@@ -927,6 +930,14 @@
             "type": "string"
           },
           "description": "labels"
+        },
+        "state": {
+          "enum": [
+            "open",
+            "closed"
+          ],
+          "type": "string",
+          "description": "pr state"
         },
         "query": {
           "type": "string",

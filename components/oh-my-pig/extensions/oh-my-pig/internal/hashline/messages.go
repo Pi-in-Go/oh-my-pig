@@ -88,11 +88,18 @@ func AnchoredContextLines(anchorLines []uint32, lineCount int) []uint32 {
 // upstream: crates/edit/src/modes/hashline/messages.rs:66
 func FormatAnchoredContext(anchorLines []uint32, fileLines []string) []string {
 	displayLines := AnchoredContextLines(anchorLines, len(fileLines))
+	return FormatContextRows(displayLines, anchorLines, fileLines)
+}
+
+// FormatContextRows renders numbered LINE:TEXT rows for displayLines, *-marking marked lines,
+// with ... between non-adjacent runs.
+// upstream: crates/edit/src/modes/hashline/messages.rs:76
+func FormatContextRows(displayLines, marked []uint32, fileLines []string) []string {
 	if len(displayLines) == 0 {
 		return nil
 	}
-	anchorSet := make(map[uint32]struct{}, len(anchorLines))
-	for _, a := range anchorLines {
+	anchorSet := make(map[uint32]struct{}, len(marked))
+	for _, a := range marked {
 		anchorSet[a] = struct{}{}
 	}
 	var rows []string
@@ -270,8 +277,8 @@ func RepeatedSnapshotRowMessage(line uint32) string {
 // upstream: crates/edit/src/modes/hashline/messages.rs:254
 func LiteralOpRowWarning(line uint32, text string) string {
 	return fmt.Sprintf(
-		"line %d: body row `%s%s` is itself a valid hunk header, so it was inserted into the file as literal text rather than executed. Ops are never `%s`-prefixed — drop the `%s` to run it, and re-issue if this line landed in the file by mistake.",
-		line, HLPayloadReplace, text, HLPayloadReplace, HLPayloadReplace,
+		"line %d: body row `%s%s` is itself a valid hunk header, so it was inserted into the file as literal text rather than executed. Ops are never `%s`-prefixed; if you meant to write an operation, write your own rather than one copied from file or page text.",
+		line, HLPayloadReplace, text, HLPayloadReplace,
 	)
 }
 

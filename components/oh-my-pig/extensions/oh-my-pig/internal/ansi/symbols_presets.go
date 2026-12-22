@@ -81,6 +81,25 @@ type symbolSet struct {
 	radioSelected     string
 	radioUnselected   string
 
+	// Added at omp v19.8.8 (packages/tui/src/theme/data/symbols.json): the commit
+	// chip, the /debug menu icons, the queued compaction mark, a shell draft's
+	// language icons and the rich Markdown block marks.
+	iconCommit    string
+	iconFlame     string
+	iconRam       string
+	iconList      string
+	iconTerminal  string
+	contextShrink string
+	langShell     string
+	langPython    string
+	mdCalloutBar  string
+	mdNote        string
+	mdTip         string
+	mdImportant   string
+	mdWarning     string
+	mdCaution     string
+	mdInsight     string
+	mdFold        string
 	// Formatting & markdown
 	formatBullet       string
 	formatDash         string
@@ -98,6 +117,7 @@ type symbolSet struct {
 	iconPlan          string
 	iconPrewalk       string
 	iconGoal          string
+	iconPrecise       string
 	iconPause         string
 	iconLoop          string
 	iconFolder        string
@@ -155,7 +175,23 @@ type symbolSet struct {
 }
 
 var unicodeSymbolSet = symbolSet{
-	preset: "unicode",
+	iconCommit:    "○",
+	iconFlame:     "🔥",
+	iconRam:       "▦",
+	iconList:      "☰",
+	iconTerminal:  ">_",
+	contextShrink: "⇲",
+	langShell:     "💻",
+	langPython:    "🐍",
+	mdCalloutBar:  "┃",
+	mdNote:        "ⓘ",
+	mdTip:         "💡",
+	mdImportant:   "❢",
+	mdWarning:     "⚠",
+	mdCaution:     "🛑",
+	mdInsight:     "★",
+	mdFold:        "▾",
+	preset:        "unicode",
 
 	statusSuccess:  "✓",
 	statusError:    "✘",
@@ -238,6 +274,7 @@ var unicodeSymbolSet = symbolSet{
 	iconPlan:          "🗺️",
 	iconPrewalk:       "🏃",
 	iconGoal:          "🎯",
+	iconPrecise:       "⌖",
 	iconPause:         "⏸️",
 	iconLoop:          "↻",
 	iconFolder:        "📁",
@@ -293,7 +330,23 @@ var unicodeSymbolSet = symbolSet{
 }
 
 var nerdSymbolSet = symbolSet{
-	preset: "nerd",
+	iconCommit:    "\uf417",
+	iconFlame:     "\uf06d",
+	iconRam:       "\uefc5",
+	iconList:      "\uf03a",
+	iconTerminal:  "\uf120",
+	contextShrink: "\U000f0615",
+	langShell:     "\ue795",
+	langPython:    "\ue606",
+	mdCalloutBar:  "┃",
+	mdNote:        "\uf05a",
+	mdTip:         "\uf0eb",
+	mdImportant:   "\uf06a",
+	mdWarning:     "\uf071",
+	mdCaution:     "\uf28d",
+	mdInsight:     "\uf005",
+	mdFold:        "▾",
+	preset:        "nerd",
 
 	statusSuccess:  "\uf00c",
 	statusError:    "\uf00d",
@@ -376,6 +429,7 @@ var nerdSymbolSet = symbolSet{
 	iconPlan:          "\uf2d2",
 	iconPrewalk:       "\uf29d",
 	iconGoal:          "\uf140",
+	iconPrecise:       "\uf05b",
 	iconPause:         "\uf04c",
 	iconLoop:          "\uf021",
 	iconFolder:        "\uf115",
@@ -431,7 +485,23 @@ var nerdSymbolSet = symbolSet{
 }
 
 var asciiSymbolSet = symbolSet{
-	preset: "ascii",
+	iconCommit:    "[C]",
+	iconFlame:     "",
+	iconRam:       "",
+	iconList:      "",
+	iconTerminal:  "",
+	contextShrink: "<",
+	langShell:     "sh",
+	langPython:    "py",
+	mdCalloutBar:  "|",
+	mdNote:        "(i)",
+	mdTip:         "(*)",
+	mdImportant:   "(!)",
+	mdWarning:     "/!\\",
+	mdCaution:     "(x)",
+	mdInsight:     "*",
+	mdFold:        "v",
+	preset:        "ascii",
 
 	statusSuccess:  "[+]",
 	statusError:    "[-]",
@@ -514,6 +584,7 @@ var asciiSymbolSet = symbolSet{
 	iconPlan:          "",
 	iconPrewalk:       "",
 	iconGoal:          "",
+	iconPrecise:       "",
 	iconPause:         "||",
 	iconLoop:          "loop",
 	iconFolder:        "[D]",

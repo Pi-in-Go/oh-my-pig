@@ -821,6 +821,11 @@ func (m *manager) handlePlanCommand(ctx sdk.Context, args string) error {
 		notifyWarn(ctx, "Exit goal mode first.")
 		return nil
 	}
+	if st.preciseEnabled {
+		m.mu.Unlock()
+		notifyWarn(ctx, "Exit precise mode first.")
+		return nil
+	}
 	wasEnabled := st.planEnabled
 	wasPaused := st.planPaused
 	planFile := st.planFilePath
@@ -1031,7 +1036,7 @@ func (m *manager) maybeEnterPlanDefaultOnStartup(ctx sdk.Context, sid string) {
 	}
 	m.mu.Lock()
 	st := m.stateLocked(sid)
-	hasActiveOrPausedMode := st.planEnabled || st.planPaused || st.planHasEntered || st.goalState != nil || st.loopEnabled
+	hasActiveOrPausedMode := st.planEnabled || st.planPaused || st.planHasEntered || st.goalState != nil || st.loopEnabled || st.preciseEnabled
 	m.mu.Unlock()
 	if hasActiveOrPausedMode {
 		return

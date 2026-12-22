@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/settings"
 	"math"
 	"os"
 	"path/filepath"
@@ -796,11 +797,101 @@ func RawChildThinkingLevel(agentLevel, effortOverride, modelSuffix string) strin
 	}
 }
 
+// ParentThinkingLevel reads the spawning session's effective thinking level.
+// Tests replace it.
+var ParentThinkingLevel = func(ctx sdk.Context) string {
+	var zero sdk.Context
+	if ctx == zero {
+		return ""
+	}
+	level, err := ctx.GetThinkingLevel()
+	if err != nil {
+		return ""
+	}
+	return normalizeThinkingLevel(level)
+}
+
+// CapEffortAtParentEnabled reads `task.capEffortAtParent` (default on) for the
+// spawning session. Tests replace it.
+var CapEffortAtParentEnabled = func(ctx sdk.Context) bool {
+	var zero sdk.Context
+	if ctx == zero {
+		return true
+	}
+	st := settings.StoreFor(ctx)
+	if st == nil {
+		return true
+	}
+	return st.Bool("task.capEffortAtParent")
+}
+
+// ownAbortReason names the cause of a turn that ended aborted without anyone
+// here asking for it (no caller signal, timer or budget stop): the assistant
+// message's own error, else an unknown cause. It is never "Cancelled by
+// caller", which would blame a caller that did nothing.
+//
+// upstream: packages/coding-agent/src/task/executor.ts (resolveAbortReasonText, 52d9707ad2)
+func ownAbortReason(lastErrorMsg string) string {
+	if msg := strings.TrimSpace(lastErrorMsg); msg != "" {
+		return msg
+	}
+	return "Aborted with no reported cause"
+}
+
+// minimumSupportedEffort is the lowest effort modelObj supports, or "" when
+// the model declares no limits.
+func minimumSupportedEffort(modelObj map[string]any) string {
+	if modelObj == nil {
+		return ""
+	}
+	if _, ok := modelObj["thinkingLevelMap"].(map[string]any); !ok {
+		return ""
+	}
+	for _, level := range thinkingEffortOrder {
+		if modelMapSupportsEffort(modelObj, level) {
+			return level
+		}
+	}
+	return ""
+}
+
+// capEffortCeilingAtParent caps ceiling at parent, the spawning session's
+// effective effort, so a subagent never thinks harder than the agent that
+// spawned it. On a model whose lowest effort is above parent the cap is that
+// floor: unlike a `task.maxEffort` breach, the child runs as low as its model
+// allows.
+// upstream: packages/coding-agent/src/thinking/levels.ts capEffortCeilingAtParent
+func capEffortCeilingAtParent(modelObj map[string]any, ceiling, parent string) string {
+	limit := parent
+	if floor := minimumSupportedEffort(modelObj); floor != "" && thinkingEffortRank(floor) > thinkingEffortRank(parent) {
+		limit = floor
+	}
+	own := normalizeThinkingLevel(ceiling)
+	if r := thinkingEffortRank(own); r >= 0 && r < thinkingEffortRank(limit) {
+		return own
+	}
+	return limit
+}
+
 // resolveChildThinkingWithAuto resolves the concrete thinking level for a
 // subagent spawn or revive, invoking ClassifyAutoThinking when the effective
 // selector is `"auto"` and falling back to ResolveChildThinkingLevel (`"high"`).
+//
+// With `task.capEffortAtParent` (default on) the parent's thinking level caps
+// the child's: a parent thinking `off` spawns its subagents with thinking off,
+// and any other level caps the child's own level, `effort` hints and the
+// `task.maxEffort` ceiling (task/executor.ts v19.8.8).
 func resolveChildThinkingWithAuto(goCtx context.Context, sdkCtx sdk.Context, modelObj map[string]any, req RunRequest, modelThinkSuffix string) string {
 	maxEff := ResolveMaxEffortForModel(Config{MaxEffort: req.MaxEffort, MaxEffortByModel: req.MaxEffortByModel}, modelObj)
+	if CapEffortAtParentEnabled(sdkCtx) {
+		parent := ParentThinkingLevel(sdkCtx)
+		if parent == "off" {
+			return "off"
+		}
+		if thinkingEffortRank(parent) >= 0 {
+			maxEff = capEffortCeilingAtParent(modelObj, maxEff, parent)
+		}
+	}
 	if RawChildThinkingLevel(req.Agent.ThinkingLevel, req.Effort, modelThinkSuffix) == "auto" {
 		var zero sdk.Context
 		if ClassifyAutoThinking != nil && sdkCtx != zero {
@@ -995,6 +1086,8 @@ func RunSubagent(ctx context.Context, reg *Registry, req RunRequest) SingleResul
 	// (`task/executor.ts:4832-4835`: `toolNames === undefined || toolNames.includes("write")`).
 	childDepth := req.TaskDepth + 1
 	toolsList, excludeList := ResolveChildToolNames(req.Agent, childDepth, req.MaxDepth, structured)
+	mcpScope, knownMcpServers := childMcpScope(req, reg)
+	excludeList = append(excludeList, mcpScope.ExcludePatterns(knownMcpServers)...)
 	effectiveIRC := req.IRCEnabled && (toolsList == nil || slices.Contains(toolsList, "write"))
 	reqForPrompt := req
 	reqForPrompt.IRCEnabled = effectiveIRC
@@ -1184,7 +1277,9 @@ func RunSubagent(ctx context.Context, reg *Registry, req RunRequest) SingleResul
 	// handlers reliably observe IsSubagent(ctx), ParentSession(ctx), recursion
 	// depth, spawn policy, and the parent's local:// root.
 	if reg != nil && session.SessionID != "" {
-		reg.RegisterChildSession(session.SessionID, buildChildSessionMeta(req, childDepth, parentID, toolsList))
+		childMeta := buildChildSessionMeta(req, childDepth, parentID, toolsList)
+		childMeta.Mcp = mcpScope
+		reg.RegisterChildSession(session.SessionID, childMeta)
 	}
 	// `session_start` before the first Prompt (sdk/child_session.go:560).
 	if err := session.BindExtensions(); err != nil {
@@ -1513,10 +1608,28 @@ func RunSubagent(ctx context.Context, reg *Registry, req RunRequest) SingleResul
 				shouldEmit = true
 			}
 
+		case "message_start":
+			if msg, _ := event["message"].(map[string]any); msg != nil {
+				if yieldTerminal && len(req.WorkPoolItems) == 0 && SupersedesYield(msg) {
+					yieldTerminal = false
+					yieldItems = nil
+					if progress.ExtractedToolData != nil {
+						delete(progress.ExtractedToolData, "yield")
+					}
+				}
+			}
+
 		case "message_end":
 			msg, _ := event["message"].(map[string]any)
 			if msg != nil {
 				transcriptMsgs = append(transcriptMsgs, msg)
+				if yieldTerminal && len(req.WorkPoolItems) == 0 && SupersedesYield(msg) {
+					yieldTerminal = false
+					yieldItems = nil
+					if progress.ExtractedToolData != nil {
+						delete(progress.ExtractedToolData, "yield")
+					}
+				}
 				role, _ := msg["role"].(string)
 				if role == "assistant" {
 					progress.Streaming = nil
@@ -1801,11 +1914,7 @@ func RunSubagent(ctx context.Context, reg *Registry, req RunRequest) SingleResul
 	} else if lastStopReason == "aborted" && !yieldTerminal {
 		aborted = true
 		exitCode = 1
-		if lastErrorMsg != "" {
-			abortReason = lastErrorMsg
-		} else {
-			abortReason = "Aborted"
-		}
+		abortReason = ownAbortReason(lastErrorMsg)
 		errMsg = abortReason
 	}
 	var rawOutput string
@@ -2290,6 +2399,13 @@ func truncateTailOutput(s string, maxBytes, maxLines int) (string, bool) {
 	return out, true
 }
 
+// FilterHoldingJobs returns running background jobs for sessionID that hold the
+// run open (excluding passive observe-only jobs with `HoldsRun() == false`).
+// upstream: packages/coding-agent/src/task/executor.ts (#22457)
+func FilterHoldingJobs(sessionID string) []jobs.Job {
+	return jobs.HoldingJobs(sessionID)
+}
+
 // makeMonitoredWakeHandler builds the OnWake callback for an idle keep-alive
 // child session. A wake turn runs through the same monitoring path as the first
 // turn: acquires the runtime semaphore, subscribes to session events, enforces
@@ -2683,10 +2799,7 @@ func makeMonitoredWakeHandler(reg *Registry, ref *AgentRef, req RunRequest, stru
 			} else if lastStopReason == "aborted" {
 				aborted = true
 				exitCode = 1
-				abortReason = lastErrorMsg
-				if abortReason == "" {
-					abortReason = "Aborted"
-				}
+				abortReason = ownAbortReason(lastErrorMsg)
 				errMsg = abortReason
 			}
 			durMs := time.Since(turnStart).Milliseconds()
@@ -2837,6 +2950,8 @@ func makeReviveHandler(reg *Registry, ref *AgentRef, req RunRequest, structured 
 
 		childDepth := req.TaskDepth + 1
 		toolsList, excludeList := ResolveChildToolNames(req.Agent, childDepth, req.MaxDepth, structured)
+		mcpScope, knownMcpServers := childMcpScope(req, reg)
+		excludeList = append(excludeList, mcpScope.ExcludePatterns(knownMcpServers)...)
 		effectiveIRC := req.IRCEnabled && (toolsList == nil || slices.Contains(toolsList, "write"))
 		reqForPrompt := req
 		reqForPrompt.IRCEnabled = effectiveIRC
@@ -2927,7 +3042,9 @@ func makeReviveHandler(reg *Registry, ref *AgentRef, req RunRequest, structured 
 			parentID = MainAgentID
 		}
 		if reg != nil && session.SessionID != "" {
-			reg.RegisterChildSession(session.SessionID, buildChildSessionMeta(req, childDepth, parentID, toolsList))
+			childMeta := buildChildSessionMeta(req, childDepth, parentID, toolsList)
+			childMeta.Mcp = mcpScope
+			reg.RegisterChildSession(session.SessionID, childMeta)
 		}
 		if err := session.BindExtensions(); err != nil {
 			session.Dispose()

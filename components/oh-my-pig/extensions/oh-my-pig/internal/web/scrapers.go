@@ -161,6 +161,8 @@ func runSiteScrapers(ctx context.Context, client *http.Client, rawURL string) *s
 	switch {
 	case host == "github.com":
 		return scrapeGitHub(ctx, client, u)
+	case host == gitlabHost:
+		return scrapeGitLab(ctx, client, u)
 	case host == "www.npmjs.com" || host == "npmjs.com":
 		return scrapeNpm(ctx, client, u)
 	case host == "pypi.org" || host == "www.pypi.org":
@@ -253,6 +255,33 @@ func scrapeGitHub(ctx context.Context, client *http.Client, u *url.URL) *scraper
 			contentType: "text/plain",
 			method:      "github-raw",
 			notes:       []string{"Fetched raw: " + rawURL},
+		}
+	}
+
+	// /owner/repo/pull/7.diff and /owner/repo/pull/7.patch are the pull's diff
+	// and patch, as the GitHub API renders them (so private repositories read
+	// with the token); `7.diff` on an issue is no page this handler knows.
+	// upstream: crates/web/src/sites/github.rs (pull_diff)
+	if len(parts) == 4 && parts[2] == "pull" {
+		if dot := strings.LastIndexByte(parts[3], '.'); dot > 0 && digitsOnlyRe.MatchString(parts[3][:dot]) {
+			accept := map[string]string{"diff": "application/vnd.github.diff", "patch": "application/vnd.github.patch"}[parts[3][dot+1:]]
+			if accept == "" {
+				return nil
+			}
+			headers := githubHeaders()
+			headers["Accept"] = accept
+			apiURL := fmt.Sprintf("%s/repos/%s/%s/pulls/%s", githubAPIBase, owner, repo, parts[3][:dot])
+			body, ok := scraperGet(ctx, client, apiURL, fetchDefaultTimeout, headers)
+			if !ok {
+				return nil
+			}
+			return &scraperResult{
+				content:     body,
+				finalURL:    u.String(),
+				contentType: "text/plain",
+				method:      "github-pr-diff",
+				notes:       []string{"Fetched via GitHub API"},
+			}
 		}
 	}
 

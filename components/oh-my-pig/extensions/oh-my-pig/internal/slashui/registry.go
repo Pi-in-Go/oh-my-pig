@@ -56,6 +56,7 @@ var ompSpecs = []commandSpec{
 	{name: "plan", icon: "🗺", desc: "Toggle plan mode (agent plans before executing)"},
 	{name: "plan-review", icon: "🗺", desc: "Re-open the plan review for the latest plan (plan mode only)"},
 	{name: "vibe", icon: "∿", desc: "Toggle vibe mode (direct persistent fast/good worker sessions; read-only toolset)"},
+	{name: "precise", icon: "⌖", desc: "Toggle precise mode (auto-continues when Jev detects cut corners)"},
 	{name: "guided-goal", icon: "🧭", desc: "Have the agent interview you in chat, then set up goal mode"},
 	{name: "loop", icon: "↻", desc: "Toggle loop mode. While enabled, the next prompt you send re-submits after every yield."},
 	{name: "queue", icon: "📥", desc: "Queue a message for after the agent yields"},
@@ -114,6 +115,8 @@ var ompSpecs = []commandSpec{
 	{name: "fresh", icon: "↻", desc: "Reset provider stream state without changing the local transcript"},
 	{name: "clear", icon: "🧹", desc: "Clear the conversation context in place, keeping the session"},
 	{name: "delete", icon: "🗑", desc: "Delete the current session and start a new one"},
+	// `/reload` is the host's built-in; internal/modes registers the alias.
+	{name: "reload", icon: "↻", aliases: []string{"refresh"}, desc: "Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP)"},
 	{name: "shake", icon: "📳", desc: "Drop heavy content from context (tool results, large blocks)"},
 	{name: "handoff", icon: "➦", desc: "Compact in the background with a handoff summary (alias for /compact handoff)"},
 	{name: "pin", icon: "📌", desc: "Pin or unpin a session at the top of the resume list"},
@@ -137,7 +140,8 @@ var ompSpecs = []commandSpec{
 	// BUILTIN_MARKETPLACE_SLASH_COMMANDS (builtin-marketplace.ts):
 	{name: "marketplace", icon: "🛒", desc: "Manage marketplace plugin sources and installed plugins"},
 	{name: "plugins", icon: "📦", aliases: []string{"plugin"}, desc: "View and manage installed plugins"},
-	{name: "reload-plugins", icon: "↻", desc: "Reload plugin skills, commands, agents, and MCP"},
+	// Pre-19.8 name of /reload, still registered by internal/modes.
+	{name: "reload-plugins", icon: "↻", desc: "Reload skills, commands and tools (old name; /reload reloads everything)"},
 
 	// BUILTIN_SKILLS_SLASH_COMMANDS (builtin-skills.ts):
 	{name: "skills", icon: "✦", desc: "Search, install, and update registry skills; review learned skills"},

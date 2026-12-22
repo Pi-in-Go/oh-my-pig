@@ -26,7 +26,8 @@ type ActiveRepoContext struct {
 	RelativeRepoRoot string
 }
 
-// DefaultEnvironmentInfo returns platform/release and CPU architecture in omp's Node/Bun format.
+// DefaultEnvironmentInfo returns platform/release and CPU architecture in omp's Node/Bun
+// format, and on Linux the cgroup limits a container enforces below the host's resources.
 // upstream: packages/coding-agent/src/system-prompt.ts:252-257
 func DefaultEnvironmentInfo() []EnvEntry {
 	platform := nodePlatform(runtime.GOOS)
@@ -35,10 +36,10 @@ func DefaultEnvironmentInfo() []EnvEntry {
 	if release != "" {
 		osVal = platform + " " + release
 	}
-	return []EnvEntry{
+	return append([]EnvEntry{
 		{Label: "OS", Value: osVal},
 		{Label: "Arch", Value: nodeArch(runtime.GOARCH)},
-	}
+	}, resourceLimitEntries()...)
 }
 
 func nodePlatform(goos string) string {

@@ -33,18 +33,22 @@ type InterceptionResult struct {
 }
 
 const (
-	// Exact upstream pattern strings (exec/settings.ts:29-110) used to recognize
+	// Exact upstream pattern strings (exec/settings.ts) used to recognize
 	// default rules even when supplied via settings (`bashInterceptor.patterns`).
+	// A rule is recognized by its normalized text (normalizeInterceptorPattern),
+	// so the spelling `\"` that older schema defaults used for `"` matches too.
 	defaultPatternCatRead     = `^\s*(?:(?:head|tail|less|more)\s+|cat\s+(?!\s|(?:[02-9]>{1,2}\|?\s*[^\s>|]\S*\s+)*(?:<<|1?>(?!&)|&>)))`
 	defaultPatternEchoWrite   = `^\s*(?:(?:echo|printf)\s+|cat\s*<<|cat(?=\s+(?:\d+|&)?>)\s+)(?:(?:\\[\s\S]|\$\((?:[^()"'` + "`" + `]|"[^"]*"|'[^']*'|` + "`" + `[^` + "`" + `]*` + "`" + `|\([^()]*\))*\)|\$\{[^{}]*\}|` + "`" + `[^` + "`" + `]*` + "`" + `|\$(?!\((?:[^()"'` + "`" + `]|"[^"]*"|'[^']*'|` + "`" + `[^` + "`" + `]*` + "`" + `|\([^()]*\))*\)|\{[^{}]*\})|` + "`" + `(?![^` + "`" + `]*` + "`" + `)|[^"'>;&|\n\\$` + "`" + `]|(?<=[<>])&|(?<![<>])&(?=>)|(?<=(?:^|\s)[02-9])>{1,2}\|?|"[^"]*"|'[^']*')|(?<!\||>|(?:^|\s)[02-9])>{1,2}\|?\s*(?:"/dev/(?:null|tty|stdout|stderr)"|'/dev/(?:null|tty|stdout|stderr)'|/dev/(?:null|tty|stdout|stderr))(?=[\s;&|]|$))*(?<!\||>|(?:^|\s)[02-9])>{1,2}\|?\s*(?!(?:"/dev/(?:null|tty|stdout|stderr)"|'/dev/(?:null|tty|stdout|stderr)'|/dev/(?:null|tty|stdout|stderr))(?:[\s;&|]|$))[$\w./~"'` + "-" + `]`
 	defaultPatternNohupBg     = `^\s*nohup\s+|(?<!&)\&\s*$`
 	defaultPatternDevService  = `^\s*(?:(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?(?:dev|start)(?:\s|$)|(?:vite|next\s+dev|nuxt\s+dev|nodemon|lldb|gdb|tail\s+-f)(?:\s|$)|docker\s+compose\s+up(?!.*(?:\s-d(?:\s|$)|--detach))(?:\s|$))`
 	defaultPatternWatchMode   = `^\s*(?:(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?\S+|cargo\s+watch|watchexec|pytest|vitest|jest|tsc)(?:.|\n)*(?:--watch|-w)(?:\s|$)`
-	defaultPatternPerlInPlace = `^[ \t]*perl[ \t]+(?:-(?=[^ \t\r\n-])(?:[0-7acfglnpSstTuUwWX]|d(?!t?[:=])|V(?!:))*(?:[eEImM](?:(?:[^ \t\r\n;|&<>()'\"\\]|\\[^\n]|'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\")+|[ \t]+(?!#)(?:[^ \t\r\n;|&<>()'\"\\]|\\[^\n]|'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\")+)|(?:[CDFx]|dt?[:=]|V:)(?:(?:[^ \t\r\n;|&<>()'\"\\]|\\[^\n]|'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\")+)?)?[ \t]+)*-(?:[0-7acfglnpSstTuUwWX]|d(?!t?[:=])|V(?!:))*i`
+	defaultPatternPerlInPlace = `^[ \t]*perl[ \t]+(?:-(?=[^ \t\r\n-])(?:[0-7acfglnpSstTuUwWX]|d(?!t?[:=])|V(?!:))*(?:[eEImM](?:(?:[^ \t\r\n;|&<>()'"\\]|\\[^\n]|'[^']*'|"(?:[^"\\]|\\[\s\S])*")+|[ \t]+(?!#)(?:[^ \t\r\n;|&<>()'"\\]|\\[^\n]|'[^']*'|"(?:[^"\\]|\\[\s\S])*")+)|(?:[CDFx]|dt?[:=]|V:)(?:(?:[^ \t\r\n;|&<>()'"\\]|\\[^\n]|'[^']*'|"(?:[^"\\]|\\[\s\S])*")+)?)?[ \t]+)*-(?:[0-7acfglnpSstTuUwWX]|d(?!t?[:=])|V(?!:))*i`
 )
 
-// DefaultInterceptorRules mirrors all 10 rules of omp's
-// DEFAULT_BASH_INTERCEPTOR_RULES (`exec/settings.ts:29-110`).
+// DefaultInterceptorRules mirrors the 9 rules of omp v19.8.8's
+// DEFAULT_BASH_INTERCEPTOR_RULES (`exec/settings.ts`). v19.8.8 dropped the
+// `nohup`/trailing `&` rule: `cmd &` is how a call hands the foreground back.
+// A user rule with that pattern is still matched exactly (defaultPatternNohupBg).
 // Rules whose JS regex uses lookaround are backed by exact Go matchers whose
 // language matches omp's JS regular expressions verbatim.
 var DefaultInterceptorRules = []InterceptorRule{
@@ -70,7 +74,7 @@ var DefaultInterceptorRules = []InterceptorRule{
 		Message: "Use the `edit` tool instead of sed -i. It provides diff preview and fuzzy matching.",
 	},
 	{
-		Pattern: `^\s*perl\s+.*-[pn]?i`,
+		Pattern: defaultPatternPerlInPlace,
 		Tool:    "edit",
 		Message: "Use the `edit` tool instead of perl -i. It provides diff preview and fuzzy matching.",
 		matcher: matchesPerlInPlaceRule,
@@ -85,12 +89,6 @@ var DefaultInterceptorRules = []InterceptorRule{
 		Tool:    "write",
 		Message: "Use the `write` tool instead of echo/cat redirection. It handles encoding and provides confirmation. `write` replaces the whole file; to append to an existing file, use `edit` to insert after its last line.",
 		matcher: matchesEchoCatWriteRule,
-	},
-	{
-		Pattern: defaultPatternNohupBg,
-		Tool:    "bash",
-		Message: "Use `bash` with `name` instead of nohup or background shell syntax so the service stays observable and managed.",
-		matcher: matchesNohupOrBackgroundRule,
 	},
 	{
 		Pattern: defaultPatternDevService,
@@ -122,11 +120,39 @@ var (
 	interceptorWarnedBy = map[string]map[string]bool{}
 )
 
+// normalizeInterceptorPattern rewrites `\"` to `"` outside an escaped
+// backslash. The two spell the same regex, and omp's schema default has used
+// both for the perl rule: v19.6.0 wrote `\"`, v19.8.8 writes `"`. Comparing the
+// raw text made the newer spelling fall through to RE2, which cannot compile
+// the rule's lookahead, so the rule was dropped and a denied `perl -pi -e`
+// became a prompt.
+func normalizeInterceptorPattern(pattern string) string {
+	if !strings.Contains(pattern, `\"`) {
+		return pattern
+	}
+	var b strings.Builder
+	b.Grow(len(pattern))
+	for i := 0; i < len(pattern); i++ {
+		if pattern[i] == '\\' && i+1 < len(pattern) {
+			if pattern[i+1] == '"' {
+				b.WriteByte('"')
+			} else {
+				b.WriteByte(pattern[i])
+				b.WriteByte(pattern[i+1])
+			}
+			i++
+			continue
+		}
+		b.WriteByte(pattern[i])
+	}
+	return b.String()
+}
+
 func builtinMatcherForPattern(pattern, flags string) func(string) bool {
 	if flags != "" {
 		return nil
 	}
-	switch pattern {
+	switch normalizeInterceptorPattern(pattern) {
 	case defaultPatternCatRead:
 		return matchesCatReadRule
 	case defaultPatternEchoWrite:
@@ -186,36 +212,191 @@ func isSpaceByte(ch byte) bool {
 	return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\v' || ch == '\f'
 }
 
-var rePerlInPlaceSimple = regexp.MustCompile(`^[ \t]*perl[ \t]+(?:-[^ \t\r\n-]+[ \t]+)*-[0-7acfglnpSstTuUwWX]*i`)
-
+// matchesPerlInPlaceRule implements omp's PERL_IN_PLACE_PATTERN
+// (`exec/settings.ts`) exactly; RE2 cannot compile its lookaheads:
+//
+//	^[ \t]*perl[ \t]+(?:-(?=[^ \t\r\n-])CLUSTER VALUE?[ \t]+)*-CLUSTER i
+//	CLUSTER = (?:[0-7acfglnpSstTuUwWX]|d(?!t?[:=])|V(?!:))*
+//	VALUE   = (?:[eEImM](?:ARG|[ \t]+(?!#)ARG)|(?:[CDFx]|dt?[:=]|V:)(?:ARG)?)
+//	ARG     = (?:[^ \t\r\n;|&<>()'"\\]|\\[^\n]|'[^']*'|"(?:[^"\\]|\\[\s\S])*")+
+//
+// It works on bytes: every class is ASCII, so a multi-byte character is a run
+// of bytes outside the class, which is what the UTF-16 match sees too.
 func matchesPerlInPlaceRule(candidate string) bool {
-	if rePerlInPlaceSimple.MatchString(candidate) {
-		return true
+	s := candidate
+	i := 0
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
 	}
-	if !regexp.MustCompile(`^\s*perl\s+`).MatchString(candidate) {
+	if !strings.HasPrefix(s[i:], "perl") {
 		return false
 	}
-	fields := strings.Fields(candidate)
-	for i := 1; i < len(fields); i++ {
-		f := fields[i]
-		if f == "--" || f == "-" {
-			break
-		}
-		if !strings.HasPrefix(f, "-") {
-			break
-		}
-		flags := f[1:]
-		if strings.HasPrefix(flags, "e") || strings.HasPrefix(flags, "E") || strings.HasPrefix(flags, "I") || strings.HasPrefix(flags, "m") || strings.HasPrefix(flags, "M") {
-			if len(flags) == 1 {
-				i++
-			}
-			continue
-		}
-		if strings.ContainsRune(flags, 'i') {
+	i += len("perl")
+	start := i
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	if i == start {
+		return false
+	}
+	failed := make(map[int]bool)
+	// `[ \t]+` before the switches may give spaces back, but a switch starts
+	// with `-`, which is no space: only the position after the whole run can match.
+	return perlSwitchesMatch(s, i, failed)
+}
+
+// perlSwitchesMatch matches `(?:-(?=...)CLUSTER VALUE?[ \t]+)*-CLUSTER i` at pos.
+func perlSwitchesMatch(s string, pos int, failed map[int]bool) bool {
+	if pos >= len(s) || s[pos] != '-' || failed[pos] {
+		return false
+	}
+	clusterEnds := perlClusterEnds(s, pos+1)
+	// Final switch: `-CLUSTER i`.
+	for _, end := range clusterEnds {
+		if end < len(s) && s[end] == 'i' {
 			return true
 		}
 	}
+	// One more switch group: `-(?=[^ \t\r\n-])CLUSTER VALUE?[ \t]+`, then the rest.
+	if pos+1 < len(s) {
+		switch s[pos+1] {
+		case ' ', '\t', '\r', '\n', '-':
+		default:
+			for _, clusterEnd := range clusterEnds {
+				for _, valueEnd := range perlValueEnds(s, clusterEnd) {
+					next := valueEnd
+					for next < len(s) && (s[next] == ' ' || s[next] == '\t') {
+						next++
+					}
+					if next > valueEnd && perlSwitchesMatch(s, next, failed) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	failed[pos] = true
 	return false
+}
+
+// perlClusterEnds returns every position CLUSTER can end at from pos, pos included.
+func perlClusterEnds(s string, pos int) []int {
+	ends := []int{pos}
+	for pos < len(s) {
+		c := s[pos]
+		switch {
+		case strings.IndexByte("01234567acfglnpSstTuUwWX", c) >= 0:
+		case c == 'd':
+			// d(?!t?[:=])
+			j := pos + 1
+			if j < len(s) && s[j] == 't' {
+				if j+1 < len(s) && (s[j+1] == ':' || s[j+1] == '=') {
+					return ends
+				}
+			}
+			if j < len(s) && (s[j] == ':' || s[j] == '=') {
+				return ends
+			}
+		case c == 'V':
+			if pos+1 < len(s) && s[pos+1] == ':' {
+				return ends
+			}
+		default:
+			return ends
+		}
+		pos++
+		ends = append(ends, pos)
+	}
+	return ends
+}
+
+// perlValueEnds returns every position `VALUE?` can end at from pos, pos included.
+func perlValueEnds(s string, pos int) []int {
+	ends := []int{pos}
+	if pos >= len(s) {
+		return ends
+	}
+	c := s[pos]
+	switch {
+	case strings.IndexByte("eEImM", c) >= 0:
+		// [eEImM](?:ARG|[ \t]+(?!#)ARG)
+		ends = append(ends, perlArgEnds(s, pos+1)...)
+		j := pos + 1
+		for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+			j++
+		}
+		// An ARG cannot start with a space, so the run is consumed whole.
+		if j > pos+1 && j < len(s) && s[j] != '#' {
+			ends = append(ends, perlArgEnds(s, j)...)
+		}
+	case strings.IndexByte("CDFx", c) >= 0:
+		ends = append(ends, pos+1)
+		ends = append(ends, perlArgEnds(s, pos+1)...)
+	case c == 'd':
+		j := pos + 1
+		if j < len(s) && s[j] == 't' {
+			j++
+		}
+		if j < len(s) && (s[j] == ':' || s[j] == '=') {
+			ends = append(ends, j+1)
+			ends = append(ends, perlArgEnds(s, j+1)...)
+		}
+	case c == 'V':
+		if pos+1 < len(s) && s[pos+1] == ':' {
+			ends = append(ends, pos+2)
+			ends = append(ends, perlArgEnds(s, pos+2)...)
+		}
+	}
+	return ends
+}
+
+// perlArgEnds returns the positions after 1, 2, ... atoms of ARG from pos. Each
+// atom is determined by its first byte, so the atoms are unambiguous.
+func perlArgEnds(s string, pos int) []int {
+	var ends []int
+	for pos < len(s) {
+		c := s[pos]
+		switch {
+		case c == '\\':
+			if pos+1 >= len(s) || s[pos+1] == '\n' {
+				return ends
+			}
+			pos += 2
+		case c == '\'':
+			end := strings.IndexByte(s[pos+1:], '\'')
+			if end < 0 {
+				return ends
+			}
+			pos += end + 2
+		case c == '"':
+			j := pos + 1
+			closed := false
+			for j < len(s) {
+				if s[j] == '\\' {
+					if j+1 >= len(s) {
+						break
+					}
+					j += 2
+					continue
+				}
+				if s[j] == '"' {
+					closed = true
+					break
+				}
+				j++
+			}
+			if !closed {
+				return ends
+			}
+			pos = j + 1
+		case strings.IndexByte(" \t\r\n;|&<>()", c) >= 0:
+			return ends
+		default:
+			pos++
+		}
+		ends = append(ends, pos)
+	}
+	return ends
 }
 
 // matchesCatReadRule implements DEFAULT_BASH_INTERCEPTOR_RULES[0] (`exec/settings.ts:38`).

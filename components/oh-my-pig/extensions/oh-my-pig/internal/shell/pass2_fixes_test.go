@@ -649,7 +649,7 @@ func TestPass2_PtyRefusalBeforeDirectOrSpawn(t *testing.T) {
 		"cwd":     dir,
 		"pty":     true,
 	})
-	wantErr := "`ast_edit` is a session tool command and cannot run in a PTY; run it without `pty`."
+	wantErr := "`ast_edit` runs only in the embedded shell and cannot run in a PTY; run it without `pty`."
 	if err == nil || err.Error() != wantErr {
 		t.Fatalf("pure toolcmd pty error = %v, want %q", err, wantErr)
 	}

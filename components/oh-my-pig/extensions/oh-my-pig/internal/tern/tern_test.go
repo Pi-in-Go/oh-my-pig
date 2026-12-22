@@ -32,18 +32,71 @@ func TestDetectTerminalID_Tern(t *testing.T) {
 	}
 }
 
+// upstream: packages/tui/test/terminal-capabilities.test.ts: a known TERM_PROGRAM
+// outranks the markers other emulators leak into its shell.
 func TestDetectTerminalID_TernWithKittyWindowID(t *testing.T) {
-	// Tern panes may export KITTY_WINDOW_ID, so DetectTerminalID reports kitty
-	// (matching omp), while IsTernProgramEnv still identifies Tern.
 	env := mapEnv(map[string]string{
 		"KITTY_WINDOW_ID": "1",
 		"TERM_PROGRAM":    "tern",
 	})
-	if got := DetectTerminalID(env); got != TermKitty {
-		t.Fatalf("DetectTerminalID = %q, want %q", got, TermKitty)
+	if got := DetectTerminalID(env); got != TermTern {
+		t.Fatalf("DetectTerminalID = %q, want %q", got, TermTern)
 	}
 	if !IsTernProgramEnv(env) {
 		t.Fatalf("IsTernProgramEnv = false, want true")
+	}
+	// Kitty's own TERM beside its marker is Kitty, whatever TERM_PROGRAM it inherited.
+	kitty := mapEnv(map[string]string{"KITTY_WINDOW_ID": "1", "TERM": "xterm-kitty", "TERM_PROGRAM": "tern"})
+	if got := DetectTerminalID(kitty); got != TermKitty {
+		t.Fatalf("DetectTerminalID(kitty in a Tern shell) = %q, want %q", got, TermKitty)
+	}
+}
+
+// upstream 1b7951d3bc: a TERM_PROGRAM=tern whose hello went unanswered was
+// inherited by another emulator. It is identified without that name, and the
+// markers beside it stay untrusted, so it gets no Tern profile (OSC 99).
+func TestDetectTerminalID_InheritedTernProgram(t *testing.T) {
+	env := mapEnv(map[string]string{
+		"TERM_PROGRAM":    "tern",
+		"KITTY_WINDOW_ID": "1",
+		"TERM":            "xterm-256color",
+		"COLORTERM":       "truecolor",
+	})
+	got := DetectTerminalIDWith(env, DetectOptions{InheritedProgram: true})
+	if got != TermTrueColor {
+		t.Fatalf("DetectTerminalIDWith(inherited) = %q, want %q", got, TermTrueColor)
+	}
+	if NotifyProtocolFor(got) != NotifyBell {
+		t.Fatalf("inherited Tern program keeps a Tern notify protocol: %q", NotifyProtocolFor(got))
+	}
+	plain := mapEnv(map[string]string{"TERM_PROGRAM": "tern", "TERM": "xterm"})
+	if got := DetectTerminalIDWith(plain, DetectOptions{InheritedProgram: true}); got != TermBase {
+		t.Fatalf("DetectTerminalIDWith(inherited, no markers) = %q, want %q", got, TermBase)
+	}
+}
+
+// The latch the frontend member sets when its hello goes unanswered turns the
+// process-level Tern checks off: no Tern reads this pane.
+func TestProgramInheritedTurnsTernChecksOff(t *testing.T) {
+	t.Setenv("TERM_PROGRAM", "tern")
+	t.Cleanup(func() { SetProgramInherited(false) })
+	SetProgramInherited(false)
+	if !IsTernProgram() {
+		t.Fatal("IsTernProgram = false in a Tern pane")
+	}
+	tc := &TitleController{lookup: osLookupEnv}
+	if !tc.usesNativeTitleLocked() {
+		t.Fatal("native title off in a Tern pane")
+	}
+	SetProgramInherited(true)
+	if IsTernProgram() {
+		t.Fatal("IsTernProgram = true with an inherited TERM_PROGRAM")
+	}
+	if tc.usesNativeTitleLocked() {
+		t.Fatal("native title on with an inherited TERM_PROGRAM")
+	}
+	if !IsTernProgramEnv(osLookupEnv) {
+		t.Fatal("IsTernProgramEnv must keep reading the environment alone")
 	}
 }
 
@@ -217,7 +270,6 @@ func TestParseCardTitleReply(t *testing.T) {
 
 	// upstream: packages/coding-agent/test/title-card.test.ts: "keeps a plain title for %s"
 	plainCases := []string{
-		`<title nf="nf-md-flask" emoji="🧪" code="FLAKIEST">Fix flaky tests</title>`,
 		`<title emoji="🧪" code="FL-KY">Fix flaky tests</title>`,
 		`<title nf="nf-md-not_a_glyph" emoji="flask" code="FLAKY">Fix flaky tests</title>`,
 		`<title emoji="#️⃣" code="HASH">Fix flaky tests</title>`,
@@ -293,7 +345,8 @@ func TestSplitKeepAndParseCardReply(t *testing.T) {
 		"Fix flaky park tests",
 		"Fix BUG: the parser",
 		"🧪 flaky: Fix flaky park tests",
-		"🧪 FLAKIEST: Fix flaky park tests",
+		// v19.8.8: a code has up to 8 characters, so 9 is the first that is none.
+		"🧪 FLAKINESS: Fix flaky park tests",
 	} {
 		if _, ok := SplitCardTitle(plain); ok {
 			t.Errorf("SplitCardTitle(%q) = true, want false", plain)
@@ -319,7 +372,7 @@ func TestSplitKeepAndParseCardReply(t *testing.T) {
 		t.Fatalf("ParseCardReply repair = (%+v, %v)", card, ok)
 	}
 	// upstream: packages/coding-agent/test/title-card.test.ts: "names no card for %s"
-	for _, invalid := range []string{"FLAKY", "🧪", "🧪 FLAKIEST", "Card 🧪 FLAKY"} {
+	for _, invalid := range []string{"FLAKY", "🧪", "🧪 FL-KY", "Card 🧪 FLAKY"} {
 		if _, ok := ParseCardReply(invalid, TitleIconsEmoji, nf); ok {
 			t.Errorf("ParseCardReply(%q) = true, want false", invalid)
 		}
@@ -1021,4 +1074,110 @@ func TestNotifyFallbackTitlesUseOhMyPig(t *testing.T) {
 	if !okAsk || gotAsk.Title != "oh-my-pig" {
 		t.Fatalf("NotifyAsk = (%+v, %v), want title %q", gotAsk, okAsk, "oh-my-pig")
 	}
+}
+
+// upstream: packages/tui/test/driver-io/terminal-input.test.ts:806-824
+func TestTSPBlockerAndTernTSPOptOut(t *testing.T) {
+	cases := []struct {
+		name      string
+		env       map[string]string
+		tmuxTSP   bool
+		wantAllow bool
+		wantBlock string
+	}{
+		{name: "empty", env: nil, wantAllow: true},
+		{name: "PI_TUI_NATIVE=0", env: map[string]string{"PI_TUI_NATIVE": "0"}, wantAllow: false, wantBlock: "PI_TUI_NATIVE=0"},
+		{name: "tern with TERN_TSP=0", env: map[string]string{"TERM_PROGRAM": "tern", "TERN_TSP": "0"}, wantAllow: false, wantBlock: "TERN_TSP=0"},
+		{name: "TERN_TSP=0 beats PI_TUI_NATIVE=1", env: map[string]string{"TERN_TSP": "0", "PI_TUI_NATIVE": "1"}, wantAllow: false, wantBlock: "TERN_TSP=0"},
+		{name: "TERN_TSP=1 allowed", env: map[string]string{"TERN_TSP": "1"}, wantAllow: true},
+		{name: "screen STY blocked", env: map[string]string{"STY": "1.pts"}, wantAllow: false},
+		{name: "zellij with PI_TUI_NATIVE=1", env: map[string]string{"ZELLIJ": "0", "PI_TUI_NATIVE": "1"}, wantAllow: true},
+		{name: "devenv reload blocked", env: map[string]string{"DEVENV_RELOAD_FILE": "/tmp/r"}, wantAllow: false},
+		{name: "tern pane ignores inherited screen TERM", env: map[string]string{"TERM_PROGRAM": "tern", "TERM": "screen-256color"}, wantAllow: true},
+		{name: "tern pane blocked by HERDR_ENV", env: map[string]string{"TERM_PROGRAM": "tern", "HERDR_ENV": "1"}, wantAllow: false},
+		{name: "tmux without @tern-tsp", env: map[string]string{"TMUX": "/tmp/tmux-1000/default,1,0", "PI_TUI_NATIVE": "1"}, tmuxTSP: false, wantAllow: false},
+		{name: "tmux with @tern-tsp", env: map[string]string{"TMUX": "/tmp/tmux-1000/default,1,0"}, tmuxTSP: true, wantAllow: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := mapEnv(tc.env)
+			blocker := TSPBlocker(env, func() bool { return tc.tmuxTSP })
+			if gotAllow := blocker == ""; gotAllow != tc.wantAllow {
+				t.Fatalf("TSPBlocker = %q (allow=%v), want allow=%v", blocker, gotAllow, tc.wantAllow)
+			}
+			if tc.wantBlock != "" && blocker != tc.wantBlock {
+				t.Fatalf("TSPBlocker = %q, want %q", blocker, tc.wantBlock)
+			}
+		})
+	}
+}
+
+func TestTitleControllerTernTSPOptOut(t *testing.T) {
+	// With TERM_PROGRAM=tern and TERN_TSP=0 (even with PI_TUI_NATIVE=1),
+	// TitleController falls back to classic `π > / ⠋ / !` titles and runs spinner.
+	var mu sync.Mutex
+	var titles []string
+	ext := sdk.New("title-tern-tsp-optout")
+	tc := NewTitleController(mapEnv(map[string]string{
+		"TERM_PROGRAM":  "tern",
+		"TERN_TSP":      "0",
+		"PI_TUI_NATIVE": "1",
+	}))
+	tc.goos = "darwin"
+	tc.SetSpinnerInterval(10 * time.Millisecond)
+
+	var captured sdk.Context
+	ext.OnSessionStart(func(ctx sdk.Context, _ map[string]any) (any, error) {
+		captured = ctx
+		tc.Init(ctx)
+		tc.SetSession(ctx, "fix-bug", "/tmp/myproj")
+		return nil, nil
+	})
+
+	h := startHost(t, ext, hostOptions{
+		Mode: "tui",
+		Cwd:  "/tmp/myproj",
+		OnCall: func(method string, args map[string]any) (any, string) {
+			if method == "ui.setTitle" {
+				if title, ok := args["title"].(string); ok {
+					mu.Lock()
+					titles = append(titles, title)
+					mu.Unlock()
+				}
+			}
+			return map[string]any{"ok": true}, ""
+		},
+	})
+	defer tc.Dispose()
+
+	h.emitEvent(sdk.EventSessionStart, map[string]any{})
+
+	if got := tc.CurrentTitle(); got != "π > fix-bug" {
+		t.Fatalf("idle title with TERN_TSP=0 = %q, want %q", got, "π > fix-bug")
+	}
+	tc.SetState(captured, TitleWorking)
+	if !tc.SpinnerRunning() {
+		t.Fatalf("expected classic spinner to run when TERN_TSP=0")
+	}
+	tc.Dispose()
+	mu.Lock()
+	sawClassic := len(titles) > 0
+	mu.Unlock()
+	if !sawClassic {
+		t.Fatalf("expected ui.setTitle calls when TERN_TSP=0")
+	}
+
+	// Sanity check: without TERN_TSP=0, TERM_PROGRAM=tern emits native title without spinner.
+	tcNative := NewTitleController(mapEnv(map[string]string{"TERM_PROGRAM": "tern", "TERN_TSP": "1"}))
+	tcNative.Init(captured)
+	tcNative.SetSession(captured, "fix-bug", "/tmp/myproj")
+	if got := tcNative.CurrentTitle(); got != "fix-bug" {
+		t.Fatalf("native title with TERN_TSP=1 = %q, want %q", got, "fix-bug")
+	}
+	tcNative.SetState(captured, TitleWorking)
+	if tcNative.SpinnerRunning() {
+		t.Fatalf("native Tern title should not start spinner when TERN_TSP=1")
+	}
+	tcNative.Dispose()
 }

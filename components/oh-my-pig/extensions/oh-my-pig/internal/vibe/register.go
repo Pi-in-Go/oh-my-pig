@@ -471,6 +471,9 @@ func (c *controller) handleVibeCommand(ctx sdk.Context, args string) error {
 		case modes.ModeGoal, modes.ModeGoalPaused:
 			ctx.Notify("Exit goal mode first.", "warning")
 			return nil
+		case modes.ModePrecise:
+			ctx.Notify("Exit precise mode first.", "warning")
+			return nil
 		}
 	}
 
@@ -555,7 +558,7 @@ func (c *controller) enterVibeMode(ctx sdk.Context, sid string, persistModeChang
 			},
 		})
 	}
-	ctx.Notify("Vibe mode enabled. You direct fast/good worker sessions; toolset is read + optional parent Todo + vibe tools.", "info")
+	ctx.Notify("Vibe mode enabled.", "info")
 	return nil
 }
 

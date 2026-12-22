@@ -48,6 +48,42 @@ type Job interface {
 // Listener is called once, from its own goroutine, when a job finishes.
 type Listener func(sessionID string, j Job)
 
+// RunHolder is an optional interface a Job may implement to report whether it
+// holds the owning session or subagent run open. Passive (observe-only) jobs
+// return false so they neither block run completion nor supersede a recorded
+// yield when their result arrives.
+// upstream: packages/coding-agent/src/session/async-job-delivery.ts (#22457)
+type RunHolder interface {
+	HoldsRun() bool
+}
+
+// JobHoldsRun reports whether j holds the run open (true by default when j does
+// not implement RunHolder).
+func JobHoldsRun(j Job) bool {
+	if j == nil {
+		return false
+	}
+	if rh, ok := j.(RunHolder); ok {
+		return rh.HoldsRun()
+	}
+	return true
+}
+
+// HoldingJobs returns running jobs in sessionID that hold the run open.
+func HoldingJobs(sessionID string) []Job {
+	all := List(sessionID)
+	var out []Job
+	for _, j := range all {
+		if j == nil {
+			continue
+		}
+		if j.Status() == "running" && JobHoldsRun(j) {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
 var (
 	mu        sync.Mutex
 	bySession = map[string]map[string]Job{}

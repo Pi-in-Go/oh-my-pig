@@ -687,7 +687,7 @@ func Compact(prep Preparation, opts CompactOptions) (Result, error) {
 		baseShape.FrameSize = opts.FrameSize
 	}
 	high := baseShape
-	low := DenseCompanion(high)
+	low := DenseCompanionForTarget(high, opts.Model)
 
 	maxFrames := opts.MaxFrames
 	if maxFrames <= 0 || maxFrames > MaxFramesDefault {

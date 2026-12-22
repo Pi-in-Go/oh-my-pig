@@ -2,7 +2,11 @@ package shell
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +17,7 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 )
 
 func newTestTool(t *testing.T, modify func(*Config)) (*BashTool, string) {
@@ -47,20 +52,50 @@ func newTestTool(t *testing.T, modify func(*Config)) (*BashTool, string) {
 }
 
 func TestBashSchemaOmitsDeprecatedCwd(t *testing.T) {
+	// The schema omits both cwd and async (v19.8.8 removed bash's `async`).
 	s := bashParametersSchema(true)
 	props := s["properties"].(map[string]any)
 	if _, exists := props["cwd"]; exists {
 		t.Fatalf("bash schema must omit deprecated cwd property (removed in omp 19.4.7)")
 	}
-	for _, want := range []string{"command", "timeout", "pty", "async", "notify", "name", "ready"} {
+	if _, exists := props["async"]; exists {
+		t.Fatalf("bash schema must omit async")
+	}
+	for _, want := range []string{"command", "timeout", "pty", "notify", "name", "ready"} {
 		if _, ok := props[want]; !ok {
 			t.Fatalf("bash schema missing expected property %q", want)
 		}
 	}
 }
 
+// startCallsBackgrounded makes every bash call start as a background job at
+// once, for tests that reach the tool through a host and so cannot use
+// runTool's stand-in for the removed `async` parameter.
+func startCallsBackgrounded() (restore func()) {
+	foregroundWindowForTests.Store(-1)
+	return func() { foregroundWindowForTests.Store(0) }
+}
+
 func runTool(t *testing.T, tool *BashTool, params map[string]any) (sdk.ToolResult, error) {
 	t.Helper()
+	// v19.8.8 removed bash's `async` parameter: a call is backgrounded only by
+	// the foreground window. Tests written against the old parameter keep
+	// saying `"async": true`; here it means "start this call as a background
+	// job at once" and never reaches the tool.
+	if bg, _ := params["async"].(bool); bg {
+		trimmed := make(map[string]any, len(params))
+		for k, v := range params {
+			if k != "async" {
+				trimmed[k] = v
+			}
+		}
+		params = trimmed
+		prevEnabled, prevThreshold := tool.cfg.AutoBackgroundEnabled, tool.cfg.AutoBackgroundThreshold
+		tool.cfg.AutoBackgroundEnabled, tool.cfg.AutoBackgroundThreshold = true, -1
+		defer func() {
+			tool.cfg.AutoBackgroundEnabled, tool.cfg.AutoBackgroundThreshold = prevEnabled, prevThreshold
+		}()
+	}
 	res, err := tool.Execute(sdk.Context{}, params)
 	if err != nil {
 		return sdk.ToolResult{}, err
@@ -97,7 +132,7 @@ func TestBashZeroExit(t *testing.T) {
 	if !strings.Contains(res.Content, "hi") {
 		t.Fatalf("expected output to contain hi, got %q", res.Content)
 	}
-	if strings.Contains(res.Content, "Command exited with code") {
+	if strings.Contains(res.Content, "[exit code") {
 		t.Fatalf("expected no exit code notice, got %q", res.Content)
 	}
 }
@@ -125,7 +160,7 @@ func TestBashNonZeroExit(t *testing.T) {
 	if _, ok := details["wallTimeMs"].(float64); !ok {
 		t.Fatalf("expected numeric wallTimeMs, got %T", details["wallTimeMs"])
 	}
-	if !strings.Contains(res.Content, "Command exited with code 3") {
+	if !strings.Contains(res.Content, "[exit code 3]") {
 		t.Fatalf("expected exit code notice, got %q", res.Content)
 	}
 }
@@ -188,7 +223,7 @@ func TestBashTimeoutKillsChildProcess(t *testing.T) {
 	if details["timedOut"] != true {
 		t.Fatalf("expected timedOut=true, got %v", details["timedOut"])
 	}
-	if count := strings.Count(res.Content, "[Command timed out after 2 seconds]"); count != 1 {
+	if count := strings.Count(res.Content, "[timed out after 2s]"); count != 1 {
 		t.Fatalf("expected exactly 1 timeout notice, got %d in %q", count, res.Content)
 	}
 	// Verify child PID was recorded and is no longer alive.
@@ -270,8 +305,8 @@ func TestExecuteCommandCancellation(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error for cancelled command")
 	}
-	if strings.Count(err.Error(), "[Command cancelled]") != 1 {
-		t.Fatalf("expected single [Command cancelled] notice, got %q", err.Error())
+	if strings.Count(err.Error(), "[cancelled]") != 1 {
+		t.Fatalf("expected single [cancelled] notice, got %q", err.Error())
 	}
 	if strings.Contains(err.Error(), "Command aborted") {
 		t.Fatalf("expected no duplicate Command aborted notice, got %q", err.Error())
@@ -413,7 +448,7 @@ func TestBashEmptyOutputExactText(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("expected IsError=true")
 	}
-	wantErr := "(no output)\n\nCommand exited with code 3"
+	wantErr := "(no output)\n\n[exit code 3]"
 	if res.Content != wantErr {
 		t.Fatalf("empty exit 3: got %q, want %q", res.Content, wantErr)
 	}
@@ -421,7 +456,7 @@ func TestBashEmptyOutputExactText(t *testing.T) {
 
 // Exact-text test for defect 3: `sleep 5; echo late` with `timeout: 2` under
 // default auto-backgrounding returns non-error background notice at ~1s, and
-// delivers `[Command timed out after 2 seconds]\nWall time: X.XX seconds` via
+// delivers `[timed out after 2s]\nWall time: X.XX seconds` via
 // omp's `<system-notice>` follow-up when the 2s deadline fires.
 func TestBashTimeoutAutoBackgroundAndFollowUp(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -470,10 +505,7 @@ func TestBashTimeoutAutoBackgroundAndFollowUp(t *testing.T) {
 	if !strings.HasPrefix(jobID, "bg_") {
 		t.Fatalf("expected bg_N jobId, got %v", details)
 	}
-	wantStart := fmt.Sprintf(
-		"Backgrounded as job %s (killed once it has run 2s in total; `timeout: 0` disables the deadline); its output is injected into the conversation as a follow-up the moment it finishes. Do NOT poll for it (no `sleep`, `ps`, `pgrep`, `top`, `pidwait`, log tailing): every poll is a wasted turn. Do other work, or end your reply and wait to be woken.",
-		jobID,
-	)
+	wantStart := fmt.Sprintf("[backgrounded as %s, deadline 2s total; result arrives as follow-up; never poll]", jobID)
 	if res.Content != wantStart {
 		t.Fatalf("background start text mismatch:\ngot:  %q\nwant: %q", res.Content, wantStart)
 	}
@@ -483,13 +515,13 @@ func TestBashTimeoutAutoBackgroundAndFollowUp(t *testing.T) {
 		if d.jobID != jobID {
 			t.Fatalf("delivery jobId=%q, want %q", d.jobID, jobID)
 		}
-		// OutputSink.Dump prepends "[Command timed out after 2 seconds]\n", and
+		// OutputSink.Dump prepends "[timed out after 2s]\n", and
 		// buildCompletedResult joins notices with "" (matching tools/bash.ts:1317).
-		if !strings.HasPrefix(d.text, "[Command timed out after 2 seconds]\n\n\nWall time: ") &&
-			!strings.HasPrefix(d.text, "[Command timed out after 2 seconds]\n\nWall time: ") {
+		if !strings.HasPrefix(d.text, "[timed out after 2s]\n\n\n[took ") &&
+			!strings.HasPrefix(d.text, "[timed out after 2s]\n\n[took ") {
 			t.Fatalf("unexpected timeout delivery text: %q", d.text)
 		}
-		if !strings.HasPrefix(d.msg, fmt.Sprintf("<system-notice>\nBackground job %s has completed.\nResume your work using the result below.\n[Command timed out after 2 seconds]", jobID)) ||
+		if !strings.HasPrefix(d.msg, fmt.Sprintf("<system-notice>\nBackground job %s has completed.\nResume your work using the result below.\n[timed out after 2s]", jobID)) ||
 			!strings.HasSuffix(d.msg, "\n</system-notice>") {
 			t.Fatalf("unexpected follow-up message format: %q", d.msg)
 		}
@@ -608,7 +640,7 @@ func TestBashAsyncJobFinishAndCollect(t *testing.T) {
 	if !strings.HasPrefix(jobID, "bg_") {
 		t.Fatalf("expected bg_N jobId, got %q", jobID)
 	}
-	if !strings.Contains(res.Content, "Backgrounded as job "+jobID) {
+	if !strings.Contains(res.Content, "[backgrounded as "+jobID+",") {
 		t.Fatalf("expected background notice, got %q", res.Content)
 	}
 
@@ -809,15 +841,7 @@ func TestBashServiceModeAndStop(t *testing.T) {
 func TestBashModeValidationAndTimeoutClamping(t *testing.T) {
 	tool, dir := newTestTool(t, nil)
 
-	// Service mode rejects async/timeout when no ready condition is given (v19.1.1).
-	if _, err := runTool(t, tool, map[string]any{
-		"name":    "svc",
-		"command": "echo hi",
-		"cwd":     dir,
-		"async":   true,
-	}); err == nil || !strings.Contains(err.Error(), "`name` starts a long-lived service") {
-		t.Fatalf("expected service+async error, got %v", err)
-	}
+	// Service mode rejects a command timeout when no ready condition is given.
 	if _, err := runTool(t, tool, map[string]any{
 		"name":    "svc",
 		"command": "echo hi",
@@ -835,7 +859,7 @@ func TestBashModeValidationAndTimeoutClamping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(res.Content, "Ignored ready: service-only, and no service name was given.") {
+	if !strings.Contains(res.Content, "[ready ignored: needs name]") {
 		t.Fatalf("expected ignored ready notice, got %q", res.Content)
 	}
 
@@ -848,7 +872,7 @@ func TestBashModeValidationAndTimeoutClamping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(res.Content, "Timeout clamped to 3600s (requested 9999s; allowed range 1-3600s).") {
+	if !strings.Contains(res.Content, "[timeout clamped: 9999s → 3600s]") {
 		t.Fatalf("expected timeout clamp notice, got %q", res.Content)
 	}
 	res, err = runTool(t, tool, map[string]any{
@@ -859,7 +883,7 @@ func TestBashModeValidationAndTimeoutClamping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(res.Content, "Timeout clamped to 1s (requested 0.4s; allowed range 1-3600s).") {
+	if !strings.Contains(res.Content, "[timeout clamped: 0.4s → 1s]") {
 		t.Fatalf("expected fractional timeout clamp notice, got %q", res.Content)
 	}
 
@@ -872,7 +896,7 @@ func TestBashModeValidationAndTimeoutClamping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(res.Content, "pty requested but unavailable in this environment; ran without a terminal") || !strings.Contains(res.Content, "NOT_TTY") {
+	if !strings.Contains(res.Content, "[pty unavailable; ran without]") || !strings.Contains(res.Content, "NOT_TTY") {
 		t.Fatalf("expected pty fallback notice without terminal, got %q", res.Content)
 	}
 }
@@ -950,5 +974,259 @@ func TestBashInterceptor(t *testing.T) {
 	_, err := runTool(t, tool, map[string]any{"command": orig})
 	if err == nil || !strings.Contains(err.Error(), "Use read instead.\n\nOriginal command: "+orig) {
 		t.Fatalf("expected interception error with original command, got %v", err)
+	}
+}
+
+func TestBashAsyncSchemaConditionalAndRuntimeToggle(t *testing.T) {
+	// Default tool definition omits `async` from advertised schema (v19.5.1 parity).
+	tool, dir := newTestTool(t, nil)
+	defaultProps := tool.Definition().Parameters["properties"].(map[string]any)
+	if _, hasAsync := defaultProps["async"]; hasAsync {
+		t.Fatalf("expected default Definition() schema to omit async, got %+v", defaultProps)
+	}
+	// v19.8.8 removed the parameter: a stale `async: true` neither errors nor
+	// backgrounds the call, which runs to its end and returns its output.
+	staleRes, err := tool.Execute(sdk.Context{}, map[string]any{
+		"command": "echo stale-async",
+		"cwd":     dir,
+		"async":   true,
+	})
+	if err != nil {
+		t.Fatalf("stale async parameter was refused: %v", err)
+	}
+	if tr, _ := staleRes.(sdk.ToolResult); !strings.Contains(tr.Content, "stale-async") || strings.Contains(tr.Content, "backgrounded") {
+		t.Fatalf("stale async parameter changed how the call ran: %q", tr.Content)
+	}
+
+	prevSetting := Setting
+	t.Cleanup(func() { Setting = prevSetting })
+
+	var asyncSetting any
+	Setting = func(_ sdk.Context, key string) any {
+		if key == "async.enabled" {
+			return asyncSetting
+		}
+		return nil
+	}
+
+	runSession := func(t *testing.T, sid string, initialAsync any) (regHasAsync, postStartHasAsync bool) {
+		t.Helper()
+		asyncSetting = initialAsync
+
+		e := sdk.New("test-bash-async-schema")
+		Register(e)
+		t.Cleanup(func() { lifecycle.End(sid) })
+
+		hostSide, extSide := net.Pipe()
+		runDone := make(chan error, 1)
+		go func() { runDone <- e.RunWithConn(extSide) }()
+		t.Cleanup(func() {
+			_ = hostSide.Close()
+			select {
+			case <-runDone:
+			case <-time.After(3 * time.Second):
+			}
+		})
+
+		readFrame := func() map[string]any {
+			t.Helper()
+			var hdr [4]byte
+			if _, err := io.ReadFull(hostSide, hdr[:]); err != nil {
+				t.Fatalf("read header: %v", err)
+			}
+			buf := make([]byte, binary.BigEndian.Uint32(hdr[:]))
+			if _, err := io.ReadFull(hostSide, buf); err != nil {
+				t.Fatalf("read frame: %v", err)
+			}
+			var out map[string]any
+			if err := json.Unmarshal(buf, &out); err != nil {
+				t.Fatalf("unmarshal frame: %v", err)
+			}
+			return out
+		}
+		var writeMu sync.Mutex
+		writeFrame := func(v any) {
+			t.Helper()
+			data, _ := json.Marshal(v)
+			var hdr [4]byte
+			binary.BigEndian.PutUint32(hdr[:], uint32(len(data)))
+			writeMu.Lock()
+			_, _ = hostSide.Write(hdr[:])
+			_, _ = hostSide.Write(data)
+			writeMu.Unlock()
+		}
+
+		var mu sync.Mutex
+		var bashParams map[string]any
+		handlers := map[string][]int{}
+
+		for {
+			f := readFrame()
+			if f["type"] == "call" {
+				writeFrame(map[string]any{
+					"type":        "call_result",
+					"id":          f["id"],
+					"call_result": map[string]any{"result": map[string]any{}},
+				})
+				continue
+			}
+			if f["type"] == "register" {
+				reg := f["register"].(map[string]any)
+				for _, rawTool := range reg["tools"].([]any) {
+					tm := rawTool.(map[string]any)
+					if tm["name"] == "bash" {
+						bashParams = tm["parameters"].(map[string]any)
+					}
+				}
+				for _, rawH := range reg["handlers"].([]any) {
+					hm := rawH.(map[string]any)
+					ev := hm["event"].(string)
+					handlers[ev] = append(handlers[ev], int(hm["handler_id"].(float64)))
+				}
+				break
+			}
+		}
+		hasAsyncProp := func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			props, _ := bashParams["properties"].(map[string]any)
+			_, ok := props["async"]
+			return ok
+		}
+		regHasAsync = hasAsyncProp()
+
+		writeFrame(map[string]any{
+			"type": "ready",
+			"ready": map[string]any{
+				"session_name": sid,
+				"cwd":          dir,
+				"mode":         "tui",
+				"width":        80,
+				"height":       24,
+				"state":        map[string]any{"hasUI": true},
+			},
+		})
+
+		pending := map[string]chan map[string]any{}
+		var pendMu sync.Mutex
+		go func() {
+			for {
+				var hdr [4]byte
+				if _, err := io.ReadFull(hostSide, hdr[:]); err != nil {
+					return
+				}
+				buf := make([]byte, binary.BigEndian.Uint32(hdr[:]))
+				if _, err := io.ReadFull(hostSide, buf); err != nil {
+					return
+				}
+				var f map[string]any
+				if err := json.Unmarshal(buf, &f); err != nil {
+					return
+				}
+				switch f["type"] {
+				case "call":
+					call := f["call"].(map[string]any)
+					method, _ := call["method"].(string)
+					args, _ := call["args"].(map[string]any)
+					var res any = map[string]any{}
+					switch method {
+					case "sessionRead":
+						if m, _ := args["method"].(string); m == "getSessionId" {
+							res = sid
+						}
+					case "getSessionID", "session_get_id", "get_session_id":
+						res = map[string]any{"sessionId": sid, "session_id": sid}
+					case "registerTool", "register_tool":
+						toolMap := args
+						if nested, ok := args["tool"].(map[string]any); ok {
+							toolMap = nested
+						}
+						if toolMap["name"] == "bash" {
+							mu.Lock()
+							bashParams, _ = toolMap["parameters"].(map[string]any)
+							mu.Unlock()
+						}
+					}
+					go writeFrame(map[string]any{
+						"type": "call_result",
+						"id":   f["id"],
+						"call_result": map[string]any{
+							"result": res,
+						},
+					})
+				case "response":
+					id, _ := f["id"].(string)
+					pendMu.Lock()
+					ch := pending[id]
+					delete(pending, id)
+					pendMu.Unlock()
+					if ch != nil {
+						ch <- f
+					}
+				}
+			}
+		}()
+
+		for i, hid := range handlers["session_start"] {
+			id := fmt.Sprintf("ev-ss-%d-%d", i, time.Now().UnixNano())
+			ch := make(chan map[string]any, 1)
+			pendMu.Lock()
+			pending[id] = ch
+			pendMu.Unlock()
+			writeFrame(map[string]any{
+				"type": "request",
+				"id":   id,
+				"request": map[string]any{
+					"method":     "event",
+					"event":      "session_start",
+					"handler_id": hid,
+					"args":       map[string]any{},
+				},
+			})
+			select {
+			case resp := <-ch:
+				if r, ok := resp["response"].(map[string]any); ok && r["error"] != nil {
+					t.Fatalf("session_start (handler %d) returned error: %v", hid, r["error"])
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("timed out waiting for session_start (handler %d)", hid)
+			}
+		}
+		return regHasAsync, hasAsyncProp()
+	}
+
+	// Default / false: registration-time and session_start schemas omit `async`.
+	regOff, startOff := runSession(t, "sess-async-schema-off", nil)
+	if regOff || startOff {
+		t.Fatalf("expected async omitted by default, got reg=%v session_start=%v", regOff, startOff)
+	}
+
+	// Even when async.enabled=true in settings (needed by task), omp 19.5.1 omits async from bash schema.
+	regOn, startOn := runSession(t, "sess-async-schema-on", true)
+	if regOn || startOn {
+		t.Fatalf("expected omp 19.5.1 bash schema to omit async even when async.enabled=true, got reg=%v session_start=%v", regOn, startOn)
+	}
+}
+
+func TestBashRejectsRgGrepRecursion(t *testing.T) {
+	tool, dir := newTestTool(t, nil)
+	for _, cmd := range []string{
+		"rg -rn needle .",
+		"rg -nr needle src",
+		"cd " + singleQuotePosix(dir) + " && rg -ril needle .",
+	} {
+		_, err := runTool(t, tool, map[string]any{"command": cmd, "cwd": dir})
+		if err == nil || !strings.Contains(err.Error(), "-r is --replace") {
+			t.Fatalf("command %q expected rg -r/--replace refusal, got %v", cmd, err)
+		}
+	}
+	for _, cmd := range []string{
+		"echo 'rg -rn needle'",
+		"# rg -rn needle\ntrue",
+		"true -- -rn",
+	} {
+		if _, err := runTool(t, tool, map[string]any{"command": cmd, "cwd": dir}); err != nil {
+			t.Fatalf("command %q unexpected error: %v", cmd, err)
+		}
 	}
 }

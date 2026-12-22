@@ -127,3 +127,38 @@ Cross-harness directories like `.claude/agents` are intentionally skipped, match
 | `magicKeywords.ultrathink` and `magicKeywords.chillax` | `session/model-controls.ts:671-675,730-745`, `prompts/system/magic-keywords` | Accepted in `internal/settings/schema.json` but not ported; requires per-turn prompt magic-keyword interception coupled to `auto` thinking and per-message effort switching. |
 | Agent discovery error `Searched:` list (`~/.pig/agent/agents, ~/.omp/agent/agents`) | `task/discovery.ts` | Port searches both `~/.pig/agent/agents` and `~/.omp/agent/agents`, so unknown-agent preflight errors list both directories in `Searched:` where omp lists only `~/.omp/agent/agents`. |
 | `# Peers` status of a same-batch sibling (`running` vs `idle`) | `task/index.ts:1297-1325,1569-1575`, `task/speculative-launch.ts:225-243,312-347`, `task/executor.ts:4390-4402,5351-5363,5585-5596`, `sdk.ts:4783-4866`, `session/agent-session.ts:6270-6345` | Scheduling/timing race rather than an ordering contract: omp launches batch siblings concurrently (no serialization across `createAgentSession` or `driveSessionToResult`) and computes each child's `# Peers` roster once inside `createAgentSession` (`rebuildSystemPrompt` at `sdk.ts:4859-4865` → `collectIrcPeerRoster` at `executor.ts:4401`), while a sibling transitions `running` → `idle` when its turn ends (`agent-session.ts:6341` / `markResultAccepted` at `executor.ts:5595`). With an instant scripted loopback model, omp's speculative launch (`TaskLaunchSession`, `speculative-launch.ts:234-242`) and/or single-threaded JS microtask scheduling can finish child `One`'s turn before child `Two` calls `rebuildSystemPrompt` (yielding `One` as `idle` in `Two`'s `# Peers`), whereas with a slower model or parallel Go goroutines (`internal/agents/task_tool.go:1722-1731`, `executor.go:821-825`) `Two`'s prompt is built while `One` is still `running`. Speculative launch itself is not ported: PiG delivers a tool call only once its arguments are complete, so the port does not launch item 0 while item 1 streams and starts batch siblings together. |
+
+## v19.8.8 re-check
+
+Re-checked against tag `v19.8.8` (these parts only):
+
+- `packages/coding-agent/src/task/types.ts` and `task/index.ts`: `wake` (schema, validation, wave key, spawn feedback line).
+- `packages/coding-agent/src/tools/wait.ts`: the wave handling (`waitedJobs`, `nextReport`, held-at-entry delivery line). Not the rest.
+- `packages/coding-agent/src/task/executor.ts` + `thinking/levels.ts`: `task.capEffortAtParent` / `capEffortCeilingAtParent`.
+- `packages/coding-agent/src/tools/yield.ts`: `WORK_POOL_YIELD_PARAMETERS`.
+- `packages/coding-agent/src/prompts/tools/task.md`: the "Tasks NEVER run full builds" line (the `wake` lines are left out, see below).
+
+Changed on purpose:
+
+- `task.md` `wake` guidance is not rendered. In omp v19.8.8 the template guards it with `asyncEnabled`, which `task/index.ts` never passes. Confirmed against the binary: the task description the 19.8.8 binary sends to the model (captured with a loopback server, throwaway home, no credentials) has no `wake` text, while its schema has the field. The port matches both.
+- The `wait` tool keeps this port's own blocking loop; a wave member its wave holds is "not news yet" by the same rule as omp.
+
+Held back on purpose (their text describes behaviour this port lacks): `wait.md` (elapsed `<tail>` output, `cmd &` jobs, `pidwait`), `yield.md` and `subagent-system-prompt.md` (sections replacing a complete result, `pendingJobs`, working-directory block), `task-summary.md`, `subagent-yield-reminder.md`, `agent-url-progress.md` / `agent-url-superseded.md` (`transcript` flag).
+
+Not ported from v19.8.8: `task.pendingJobs`, `task.agentMcp`, user-tagged (`^`) model agents and their `pinned` flag, configured-model and tool lists in the agent listing, per-call model advertisement.
+
+### Second pass (v19.8.8)
+
+- `packages/coding-agent/src/discovery/helpers.ts` (`parseAgentMcp`) and `task/executor.ts` (`task.agentMcp`, `intersectMCPServers`): `mcp_scope.go`. Frontmatter `mcp:` and the `task.agentMcp` setting scope a child session's MCP servers; a child never gets a server outside its parent's scope.
+- `packages/coding-agent/src/task/executor.ts` (`52d9707ad2`): a turn that ends aborted with no error message reports "Aborted with no reported cause" (`ownAbortReason`).
+
+Differences kept on purpose:
+
+- omp scopes a child's MCP manager; this host only offers a tool deny list with `*` wildcards, so the scope is enforced as `ExcludeTools` patterns that spell out every `mcp__` name outside the allowed `mcp__<server>__` prefixes. The three MCP resource tools (`list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`) are not per server, so any restricted scope loses them.
+- Stricter than omp: a `task.agentMcp` value from a project settings layer can narrow an agent's servers but not widen them past the agent's declaration and the operator's settings; a child of a subagent whose scope is not on record gets no server.
+- Server names are compared as they appear in tool names (every character outside `[A-Za-z0-9_]` is `_`), so `a-b` and `a_b` are one server here, as they are for the host.
+- omp warns in its log when a declaration names an unknown server; not ported.
+- `73e0c3c4b8` (background task jobs keep their short label) does not apply: this port has no generated task label, the job label is fixed at spawn.
+- `agent-url-progress.md` / `agent-url-superseded.md` `transcript` flag (`bbd292745c`): omp drops the `history://` hint only for remote progress targets, which this port does not have, so the hint is always shown as before. Not re-checked that `history://<id>` resolves for every local agent.
+
+Not ported: `task.pendingJobs` (`handoff`/`block`) and the subagent prompt lines that describe it. Nothing here tells the model that a subagent's running bash jobs pass to its parent.

@@ -1,11 +1,8 @@
 package secrets
 
 import (
+	"errors"
 	"fmt"
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ansi"
-	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
-	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/projecttrust"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +10,11 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ansi"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/projecttrust"
 )
 
 // Setting reads an effective setting key for ctx (wired by wiring.go -> settings.Any).
@@ -94,6 +96,13 @@ func resolveMode(ctx sdk.Context) SecretsMode {
 		}
 	}
 	return ModeAuto
+}
+
+// PasteEnabled reports whether secret placeholders can appear in ctx's
+// session: `secrets.enabled` is anything but off.
+// upstream: packages/coding-agent/src/secrets/settings.ts (isSecretsPasteEnabled)
+func PasteEnabled(ctx sdk.Context) bool {
+	return resolveMode(ctx) != ModeOff
 }
 
 func sessionIDOf(ctx sdk.Context) string {
@@ -265,7 +274,7 @@ func (m *manager) onInput(ctx sdk.Context, data map[string]any) (any, error) {
 		})
 	}
 
-	// 2. Paste detection (all 4 stages: pattern, url-password, env-assignment, high-entropy).
+	// 2. Paste detection (3 stages: pattern, url-password, high-entropy; upstream 18675cc14c removed env-assignment).
 	detected := DetectSecrets(out)
 	if len(detected) > 0 {
 		existing := map[string]bool{}
@@ -437,23 +446,53 @@ func (m *manager) onToolResult(ctx sdk.Context, data map[string]any) (any, error
 	return edits, nil
 }
 
-// handleSecretsCommand implements `/secrets [list | add [name] | rm <name>]`.
+// notify delivers a toast notification, safely no-oping on a zero sdk.Context
+// in unit tests and optionally forwarding to notifyHook when set.
+var notifyHook func(msg, level string)
+
+func notify(ctx sdk.Context, msg, level string) {
+	if notifyHook != nil {
+		notifyHook(msg, level)
+	}
+	var zero sdk.Context
+	if ctx != zero {
+		ctx.Notify(msg, level)
+	}
+}
+
+// handleSecretsCommand implements `/secrets [list | add [name] | rm <name> | rename <old> <new>]`.
 // upstream: packages/coding-agent/src/slash-commands/builtin-session.ts:206-290
+// upstream: packages/coding-agent/src/commands/secrets.ts:110-116 (`rename`)
 func (m *manager) handleSecretsCommand(ctx sdk.Context, args string) error {
 	fields := strings.Fields(strings.TrimSpace(args))
-	if len(fields) > 2 {
+	if len(fields) > 3 {
 		ctx.Notify(secretsCommandUsage, "warning")
 		return nil
 	}
 	sub := ""
 	arg := ""
+	arg2 := ""
 	if len(fields) >= 1 {
 		sub = fields[0]
 	}
 	if len(fields) >= 2 {
 		arg = fields[1]
 	}
-	if (sub == "list" && arg != "") || (sub == "rm" && arg == "") || (sub != "" && sub != "list" && sub != "add" && sub != "rm") {
+	if len(fields) >= 3 {
+		arg2 = fields[2]
+	}
+	valid := false
+	switch sub {
+	case "", "list":
+		valid = arg == "" && arg2 == ""
+	case "add":
+		valid = arg2 == ""
+	case "rm":
+		valid = arg != "" && arg2 == ""
+	case "rename":
+		valid = arg != "" && arg2 != ""
+	}
+	if !valid {
 		ctx.Notify(secretsCommandUsage, "warning")
 		return nil
 	}
@@ -521,6 +560,34 @@ func (m *manager) handleSecretsCommand(ctx sdk.Context, args string) error {
 			st.obf.RemoveNamedSecret(id)
 		}
 		ctx.Notify("Removed @s:"+id, "info")
+		return nil
+
+	case "rename":
+		oldID, okOld := NormalizeID(arg)
+		newID, okNew := NormalizeID(arg2)
+		if !okOld || !okNew {
+			notify(ctx, "Invalid secret name.", "warning")
+			return nil
+		}
+		curVal, hasCur := st.vault.Get(oldID)
+		if LooksLikeSecret(arg2, curVal) {
+			notify(ctx, "The new name resembles a secret value. Choose a different name.", "warning")
+			return nil
+		}
+		if err := st.vault.Rename(oldID, newID); err != nil {
+			var se *StoreError
+			if errors.As(err, &se) {
+				notify(ctx, se.Error(), "warning")
+			} else {
+				notify(ctx, "Could not access saved secrets.", "warning")
+			}
+			return nil
+		}
+		if st.obf != nil && hasCur {
+			st.obf.RemoveNamedSecret(oldID)
+			_, _ = st.obf.RegisterNamedSecret(newID, curVal, false)
+		}
+		notify(ctx, fmt.Sprintf("Renamed @s:%s to @s:%s", oldID, newID), "info")
 		return nil
 
 	case "add":

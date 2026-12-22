@@ -326,6 +326,42 @@ console.log("JS_PRELUDE_OK");
 		if err != nil || !strings.Contains(string(out), "JS_PRELUDE_OK") {
 			t.Fatalf("prelude.js driver failed: err=%v out=%s", err, string(out))
 		}
+
+		// Verify #22652: observe() inspect formatting places element.states right after role, before name.
+		obsScript := fmt.Sprintf(`
+import { inspect } from "node:util";
+globalThis.__omp_log__ = () => {};
+globalThis.__omp_prelude__ = async () => ({
+  text: "",
+  details: {
+    value: {
+      url: "http://example.test",
+      viewport: { width: 800, height: 600 },
+      scroll: { x: 0, y: 0, width: 800, height: 600, scrollWidth: 800, scrollHeight: 600 },
+      elements: [
+        { id: 1, role: "checkbox", name: "Remember me", states: ["checked", "focused"] },
+      ],
+    },
+  },
+});
+%s
+const tab = await browser.open({ name: "obs", url: "http://example.test" });
+const obs = await tab.observe();
+const printed = inspect(obs);
+const want = '[1] checkbox checked focused "Remember me"';
+if (!printed.includes(want)) {
+  throw new Error("expected states right after role, got:\n" + printed);
+}
+console.log("JS_OBSERVE_STATES_OK");
+`, browserPreludeJS)
+		tmpObs := filepath.Join(t.TempDir(), "observe_states.mjs")
+		if err := os.WriteFile(tmpObs, []byte(obsScript), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		obsOut, obsErr := exec.Command(jsBin, tmpObs).CombinedOutput()
+		if obsErr != nil || !strings.Contains(string(obsOut), "JS_OBSERVE_STATES_OK") {
+			t.Fatalf("observe states formatting failed: err=%v out=%s", obsErr, string(obsOut))
+		}
 	}
 
 	// 2. Drive assets/prelude.py via python3.

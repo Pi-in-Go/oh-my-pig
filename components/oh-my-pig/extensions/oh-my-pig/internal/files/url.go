@@ -29,7 +29,7 @@ type parsedURLTarget struct {
 // and bare host:port/ targets, peeling trailing omp line/raw selectors.
 // upstream: packages/coding-agent/src/tools/fetch.ts:151
 func parseReadURLTarget(rawPath string) (*parsedURLTarget, error) {
-	repaired := repairCollapsedURLScheme(strings.TrimSpace(rawPath))
+	repaired := foldURLSelectorListColons(repairCollapsedURLScheme(strings.TrimSpace(rawPath)))
 	base, selTokens := extractURLSelectors(repaired)
 	if !isReadableURLPath(base) {
 		return nil, nil
@@ -72,6 +72,36 @@ func parseReadURLTarget(rawPath string) (*parsedURLTarget, error) {
 		sel = ParsedSelector{Kind: SelectorNone}
 	}
 	return &parsedURLTarget{URL: base, Sel: sel}, nil
+}
+
+// foldURLSelectorListColons folds a comma list that repeats the colon
+// (`:5-10,:20-30`) into one range list (`:5-10,20-30`), so the second range is
+// not left on the URL that is fetched.
+// upstream: packages/coding-agent/src/tools/read.ts (omp 93d11cca87)
+func foldURLSelectorListColons(s string) string {
+	slash := strings.LastIndexByte(s, '/')
+	tail := s[slash+1:]
+	if !strings.Contains(tail, ",:") {
+		return s
+	}
+	folded := s[:slash+1] + strings.ReplaceAll(tail, ",:", ",")
+	if !isReadableURLPath(folded) {
+		return s
+	}
+	_, tokens := extractURLSelectors(folded)
+	for _, tok := range tokens {
+		if strings.Contains(tok, ",") {
+			return folded
+		}
+	}
+	return s
+}
+
+// isFailedReadURLMethod reports whether a render method means the fetch
+// produced no document (HTTP or transport failure, bot wall).
+// upstream: packages/coding-agent/src/tools/fetch.ts:isFailedReadUrlMethod
+func isFailedReadURLMethod(method string) bool {
+	return method == "failed" || method == "blocked"
 }
 
 func repairCollapsedURLScheme(s string) string {
@@ -283,6 +313,17 @@ func executeReadURL(ctx context.Context, target *parsedURLTarget) (sdk.ToolResul
 	}
 
 	body, finalURL, contentType, method := parseURLFetchMeta(fetched, target.URL, target.Sel.IsRaw())
+
+	// No document to select from: a failed or empty response keeps its header,
+	// so the URL, HTTP status and failure notes are shown instead of a range
+	// error against an empty body.
+	if (target.Sel.Kind == SelectorLines || target.Sel.Kind == SelectorTail) &&
+		(isFailedReadURLMethod(method) || body == "") && strings.HasPrefix(fetched, "URL: ") {
+		return sdk.ToolResult{
+			Content: fetched,
+			Details: makeURLDetails(target.URL, finalURL, contentType, method, target.Sel.IsRaw(), false, nil),
+		}, nil
+	}
 
 	// Line-range or tail selector: slice the body (no URL/Content-Type/Method header),
 	// with 1-before / 3-after context on single non-raw ranges, no line numbers,

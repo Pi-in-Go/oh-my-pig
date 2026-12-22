@@ -189,3 +189,66 @@ func TestApplyStartupCwdHomeRedirectAndFlags(t *testing.T) {
 		t.Fatalf("non-home cwd: chdir=%q nextCwd=%q err=%v", chdirTarget, nextCwd, err)
 	}
 }
+
+func TestParseOutputSchemaFlags(t *testing.T) {
+	dir := t.TempDir()
+	schemaFile := filepath.Join(dir, "schema.json")
+	if err := os.WriteFile(schemaFile, []byte(`{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default (no --output-schema): passthrough unchanged.
+	outArgs, cfg, err := parseOutputSchemaFlags([]string{"-p", "hello"}, dir)
+	if err != nil || cfg != nil || !slices.Equal(outArgs, []string{"-p", "hello"}) {
+		t.Fatalf("no flag: outArgs=%v cfg=%+v err=%v", outArgs, cfg, err)
+	}
+
+	// Inline JSON schema + default strict mode.
+	outArgs, cfg, err = parseOutputSchemaFlags([]string{"-p", "--output-schema", `{"type":"object","properties":{"n":{"type":"number"}},"required":["n"]}`, "hi"}, dir)
+	if err != nil {
+		t.Fatalf("inline schema failed: %v", err)
+	}
+	if !slices.Equal(outArgs, []string{"-p", "hi"}) {
+		t.Fatalf("stripped args = %v, want [-p hi]", outArgs)
+	}
+	if cfg == nil || !cfg.Enabled || cfg.Mode != "strict" || cfg.PrintMode != "text" {
+		t.Fatalf("cfg = %+v", cfg)
+	}
+
+	// File path + --output-schema-mode=permissive + --mode json.
+	outArgs, cfg, err = parseOutputSchemaFlags([]string{"--mode", "json", "--output-schema=schema.json", "--output-schema-mode=permissive", "hi"}, dir)
+	if err != nil {
+		t.Fatalf("file schema failed: %v", err)
+	}
+	if !slices.Equal(outArgs, []string{"--mode", "json", "hi"}) {
+		t.Fatalf("stripped args = %v, want [--mode json hi]", outArgs)
+	}
+	if cfg.Mode != "permissive" || cfg.PrintMode != "json" {
+		t.Fatalf("cfg = %+v", cfg)
+	}
+
+	// Usage / validation errors (must fail before session launch).
+	errCases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"mode without schema", []string{"-p", "--output-schema-mode", "strict", "hi"}, "--output-schema-mode requires --output-schema"},
+		{"invalid mode", []string{"-p", "--output-schema", `{"type":"string"}`, "--output-schema-mode", "loose"}, "Invalid --output-schema-mode"},
+		{"interactive rejected", []string{"--output-schema", `{"type":"string"}`}, "requires a headless run"},
+		{"rpc rejected", []string{"--mode", "rpc", "--output-schema", `{"type":"string"}`}, "requires a headless run"},
+		{"bare resume rejected", []string{"-p", "--resume", "--output-schema", `{"type":"string"}`}, "cannot open the session picker"},
+		{"missing file", []string{"-p", "--output-schema", "missing.json", "hi"}, "cannot read"},
+		{"invalid json", []string{"-p", "--output-schema", "{bad", "hi"}, "invalid JSON"},
+		{"unconstrained empty", []string{"-p", "--output-schema", "{}", "hi"}, "does not constrain"},
+		{"invalid schema type", []string{"-p", "--output-schema", `{"type":"bogus"}`, "hi"}, "invalid output schema"},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := parseOutputSchemaFlags(tc.args, dir)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got err=%v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}

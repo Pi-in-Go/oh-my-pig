@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 
@@ -350,17 +351,55 @@ func FormatAskResult(data *FormData, timedOut bool, interrupted bool, notes []Op
 	b.WriteByte('\n')
 	b.WriteString(heading)
 	for _, n := range notes {
-		row := strings.NewReplacer(
+		row := renderNoteConditional(rowTmpl, "hasValue", n.Value != nil)
+		row = renderNoteConditional(row, "unchosen", n.Unchosen)
+		row = strings.NewReplacer(
 			"{{question}}", n.Question,
 			"{{option}}", n.Option,
 			"{{name}}", n.Name,
-			"{{jsonStringify value}}", jsonStringNoEscape(n.Value),
-			"{{text}}", oneLine(n.Text),
-		).Replace(rowTmpl)
+			"{{jsonStringify value}}", jsonValueNoEscape(n.Value, false),
+			"{{text}}", noteText(n.Text),
+		).Replace(row)
 		b.WriteByte('\n')
 		b.WriteString(row)
 	}
 	return b.String()
+}
+
+// renderNoteConditional keeps or drops one `{{#if name}}...{{/if}}` span of a
+// note row.
+func renderNoteConditional(row, name string, keep bool) string {
+	open := "{{#if " + name + "}}"
+	start := strings.Index(row, open)
+	if start < 0 {
+		return row
+	}
+	end := strings.Index(row[start:], "{{/if}}")
+	if end < 0 {
+		return row
+	}
+	end += start
+	body := ""
+	if keep {
+		body = row[start+len(open) : end]
+	}
+	return row[:start] + body + row[end+len("{{/if}}"):]
+}
+
+var (
+	noteSpaceRunRe  = regexp.MustCompile(`[^\S\n]+`)
+	noteLineBreakRe = regexp.MustCompile(` *\n\s*`)
+)
+
+// noteText keeps a note's line breaks, its later lines indented under its
+// list item; every other run of whitespace becomes one space.
+// upstream: packages/coding-agent/src/tools/ask.ts (the `notes` render argument)
+func noteText(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	text = noteSpaceRunRe.ReplaceAllString(text, " ")
+	text = strings.TrimFunc(text, isJSSpace)
+	return noteLineBreakRe.ReplaceAllString(text, "\n  ")
 }
 
 func renderAskResultHeader(line string, interrupted, timedOut bool) string {

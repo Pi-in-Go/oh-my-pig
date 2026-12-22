@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Michael Kinsy
-# Rebuilds the argument-validation differential corpus from omp v19.1.1 ($OMP_SRC):
+# Rebuilds the argument-validation differential corpus from omp v19.8.8 ($OMP_SRC):
 #   shim (mknm.py) -> real wire schemas -> cases (gen.py) -> omp verdicts (oracle.ts).
 # Writes ONLY under $DIFF_OUT (default: /tmp/omp-intent-diff). About 20 seconds.
 set -euo pipefail
 
-EXPECTED_TAG="v19.1.1"
-EXPECTED_VERSION="19.1.1"
-EXPECTED_COMMIT="31ffee513f27a01bba7d4dfbe12bae239cdc646a"
+EXPECTED_TAG="v19.8.8"
+EXPECTED_VERSION="19.8.8"
+EXPECTED_COMMIT="70577af35713198c959a130d1bc7b650e6d0d3ad"
 
 here="$(cd "$(dirname "$0")" && pwd)"
-OMP_SRC="${OMP_SRC:-$HOME/work/omp-v19.1.1}"
+OMP_SRC="${OMP_SRC:-$HOME/work/omp-v19.8.8}"
 DIFF_OUT="${DIFF_OUT:-/tmp/omp-intent-diff}"
 # Third-party packages the coding-agent sources import (loaded, not exercised by validation).
 # Workspace packages (@oh-my-pi/*) always resolve to $OMP_SRC through $DIFF_OUT/nm.

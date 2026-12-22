@@ -442,7 +442,7 @@ func TestManifestMatchesEmbeddedSchemas(t *testing.T) {
 	if err := json.Unmarshal(rawManifest, &m); err != nil {
 		t.Fatalf("parse manifest: %v", err)
 	}
-	if m.OmpTag != "v19.1.1" || m.OmpCommit != "31ffee513f27a01bba7d4dfbe12bae239cdc646a" {
+	if m.OmpTag != "v19.8.8" || m.OmpCommit != "70577af35713198c959a130d1bc7b650e6d0d3ad" {
 		t.Fatalf("unexpected omp pin: tag=%q commit=%q", m.OmpTag, m.OmpCommit)
 	}
 	sum := sha256.Sum256(rawSchemas)
@@ -481,7 +481,7 @@ func TestPortSchemasEqualOmpContent(t *testing.T) {
 		pt := portTools[name]
 		ompEntry, ok := ompEntries[name]
 		if !ok {
-			// Tools added in omp 19.4.7 after the 19.1.1 omp_schemas.json snapshot.
+			// Tools added in omp 19.4.7 after the 19.8.8 omp_schemas.json snapshot.
 			if name == "gitlab" || name == "report_issue" || name == "security_scan" {
 				continue
 			}
@@ -524,7 +524,7 @@ func TestPortSchemasEqualOmpContent(t *testing.T) {
 
 	if len(unexpected) > 0 {
 		var sb strings.Builder
-		fmt.Fprintf(&sb, "%d unallowlisted content diff(s) between port and omp v19.1.1:\n", len(unexpected))
+		fmt.Fprintf(&sb, "%d unallowlisted content diff(s) between port and omp v19.8.8:\n", len(unexpected))
 		for _, d := range unexpected {
 			fmt.Fprintf(&sb, "  tool=%s path=%s area=%s\n    port: %s\n    omp:  %s\n", d.Tool, d.Path, d.Area, d.Port, d.Omp)
 		}
@@ -743,7 +743,7 @@ func TestApplyEdgeCases(t *testing.T) {
 	if !slices.Equal(orders["$"], wantRoot) {
 		t.Errorf("root keys: got=%v want=%v", orders["$"], wantRoot)
 	}
-	wantProps := []string{"command", "cwd", "ready", "a_extra", "z_extra"}
+	wantProps := []string{"command", "ready", "a_extra", "cwd", "z_extra"}
 	if !slices.Equal(orders["$.properties"], wantProps) {
 		t.Errorf("properties keys: got=%v want=%v", orders["$.properties"], wantProps)
 	}

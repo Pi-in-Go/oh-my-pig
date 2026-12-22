@@ -170,7 +170,7 @@ func TestValidationMatchesOmpWordingTable(t *testing.T) {
 			name:     "bash/timeout_string",
 			tool:     "bash",
 			args:     map[string]any{"command": "echo hi", "timeout": "soon"},
-			wantLine: "  - timeout: timeout must be timeout in seconds; 0 disables the command deadline; nonzero values are clamped to 1-3600 (was a string)",
+			wantLine: "  - timeout: timeout must be timeout in seconds; 0 disables the command deadline unless tools.maxTimeout caps it; nonzero values are clamped to 1-3600 (was a string)",
 		},
 		{
 			name:     "bash/pty_bad_string",
@@ -182,7 +182,7 @@ func TestValidationMatchesOmpWordingTable(t *testing.T) {
 			name:     "bash/name_pattern",
 			tool:     "bash",
 			args:     map[string]any{"command": "echo hi", "name": "!bad"},
-			wantLine: `  - name: name must be starts a long-lived supervised service under this name; omit for finite commands, async jobs included. 1-48 of [A-Za-z0-9._-] (was "!bad")`,
+			wantLine: `  - name: name must be starts a long-lived supervised service under this name; omit for finite commands. 1-48 of [A-Za-z0-9._-] (was "!bad")`,
 		},
 		{
 			name:     "bash/ready_nested_port_string",
@@ -269,13 +269,13 @@ func TestValidationMatchesOmpWordingTable(t *testing.T) {
 			name:     "bash/name_html_no_escape",
 			tool:     "bash",
 			args:     map[string]any{"command": "echo hi", "name": "<bad>"},
-			wantLine: `  - name: name must be starts a long-lived supervised service under this name; omit for finite commands, async jobs included. 1-48 of [A-Za-z0-9._-] (was "<bad>")`,
+			wantLine: `  - name: name must be starts a long-lived supervised service under this name; omit for finite commands. 1-48 of [A-Za-z0-9._-] (was "<bad>")`,
 		},
 		{
 			name:     "bash/name_utf16_length_over_40",
 			tool:     "bash",
 			args:     map[string]any{"command": "echo hi", "name": strings.Repeat("😀", 21)},
-			wantLine: `  - name: name must be starts a long-lived supervised service under this name; omit for finite commands, async jobs included. 1-48 of [A-Za-z0-9._-] (was a string (length 42))`,
+			wantLine: `  - name: name must be starts a long-lived supervised service under this name; omit for finite commands. 1-48 of [A-Za-z0-9._-] (was a string (length 42))`,
 		},
 	}
 	for _, tc := range cases {

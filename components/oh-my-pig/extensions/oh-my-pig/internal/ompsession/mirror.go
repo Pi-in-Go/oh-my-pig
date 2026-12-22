@@ -1,6 +1,7 @@
 package ompsession
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -263,17 +266,120 @@ func (m *Mirror) Save() error {
 	})
 }
 
-// SourceDirs are the directories omp keeps the sessions of the project at cwd in, under home's ~/.omp: the
-// home-relative name omp writes now, then the absolute name it wrote before.
-// upstream: packages/coding-agent/src/session/session-paths.ts getDefaultSessionDirName
+// tempDir is the temp root omp reads from os.tmpdir(); a variable so tests can place it.
+var tempDir = os.TempDir
+
+// SourceDirs are the directories omp may keep the sessions of the project at cwd in, under home's ~/.omp: the
+// name omp writes now first, then every name an earlier version wrote for the same directory and that omp
+// itself still migrates from. omp names the directory after the canonical cwd (symbolic links resolved), so a
+// cwd spelled through a link finds the same sessions.
+//
+//   - under the temp root: `-tmp-<relative>` (checked first: on Windows the temp root is inside home)
+//   - under home: `-<relative>`, and `-` for home itself
+//   - elsewhere: `--<absolute>--`
+//
+// upstream: packages/coding-agent/src/session/session-paths.ts getDefaultSessionDirName, sessionDirNamesForCwd
 func SourceDirs(home, cwd string) []string {
 	root := filepath.Join(home, ".omp", "agent", "sessions")
-	encode := strings.NewReplacer("/", "-", `\`, "-", ":", "-").Replace
-	var dirs []string
-	if rel, err := filepath.Rel(home, cwd); err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
-		dirs = append(dirs, filepath.Join(root, "-"+encode(rel)))
+	resolved := cwd
+	if abs, err := filepath.Abs(cwd); err == nil {
+		resolved = abs
 	}
-	return append(dirs, filepath.Join(root, "--"+encode(strings.TrimLeft(cwd, `/\`))+"--"))
+	canonicalCwd := canonicalPath(resolved)
+	canonicalHome := canonicalPath(home)
+	homeRel, inHome := relativeWithin(canonicalHome, canonicalCwd)
+	tmpRel, inTmp := relativeWithin(canonicalPath(tempDir()), canonicalCwd)
+
+	var names []string
+	add := func(name string) {
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	scope := "abs"
+	switch {
+	case inTmp:
+		scope = "tmp"
+		add(encodeRelativeDirName("-tmp", tmpRel))
+	case inHome:
+		scope = "home"
+		add(encodeRelativeDirName("-", homeRel))
+	default:
+		add(encodeLegacyAbsoluteDirName(canonicalCwd))
+	}
+	// The spelling the caller gave, for sessions written before omp resolved links.
+	if rel, ok := relativeWithin(home, resolved); ok && rel != "" {
+		add(encodeRelativeDirName("-", rel))
+	}
+	add(encodeLegacyAbsoluteDirName(resolved))
+	add(encodeLegacyAbsoluteDirName(canonicalCwd))
+	add(encodeHashedDirName(canonicalCwd, scope))
+	if inTmp && inHome {
+		// A temp-root cwd inside home had the home-relative name while home was checked first.
+		add(encodeRelativeDirName("-", homeRel))
+		add(encodeHashedDirName(canonicalCwd, "home"))
+	}
+	dirs := make([]string, len(names))
+	for i, name := range names {
+		dirs[i] = filepath.Join(root, name)
+	}
+	return dirs
+}
+
+// canonicalPath is omp's resolveEquivalentPath: the path with symbolic links resolved, or the path itself when
+// it does not exist.
+func canonicalPath(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return path
+}
+
+// relativeWithin is target relative to root when target is root or inside it ("" for root itself).
+func relativeWithin(root, target string) (string, bool) {
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	if rel == "." {
+		rel = ""
+	}
+	return rel, true
+}
+
+var dirNameEncoder = strings.NewReplacer("/", "-", `\`, "-", ":", "-")
+
+func encodeRelativeDirName(prefix, relative string) string {
+	encoded := dirNameEncoder.Replace(relative)
+	switch {
+	case encoded == "":
+		return prefix
+	case strings.HasSuffix(prefix, "-"):
+		return prefix + encoded
+	}
+	return prefix + "-" + encoded
+}
+
+func encodeLegacyAbsoluteDirName(path string) string {
+	if len(path) > 0 && (path[0] == '/' || path[0] == '\\') {
+		path = path[1:]
+	}
+	return "--" + dirNameEncoder.Replace(path) + "--"
+}
+
+var hashedDirUnsafe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+
+// encodeHashedDirName is the name omp 17.2.5 to 17.2.8 used: `<scope>-<readable>-<sha256 of the cwd>`.
+func encodeHashedDirName(canonicalCwd, scope string) string {
+	normalized := strings.ReplaceAll(canonicalCwd, `\`, "/")
+	readable := strings.Trim(hashedDirUnsafe.ReplaceAllString(filepath.Base(canonicalCwd), "-"), "-")
+	if len(readable) > 80 {
+		readable = readable[len(readable)-80:]
+	}
+	if readable == "" {
+		readable = "project"
+	}
+	return fmt.Sprintf("%s-%s-%x", scope, readable, sha256.Sum256([]byte(normalized)))
 }
 
 // Newest is the omp session of the project at cwd that was written last.

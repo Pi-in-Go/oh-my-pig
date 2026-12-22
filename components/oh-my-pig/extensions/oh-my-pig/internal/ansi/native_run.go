@@ -27,9 +27,11 @@ func init() {
 // ── bash ─────────────────────────────────────────────────────────────────────
 
 var (
+	// The v19.8.8 bracketed notices and the wording before them (old sessions).
 	nvBashBgNoticeRE       = regexp.MustCompile(`^\[?(?:Backgrounded as job |Command moved to background|Running in background)`)
-	nvBashExitCodeRE       = regexp.MustCompile(`^Command exited with code (-?\d+)$`)
-	nvBashWallTimeRE       = regexp.MustCompile(`^Wall time:\s+`)
+	nvBashExitCodeRE       = regexp.MustCompile(`^(?:Command exited with code (-?\d+)|\[exit code (-?\d+)\])$`)
+	nvBashWallTimeRE       = regexp.MustCompile(`^(?:Wall time:\s+|\[took [\d.]+s\]$)`)
+	nvBashTimeoutRE        = regexp.MustCompile(`^\[(?:Command timed out|timed out)(?: after .+)?\]$`)
 	nvBashRawArtifactRE    = regexp.MustCompile(`(?i)^\[(?:raw output:\s*(?:local://(\d+)\.log|artifact://([^\s\]]+))|Read (?:local://(\d+)\.log|artifact://([^\s\]]+)) for (?:full|raw) output)\]$`)
 	nvBashShellUnsafeChars = regexp.MustCompile(`[^\w@%+=:,./-]`)
 )
@@ -90,25 +92,26 @@ func nvStripBashNotices(rawOutput string, details map[string]any) (text string, 
 	// 1. Background notice (upstream: packages/tui/src/tools/bash.ts:81-84, 359-362).
 	if asyncMap := nvMap(details, "async"); nvStr(asyncMap, "state") == "running" {
 		jobID := nvStr(asyncMap, "jobId")
-		prefix := "Backgrounded as job " + jobID
 		cur = nvStripTrailingNotice(cur, func(line string) bool {
 			t := strings.TrimSpace(line)
-			if jobID != "" && strings.HasPrefix(t, prefix) && len(t) > len(prefix) && (t[len(prefix)] == ';' || t[len(prefix)] == ' ') {
-				return true
-			}
-			return nvBashBgNoticeRE.MatchString(t)
+			return isBackgroundNotice(t, jobID) || nvBashBgNoticeRE.MatchString(t)
 		})
 	}
 
 	// 2. Output truncation / summary notice.
 	cur = nvStripOutputNotice(cur, nvMap(details, "meta"))
+	if nvBool(details, "timedOut") {
+		cur = nvStripTrailingNotice(cur, func(line string) bool {
+			return nvBashTimeoutRE.MatchString(strings.TrimSpace(line))
+		})
+	}
 
 	// 3. Exit-code notice.
 	if exitCode := nvIntPtr(details, "exitCode"); exitCode != nil {
-		want := fmt.Sprintf("Command exited with code %d", *exitCode)
+		want, old := fmt.Sprintf("[exit code %d]", *exitCode), fmt.Sprintf("Command exited with code %d", *exitCode)
 		cur = nvStripTrailingNotice(cur, func(line string) bool {
 			t := strings.TrimSpace(line)
-			return t == want || nvBashExitCodeRE.MatchString(t)
+			return t == want || t == old || nvBashExitCodeRE.MatchString(t)
 		})
 	}
 

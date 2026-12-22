@@ -2,6 +2,9 @@
 
 Port of omp's hidden `think` private-scratchpad tool (`https://github.com/can1357/oh-my-pi`, MIT, release tag `v19.1.1`, commit `31ffee513f`).
 
+Re-checked at `v19.8.8`: the tool is unchanged (schema, `------` result, `recorded` detail). `supportsExternalThinking`
+dropped the retired `google-gemini-cli` API from its list, which the port never filtered on.
+
 ## Upstream files followed (`v19.1.1`)
 
 - `packages/coding-agent/src/tools/think.ts:39-72` → `think.go` (`ThinkTool`, schema `{ thoughts: string }` with `additionalProperties: false`, description `"private scratchpad; not shown to user"`, `intent = "omit"` so intentionally not wrapped with `intent.Tool`, returns text `"------"` and `Details: {"recorded": true}`).

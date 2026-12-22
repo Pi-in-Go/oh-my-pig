@@ -484,7 +484,7 @@ func TestSoftRequestBudgetNoticeForceStopAndHardAbort(t *testing.T) {
 
 // Verify live settings reading from `internal/settings.StoreFor(ctx)` by
 // observable behaviour for EVERY key claimed in UPSTREAM.md's settings table:
-// async.enabled, task.batch, task.structured, task.steps, task.enableEffort,
+// task.batch, task.structured, task.steps, task.enableEffort,
 // task.maxConcurrency, task.maxRecursionDepth, task.maxRuntimeMs,
 // task.softRequestBudget, task.softRequestBudgetNotice, task.agentSoftRequestBudget,
 // task.agentIdleTtlMs, task.disabledAgents, task.agentModelOverrides,
@@ -644,19 +644,19 @@ func TestSettingsStoreHonouredPerCall(t *testing.T) {
 	}
 	setChildBehavior(nil)
 
-	// 4. async.enabled=false runs inline synchronously and returns <task-result> directly.
-	if err := store.Set("async.enabled", false, false); err != nil {
-		t.Fatalf("set async.enabled=false: %v", err)
-	}
+	// 4. With background tasks off the task runs inline and returns <task-result>
+	// directly. v19.8.8 removed the `async.enabled` setting; the switch is now
+	// internal and only tests turn it off.
+	setTaskAsyncForTest(t, false)
 	syncRes, errMsg := h.callTool("task", map[string]any{
 		"context": "sync",
 		"tasks":   []any{map[string]any{"name": "SyncOne", "task": "inline", "solutionSpace": "s"}},
 	})
 	if errMsg != "" {
-		t.Fatalf("async.enabled=false failed: %s", errMsg)
+		t.Fatalf("inline task failed: %s", errMsg)
 	}
 	if txt, _ := syncRes["content"].(string); !strings.Contains(txt, `<task-result id="SyncOne"`) || strings.Contains(txt, "Spawned agent") {
-		t.Fatalf("async.enabled=false: expected inline <task-result>, got:\n%s", txt)
+		t.Fatalf("expected inline <task-result>, got:\n%s", txt)
 	}
 
 	// 5. task.batch=false swaps wire shape to flat AND before_agent_start re-renders advertised schema & description.
@@ -878,9 +878,7 @@ func TestSettingsStoreHonouredPerCall(t *testing.T) {
 	setChildBehavior(nil)
 
 	// 13. task.agentIdleTtlMs=35 parks an async keep-alive child; 0 disables parking.
-	if err := store.Set("async.enabled", true, false); err != nil {
-		t.Fatalf("set async.enabled=true: %v", err)
-	}
+	setTaskAsyncForTest(t, true)
 	if err := store.Set("task.agentIdleTtlMs", 35, false); err != nil {
 		t.Fatalf("set agentIdleTtlMs=35: %v", err)
 	}
@@ -1883,7 +1881,7 @@ func TestWakeRacingIdleParkNeverDropsDeliveredMessage(t *testing.T) {
 	}
 }
 
-// Verify `yield`, `wait`, and `task` parameter schemas against omp v19.1.1's
+// Verify `yield`, `wait`, and `task` parameter schemas against omp v19.8.8's
 // real captured schemas in `internal/schemaorder/omp_schemas.json` so they
 // cannot drift, and verify `yield`'s dynamic schema-description rendering and
 // closed-root argument handling.
@@ -1918,7 +1916,7 @@ func TestAgentsSchemasMatchOmpSchemasJSON(t *testing.T) {
 	if !reflect.DeepEqual(gotYield, wantYield) {
 		gotJSON, _ := json.MarshalIndent(gotYield, "", "  ")
 		wantJSON, _ := json.MarshalIndent(wantYield, "", "  ")
-		t.Fatalf("yield schema content differs from omp v19.1.1:\ngot:\n%s\nwant:\n%s", gotJSON, wantJSON)
+		t.Fatalf("yield schema content differs from omp v19.8.8:\ngot:\n%s\nwant:\n%s", gotJSON, wantJSON)
 	}
 
 	// Verify dynamic schema rendering in `yield` properties.data (spread caller
@@ -1969,16 +1967,20 @@ func TestAgentsSchemasMatchOmpSchemasJSON(t *testing.T) {
 	gotWait := roundTrip(WaitSchema())
 	wantWait := captured["wait"].Parameters
 	if !reflect.DeepEqual(gotWait, wantWait) {
-		t.Fatalf("wait schema content differs from omp v19.1.1:\ngot:  %#v\nwant: %#v", gotWait, wantWait)
+		t.Fatalf("wait schema content differs from omp v19.8.8:\ngot:  %#v\nwant: %#v", gotWait, wantWait)
 	}
 
-	// 3. `task`: exact content match with omp v19.1.1 (including `tasks[].tools`).
-	gotTask := roundTrip(TaskSchema(DefaultConfig(), DefaultSpawnAgent))
+	// 3. `task`: exact content match with omp v19.8.8 (including `tasks[].tools`).
+	// The snapshot was captured with `eval.tools.enabled` at its default, off,
+	// so `tasks[].tools` is not advertised (task/types.ts toolsField).
+	taskCfg := DefaultConfig()
+	taskCfg.EvalToolsEnabled = false
+	gotTask := roundTrip(TaskSchema(taskCfg, DefaultSpawnAgent))
 	wantTask := roundTrip(captured["task"].Parameters)
 	if !reflect.DeepEqual(gotTask, wantTask) {
 		gotJSON, _ := json.MarshalIndent(gotTask, "", "  ")
 		wantJSON, _ := json.MarshalIndent(wantTask, "", "  ")
-		t.Fatalf("task schema content differs from omp v19.1.1:\ngot:\n%s\nwant:\n%s", gotJSON, wantJSON)
+		t.Fatalf("task schema content differs from omp v19.8.8:\ngot:\n%s\nwant:\n%s", gotJSON, wantJSON)
 	}
 }
 
@@ -2048,7 +2050,7 @@ func TestRound3_WaitPrefersFailedJobErrorTextAndKillAgent(t *testing.T) {
 		t.Fatalf("expected ErrorText=%q, got %q", fj.errorText, snaps[0].ErrorText)
 	}
 
-	res := rt.buildWaitResult(context.Background(), sessID, []jobs.Job{fj}, map[string]bool{}, time.Now(), map[string]bool{"bg_1": true})
+	res := rt.buildWaitResult(context.Background(), sessID, []jobs.Job{fj}, map[string]bool{}, time.Now(), map[string]bool{"bg_1": true}, nil)
 	if strings.Contains(res.Content, "```") {
 		t.Fatalf("failed job should render as Error: line, not fenced result:\n%s", res.Content)
 	}
@@ -2702,7 +2704,7 @@ func TestRound5_WaitIncludesJobIntentLine(t *testing.T) {
 	}
 	jobs.Add(sessID, j)
 	rt := NewRuntime(DefaultConfig())
-	res := rt.buildWaitResult(context.Background(), sessID, []jobs.Job{j}, map[string]bool{}, time.Now(), map[string]bool{"bg_1": true})
+	res := rt.buildWaitResult(context.Background(), sessID, []jobs.Job{j}, map[string]bool{}, time.Now(), map[string]bool{"bg_1": true}, nil)
 	wantBlock := "### bg_1 [bash] — completed\nIntent: Running background job\nLabel: sleep 0.3; echo bg_intent"
 	if !strings.Contains(res.Content, wantBlock) {
 		t.Fatalf("wait output missing Intent line:\ngot:\n%s\nwant substring:\n%s", res.Content, wantBlock)
@@ -2834,12 +2836,12 @@ func TestTaskMaxEffortCapAcrossAllLevelsAndSettings(t *testing.T) {
 	t.Cleanup(settings.ResetForTests)
 	store, err := settings.NewIsolated(map[string]any{
 		"task.maxEffort": "low",
-		"async.enabled":  false,
 	})
 	if err != nil {
 		t.Fatalf("settings.NewIsolated: %v", err)
 	}
 	settings.SetStoreForTests(func(_ sdk.Context) *settings.Store { return store })
+	setTaskAsyncForTest(t, false)
 
 	ext := sdk.New("test-max-effort")
 	Register(ext)
@@ -3337,4 +3339,15 @@ func TestCollectPeerRosterOrderingAndScoping(t *testing.T) {
 			t.Fatalf("after Two idle, peers = %+v, want [Main(running), Two(idle, empty activity)]", peersAfterIdle)
 		}
 	})
+}
+
+// setTaskAsyncForTest turns background task spawning on or off for the default
+// runtime. omp v19.8.8 has no setting for it; production always spawns in the
+// background unless the agent is blocking.
+func setTaskAsyncForTest(t *testing.T, enabled bool) {
+	t.Helper()
+	rt := DefaultRuntime()
+	prev := rt.Config.AsyncEnabled
+	rt.Config.AsyncEnabled = enabled
+	t.Cleanup(func() { rt.Config.AsyncEnabled = prev })
 }

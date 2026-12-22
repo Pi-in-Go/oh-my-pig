@@ -129,6 +129,7 @@ type ResultEntry struct {
 	Meta           map[string]any
 	ShowAgentURL   bool
 	ShowHistoryURL bool
+	Passive        bool // observe-only job (`holdsRun: false`)
 }
 
 // NotifyReport describes one job or service's matching lines for async-notify.
@@ -283,6 +284,7 @@ type sessionDeliveryState struct {
 	evicted      map[string]EvictedRecord // jobID -> tombstone
 	evictedOrder []string                 // oldest-first evicted job IDs
 	cleanupTimer *time.Timer
+	wave         *waveState
 }
 
 var (
@@ -412,7 +414,11 @@ func EnsureDeliveryListener() {
 	})
 	OnFinish(func(sessionID string, j Job) {
 		broadcastChange()
-		maybeDeliverJob(sessionID, j)
+		if j != nil && sessionID != "" && DeliveryGroupOf(j) != "" {
+			handleWaveSettle(sessionID, j)
+		} else {
+			maybeDeliverJob(sessionID, j)
+		}
 		deliveryMu.Lock()
 		hook := onFinishHandled
 		deliveryMu.Unlock()
@@ -439,6 +445,10 @@ func maybeDeliverJob(sessionID string, j Job) {
 		return
 	}
 	if IsConsumed(sessionID, j.ID()) {
+		return
+	}
+	// A held wave push goes out with the rest of its batch (see releaseWave).
+	if WaveHolds(sessionID, j) {
 		return
 	}
 	deliverWithRetry(sessionID, j)
@@ -599,6 +609,9 @@ func DeliverResults(sessionID string, entries []ResultEntry) error {
 		if len(e.Meta) > 0 {
 			row["meta"] = e.Meta
 		}
+		if e.Passive {
+			row["holdsRun"] = false
+		}
 		jobDetails = append(jobDetails, row)
 	}
 	details := map[string]any{
@@ -686,11 +699,12 @@ func sendSessionMessage(sessionID, customType, content string, display bool, opt
 
 func entryFromJob(j Job) ResultEntry {
 	entry := ResultEntry{
-		JobID:  j.ID(),
-		Kind:   j.Kind(),
-		Status: j.Status(),
-		Label:  j.Label(),
-		Result: j.Result(),
+		JobID:   j.ID(),
+		Kind:    j.Kind(),
+		Status:  j.Status(),
+		Label:   j.Label(),
+		Result:  j.Result(),
+		Passive: !JobHoldsRun(j),
 	}
 	if d, ok := j.(JobDetailer); ok {
 		entry.Command = d.Command()
@@ -1423,6 +1437,7 @@ func ClearSession(sessionID string) {
 		st.consumed = nil
 		st.claimed = nil
 		st.watched = nil
+		st.stopWaveTimersLocked()
 	}
 	deliveryMu.Unlock()
 }
@@ -1439,6 +1454,7 @@ func PurgeSessionState(sessionID string) {
 			st.cleanupTimer.Stop()
 			st.cleanupTimer = nil
 		}
+		st.stopWaveTimersLocked()
 		if !st.hasBinding {
 			delete(deliverySessions, sessionID)
 		} else {
@@ -1515,8 +1531,10 @@ func ResetDeliveryForTests() {
 		if st.cleanupTimer != nil {
 			st.cleanupTimer.Stop()
 		}
+		st.stopWaveTimersLocked()
 	}
 	deliverySessions = map[string]*sessionDeliveryState{}
+	waveHoldFn = DefaultWaveHold
 	deliverySink = nil
 	onSessionSwept = nil
 	onFinishHandled = nil

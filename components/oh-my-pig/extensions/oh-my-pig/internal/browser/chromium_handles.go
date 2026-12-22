@@ -230,7 +230,7 @@ func (t *cdpTab) evaluateOnObjectID(ctx context.Context, objID string, args []an
 	}()
 	extraArgs := make([]string, 0, len(args)-1)
 	for _, a := range args[1:] {
-		b, err := json.Marshal(a)
+		b, err := json.Marshal(UnwrapPreludeLiterals(a))
 		if err != nil {
 			return nil, err
 		}

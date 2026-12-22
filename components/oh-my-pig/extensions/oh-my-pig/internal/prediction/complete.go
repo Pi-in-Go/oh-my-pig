@@ -533,3 +533,36 @@ func extractCompleteText(raw json.RawMessage) (string, error) {
 	}
 	return "", nil
 }
+
+// RunEphemeralSinglePrediction runs an ephemeral, tool-free single next-user-message
+// prediction against the session transcript (used by `/precise` stop gating).
+// Rejects skipped/empty/placeholder (`$$...$$`) replies.
+func RunEphemeralSinglePrediction(goCtx context.Context, sdkCtx sdk.Context, messages []map[string]any) (string, bool) {
+	if len(messages) == 0 {
+		loaded, err := loadSessionContextMessages(sdkCtx)
+		if err != nil || len(loaded) == 0 {
+			return "", false
+		}
+		messages = loaded
+	}
+	modelObj, req, auth, ok := buildPredictionRequest(sdkCtx, messages, false)
+	if !ok {
+		return "", false
+	}
+	raw, err := defaultComplete(goCtx, sdkCtx, modelObj, req, auth)
+	if err != nil {
+		return "", false
+	}
+	replyText, err := extractCompleteText(raw)
+	if err != nil || strings.TrimSpace(replyText) == "" {
+		return "", false
+	}
+	pred, ok := ParseComposerPrediction(replyText)
+	if !ok {
+		return "", false
+	}
+	if len(pred) >= 4 && strings.HasPrefix(pred, "$$") && strings.HasSuffix(pred, "$$") {
+		return "", false
+	}
+	return pred, true
+}

@@ -324,6 +324,7 @@ func startJSKernelWithRuntime(ctx context.Context, rt jsRuntimeInfo, cwd, sessio
 		closeAllOnErr()
 		return nil, fmt.Errorf("start js kernel: %w", err)
 	}
+	raiseChildOOMScore(cmd.Process.Pid)
 	for _, f := range childClose {
 		_ = f.Close()
 	}

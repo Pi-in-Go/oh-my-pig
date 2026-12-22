@@ -40,7 +40,7 @@ func TestRound3_Triage1_StderrPreserved(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("expected IsError=true for exit 7")
 	}
-	want := "boom\n\n\nCommand exited with code 7"
+	want := "boom\n\n\n[exit code 7]"
 	if res.Content != want {
 		t.Fatalf("stderr+exit7 mismatch:\ngot:  %q\nwant: %q", res.Content, want)
 	}
@@ -231,7 +231,7 @@ func TestRound3_Triage8_FailedJobStoresErrorTextOnly(t *testing.T) {
 	if snap.ResultText != "" {
 		t.Fatalf("expected empty ResultText on failed job, got %q", snap.ResultText)
 	}
-	if !strings.Contains(snap.ErrorText, "[Command timed out after 1 seconds]") {
+	if !strings.Contains(snap.ErrorText, "[timed out after 1s]") {
 		t.Fatalf("expected timeout notice in ErrorText, got %q", snap.ErrorText)
 	}
 }
@@ -269,17 +269,17 @@ func TestRound3_Triage9And10_SpillIDsFromZeroAndWholeLineElision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second spill cmd: %v", err)
 	}
-	wantNotice := "[Showing lines 1-4317 and 34882-40000 of 40000; 30,564 middle lines (173.5KB) elided. Read local://1.log for full output]"
+	wantNotice := "[Showing lines 1-500 and 39501-40000 of 40000; 39,000 middle lines (218.8KB) elided. Read local://1.log for full output]"
 	if !strings.Contains(res1.Content, wantNotice) {
 		t.Fatalf("elision notice mismatch:\nwant substring: %s\ngot tail: %q", wantNotice, res1.Content[max(0, len(res1.Content)-300):])
 	}
-	if !strings.Contains(res1.Content, "4317\n[…30564ln elided…]\n34882\n") {
+	if !strings.Contains(res1.Content, "500\n[…39000ln elided…]\n39501\n") {
 		idx := strings.Index(res1.Content, "elided")
 		snippet := res1.Content
 		if idx > 40 {
 			snippet = res1.Content[idx-40 : min(len(res1.Content), idx+60)]
 		}
-		t.Fatalf("expected whole-line cut around marker (4317 / 34882), got snippet %q", snippet)
+		t.Fatalf("expected whole-line cut around marker (500 / 39501), got snippet %q", snippet)
 	}
 }
 
@@ -458,10 +458,10 @@ func TestRound3_Wire4_LiveSettingsReadAtCallTime(t *testing.T) {
 
 	tool, dir := newTestTool(t, nil)
 
-	// 1. async.enabled = false refuses async: true.
+	// 1. async.enabled is no longer read (v19.8.8 removed it with bash's `async`).
 	settingsMap["async.enabled"] = false
-	if _, err := runTool(t, tool, map[string]any{"command": "echo hi", "cwd": dir, "async": true}); err == nil || !strings.Contains(err.Error(), "Async bash execution is disabled") {
-		t.Fatalf("expected async disabled error, got %v", err)
+	if res, err := runTool(t, tool, map[string]any{"command": "echo hi", "cwd": dir}); err != nil || !strings.Contains(res.Content, "hi") {
+		t.Fatalf("async.enabled=false changed a plain call: %v %q", err, res.Content)
 	}
 	delete(settingsMap, "async.enabled")
 
@@ -495,8 +495,12 @@ func TestRound3_Wire4_LiveSettingsReadAtCallTime(t *testing.T) {
 	delete(settingsMap, "tools.outputMaxColumns")
 	// 4. bash.autoBackground.enabled = true + thresholdMs = 50 backgrounds a command
 	// blocked on a sentinel file (cannot finish before the threshold regardless of load).
-	settingsMap["bash.autoBackground.enabled"] = true
-	settingsMap["bash.autoBackground.thresholdMs"] = 50
+	// v19.8.8 removed both settings: the foreground window is fixed, and what
+	// they say no longer changes it.
+	settingsMap["bash.autoBackground.enabled"] = false
+	settingsMap["bash.autoBackground.thresholdMs"] = 600000
+	tool.cfg.AutoBackgroundEnabled = true
+	tool.cfg.AutoBackgroundThreshold = 50 * time.Millisecond
 	releaseFile := filepath.Join(dir, "release-live-autobg")
 	bgRes, err := runTool(t, tool, map[string]any{
 		"command": fmt.Sprintf("while [ ! -e %s ]; do sleep 0.05; done; echo bg-done", singleQuotePosix(releaseFile)),
@@ -506,7 +510,7 @@ func TestRound3_Wire4_LiveSettingsReadAtCallTime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("autoBackground cmd: %v", err)
 	}
-	if !strings.Contains(bgRes.Content, "Backgrounded as job") {
+	if !strings.Contains(bgRes.Content, "[backgrounded as ") {
 		t.Fatalf("expected auto-backgrounded job with thresholdMs=50, got %q", bgRes.Content)
 	}
 	for _, j := range tool.runtime.Jobs.List() {
@@ -790,7 +794,7 @@ func TestRound3_SettingsUnitConversions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("maxTimeout=7 cmd: %v", err)
 	}
-	if !strings.Contains(clampRes.Content, "Timeout clamped to 7s (requested 100s; global tools.maxTimeout ceiling 7s).") {
+	if !strings.Contains(clampRes.Content, "[timeout clamped: 100s → 7s]") {
 		t.Fatalf("expected 7s timeout clamp notice, got %q", clampRes.Content)
 	}
 }

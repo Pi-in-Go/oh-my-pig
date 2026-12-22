@@ -14,6 +14,16 @@ Port of omp's managed-skills primitives and `manage_skill` tool (`https://github
 - `packages/coding-agent/src/discovery/builtin.ts:343-366` → `tool.go` (`EventResourcesDiscover` handler contributing `<agentDir>/managed-skills` in `skillPaths` when the directory exists, using `settings.AgentDirForContext`).
 - `packages/coding-agent/src/prompts/tools/manage-skill.md` → `prompts/manage-skill.md` (embedded verbatim).
 
+## Re-checked at `v19.8.8`
+
+The four prompt files are byte-identical and nothing under `autolearn/` or `tools/manage-skill.ts` changed between
+v19.6.0 and v19.8.8. Two things omp added before v19.6.0 are not in the port:
+
+| Feature | Upstream file | State |
+|---|---|---|
+| Provenance in a managed skill's frontmatter (`x-omp-provenance`: generator, created, updated, sessions, projects) and `listManagedSkills` | `autolearn/managed-skills.ts` | Not ported. Skills are written with `name` and `description` only. |
+| `autolearn.maxTurns` (bound on one detached capture run) | `autolearn/settings.ts` | Not read: the port's capture is a follow-up turn of the session, not a detached run. |
+
 ## Settings
 
 | Key | Default | Honoured | Notes |

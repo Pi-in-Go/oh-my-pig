@@ -111,6 +111,10 @@ func TestOmpParity_NativeReadBareRowAndInlineError(t *testing.T) {
 //
 // upstream: packages/tui/src/tools/edit.ts:1552-1561
 func TestOmpParity_EditCardHeaderAndSGR(t *testing.T) {
+	// This test feeds a read's anchor header back to edit, so it runs in hashline mode.
+	prevEditMode := files.DefaultEditMode
+	files.DefaultEditMode = "hashline"
+	t.Cleanup(func() { files.DefaultEditMode = prevEditMode })
 	// Real omp v19.1.1 captured edit card lines (plain text, 120 cols, from
 	// /tmp/omp-proof9-ansi/diff.txt lines 25-30 / omp.raw.bin):
 	const ompAbsPath = "/tmp/omp-proof9-ansi/omp/work/notes.txt"
@@ -1693,5 +1697,20 @@ func TestOmpParity_SessionAccentAndAutoTitle(t *testing.T) {
 	}
 	if isLowSignalTitleInput("Use the bash tool to run printf") {
 		t.Errorf("expected concrete task prompt not to be low-signal")
+	}
+}
+
+func TestPreciseModeSegmentRendering(t *testing.T) {
+	txt, col := formatModeSegmentFull(unicodeSymbolSet, StatusLineData{ModePrecise: true}, time.Time{})
+	if txt != "⌖ Precise" || col != "accent" {
+		t.Fatalf("unicode ModePrecise = (%q, %q), want (\"⌖ Precise\", \"accent\")", txt, col)
+	}
+	txtNerd, colNerd := formatModeSegmentFor(nerdSymbolSet, "PRECISE")
+	if txtNerd != "\uf05b Precise" || colNerd != "accent" {
+		t.Fatalf("nerd ModeLabel PRECISE = (%q, %q), want (\"\\uf05b Precise\", \"accent\")", txtNerd, colNerd)
+	}
+	txtASCII, colASCII := formatModeSegmentFor(asciiSymbolSet, "PRECISE")
+	if txtASCII != "Precise" || colASCII != "accent" {
+		t.Fatalf("ascii ModeLabel PRECISE = (%q, %q), want (\"Precise\", \"accent\")", txtASCII, colASCII)
 	}
 }

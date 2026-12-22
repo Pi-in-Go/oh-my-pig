@@ -64,22 +64,16 @@ func resolveAutoBackgroundWaitMs(thresholdMs int, timeoutSec *float64) int {
 	return thresholdMs
 }
 
-// formatEvalBackgroundNotice formats omp's model-facing footer when an eval
-// cell auto-backgrounds, matching formatBackgroundNotice in
-// packages/tui/src/tools/bash.ts:69-75 (imported by tools/eval.ts:10,754) plus
-// the kernel-busy reminder from eval.md:96.
+// formatEvalBackgroundNotice is the model-facing line of a cell that was
+// backgrounded: the effective deadline of the job, not time remaining.
+// upstream: packages/coding-agent/src/tools/details/bash.ts formatBackgroundNotice
+// (used by tools/eval.ts buildBackgroundStartResult), v19.8.8
 func formatEvalBackgroundNotice(jobID string, timeoutSec *float64) string {
-	deadline := " (no deadline)"
+	deadline := "no deadline"
 	if timeoutSec != nil && *timeoutSec > 0 {
-		deadline = fmt.Sprintf(
-			" (killed once it has run %ss in total; `timeout: 0` disables the deadline)",
-			formatTimeoutNumber(*timeoutSec),
-		)
+		deadline = fmt.Sprintf("deadline %ss total", formatTimeoutNumber(*timeoutSec))
 	}
-	return fmt.Sprintf(
-		"Backgrounded as job %s%s (kernel stays busy until it finishes); its output is injected into the conversation as a follow-up the moment it finishes. Do NOT poll for it (no `sleep`, `ps`, `pgrep`, `top`, `pidwait`, log tailing): every poll is a wasted turn. Do other work, or end your reply and wait to be woken.",
-		jobID, deadline,
-	)
+	return fmt.Sprintf("[backgrounded as %s, %s; result arrives as follow-up; never poll]", jobID, deadline)
 }
 
 func formatEvalJobLabel(title, code string) string {

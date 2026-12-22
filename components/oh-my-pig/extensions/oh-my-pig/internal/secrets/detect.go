@@ -204,17 +204,15 @@ func (p BuiltinPattern) FindMatches(text string) [][2]int {
 type DetectionKind string
 
 const (
-	KindPattern       DetectionKind = "pattern"
-	KindURLPassword   DetectionKind = "url-password"
-	KindEnvAssignment DetectionKind = "env-assignment"
-	KindHighEntropy   DetectionKind = "high-entropy"
+	KindPattern     DetectionKind = "pattern"
+	KindURLPassword DetectionKind = "url-password"
+	KindHighEntropy DetectionKind = "high-entropy"
 )
 
 var detectionPriority = map[DetectionKind]int{
-	KindPattern:       0,
-	KindURLPassword:   1,
-	KindEnvAssignment: 2,
-	KindHighEntropy:   3,
+	KindPattern:     0,
+	KindURLPassword: 1,
+	KindHighEntropy: 2,
 }
 
 // DetectedSecret is one match returned by DetectSecrets.
@@ -229,35 +227,19 @@ type DetectedSecret struct {
 }
 
 var (
-	reEnvAssign       = regexp.MustCompile(`(?:^|[\s;,])(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(?:"([^"\n]{8,})"|'([^'\n]{8,})'|([^\s"'` + "`" + `;#]{8,}))`)
-	reAlreadyPlace    = regexp.MustCompile(`(?s)^\$\$.*\$\$$`)
-	reShellVarRef     = regexp.MustCompile(`(?i)^\$(?:[a-z_]\w*|\{[a-z_]\w*\})$`)
-	rePlaceholderWord = regexp.MustCompile(`(?i)^(?:change[-_ ]?me|your[-_ ](?:api[-_ ]?key|token|password)|replace[-_ ]?me|<[^>]*>)$`)
-	reUUID            = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	reURILike         = regexp.MustCompile(`(?i)^(?:@s:|[a-z][a-z0-9+.-]*://|\.{1,2}/|~/|[a-z]:[\\/]|[a-z_]\w*=[^=])`)
-	reEmailLike       = regexp.MustCompile(`^[^@]+@[^@]+\.[^@]+$`)
-	rePathSep         = regexp.MustCompile(`[^/\\]+[/\\][^/\\]+`)
-	reSlugPart        = regexp.MustCompile(`^(?:[a-z]+|[A-Z]+|[a-zA-Z]{4,}|\d+|[a-zA-Z]\d{1,4}|\d{3,4}[a-zA-Z])$`)
-	reThreeLower      = regexp.MustCompile(`[a-z]{3}`)
-	reSlugSplit       = regexp.MustCompile(`[-_.]+`)
-	reFileExt         = regexp.MustCompile(`\.(?:[a-z][a-z0-9]{0,4}|[A-Z][A-Z0-9]{0,4})$`)
-	rePrintableASCII  = regexp.MustCompile(`^[\x21-\x7e]+$`)
-	reHexOnly         = regexp.MustCompile(`(?i)^[a-f0-9]+$`)
-	reAlphaNumStrip   = regexp.MustCompile(`[^a-z0-9]`)
+	reAlreadyPlace   = regexp.MustCompile(`(?s)^\$\$.*\$\$$`)
+	reUUID           = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	reURILike        = regexp.MustCompile(`(?i)^(?:@s:|[a-z][a-z0-9+.-]*://|\.{1,2}/|~/|[a-z]:[\\/]|[a-z_]\w*=[^=])`)
+	reEmailLike      = regexp.MustCompile(`^[^@]+@[^@]+\.[^@]+$`)
+	rePathSep        = regexp.MustCompile(`[^/\\]+[/\\][^/\\]+`)
+	reSlugPart       = regexp.MustCompile(`^(?:[a-z]+|[A-Z]+|[a-zA-Z]{4,}|\d+|[a-zA-Z]\d{1,4}|\d{3,4}[a-zA-Z])$`)
+	reThreeLower     = regexp.MustCompile(`[a-z]{3}`)
+	reSlugSplit      = regexp.MustCompile(`[-_.]+`)
+	reFileExt        = regexp.MustCompile(`\.(?:[a-z][a-z0-9]{0,4}|[A-Z][A-Z0-9]{0,4})$`)
+	rePrintableASCII = regexp.MustCompile(`^[\x21-\x7e]+$`)
+	reHexOnly        = regexp.MustCompile(`(?i)^[a-f0-9]+$`)
+	reAlphaNumStrip  = regexp.MustCompile(`[^a-z0-9]`)
 )
-
-func isRepeatedChar(s string) bool {
-	if len(s) == 0 {
-		return false
-	}
-	first := s[0]
-	for i := 1; i < len(s); i++ {
-		if s[i] != first {
-			return false
-		}
-	}
-	return true
-}
 
 func isHexHash(s string) bool {
 	n := len(s)
@@ -334,41 +316,6 @@ func DetectSecrets(text string) []DetectedSecret {
 			Value:         pw,
 			Kind:          KindURLPassword,
 			Label:         "URL password",
-			SuggestedName: sug,
-		})
-	}
-
-	// Stage 3: env assignments
-	for _, loc := range reEnvAssign.FindAllStringSubmatchIndex(text, -1) {
-		if len(loc) < 10 || loc[2] < 0 {
-			continue
-		}
-		varName := text[loc[2]:loc[3]]
-		if !EnvKeySecretRe.MatchString(varName) {
-			continue
-		}
-		var vs, ve int
-		switch {
-		case loc[4] >= 0:
-			vs, ve = loc[4], loc[5]
-		case loc[6] >= 0:
-			vs, ve = loc[6], loc[7]
-		case loc[8] >= 0:
-			vs, ve = loc[8], loc[9]
-		default:
-			continue
-		}
-		val := text[vs:ve]
-		if reAlreadyPlace.MatchString(val) || reShellVarRef.MatchString(val) || rePlaceholderWord.MatchString(val) || isRepeatedChar(val) {
-			continue
-		}
-		sug, _ := NormalizeID(varName)
-		found = append(found, DetectedSecret{
-			Start:         vs,
-			End:           ve,
-			Value:         val,
-			Kind:          KindEnvAssignment,
-			Label:         "Environment assignment",
 			SuggestedName: sug,
 		})
 	}

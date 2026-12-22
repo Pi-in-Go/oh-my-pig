@@ -91,6 +91,7 @@ var (
 )
 
 func cleanupSearchSession(sessionID string) {
+	findJudgeSlotsBySession.Delete(sessionID)
 	if sessionID == "" {
 		return
 	}
@@ -394,7 +395,6 @@ func Register(e *sdk.Extension) {
 				"limit": map[string]any{
 					"type":    "integer",
 					"minimum": 1,
-					"maximum": 200,
 				},
 			},
 			"additionalProperties": false,

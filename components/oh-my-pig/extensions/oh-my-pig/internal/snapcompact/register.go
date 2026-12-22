@@ -31,8 +31,12 @@ func isTopLevelForSurface(ctx sdk.Context) bool {
 	return IsSubagent == nil || !IsSubagent(ctx)
 }
 
-// DefaultMethodOrder mirrors packages/coding-agent/src/session/compaction-methods.ts.
-var DefaultMethodOrder = []string{"remote", "snapcompact", "handoff", "shake", "soft"}
+// DefaultMethodOrder is omp's default `compaction.methodOrder`. Of these the port runs `snapcompact` itself
+// and leaves `soft` and `handoff` to PiG's own summary; `remote`, `spotlight`, `shake` and `smolscan` are
+// passed over when the order is walked (wantsSnapcompactForMethodOrder), so the two names v19.6 added
+// change nothing here.
+// upstream: packages/coding-agent/src/session/compaction/registry.ts DEFAULT_COMPACTION_METHOD_ORDER
+var DefaultMethodOrder = []string{"remote", "snapcompact", "handoff", "spotlight", "shake", "smolscan", "soft"}
 
 // ParsedCompactArgs holds the result of parsing `/compact [mode] [focus]`.
 type ParsedCompactArgs struct {
@@ -72,6 +76,11 @@ type sessionState struct {
 	// pendingMode is a one-shot mode override from `/compact <mode>` consumed by
 	// the next session_before_compact event.
 	pendingMode string
+
+	// backgroundCompacting is true while an explicit background `/compact handoff`
+	// is in flight so mid-turn threshold compaction does not invalidate its snapshot
+	// (oh-my-pi #22600).
+	backgroundCompacting bool
 
 	// cachedArchive holds the latest snapcompact archive for the session so
 	// EventContext does not re-scan session JSONL entries on every turn.
@@ -262,7 +271,9 @@ func (m *manager) onInput(ctx sdk.Context, data map[string]any) (any, error) {
 	case "handoff":
 		m.mu.Lock()
 		if sid != "" {
-			m.stateLocked(sid).pendingMode = "handoff"
+			st := m.stateLocked(sid)
+			st.pendingMode = "handoff"
+			st.backgroundCompacting = true
 		}
 		m.mu.Unlock()
 		instr := parsed.Instructions
@@ -302,6 +313,7 @@ func (m *manager) resetTransientState(sid string) {
 	}
 	m.mu.Lock()
 	if st, ok := m.sessions[sid]; ok {
+		st.backgroundCompacting = false
 		st.shake.pendingEdits = nil
 		st.shake.pendingOrder = nil
 		st.midTurn = midTurnState{}
@@ -316,6 +328,7 @@ func (m *manager) onSessionCompact(ctx sdk.Context, data map[string]any) (any, e
 	}
 	m.mu.Lock()
 	if st, ok := m.sessions[sid]; ok {
+		st.backgroundCompacting = false
 		st.midTurn.lastMidTurnFirstKept = ""
 		st.midTurn.overflowPending = false
 		st.midTurn.overflowReason = ""
@@ -385,8 +398,9 @@ func wantsSnapcompactForMethodOrder(order []string, forcedMode string, customIns
 	if strings.TrimSpace(customInstructions) != "" {
 		return false, false
 	}
-	// Walk configured methodOrder: skip "remote" (host-only server compaction) and
-	// "shake" (in-place pruning); if "snapcompact" comes before "soft"/"handoff", use it.
+	// Walk configured methodOrder: skip "remote" (host-only server compaction), "shake" (in-place
+	// pruning, run by /shake only), and "spotlight" and "smolscan" (not ported); if "snapcompact" comes
+	// before "soft"/"handoff", use it.
 	for _, method := range order {
 		switch strings.ToLower(strings.TrimSpace(method)) {
 		case "snapcompact":
@@ -414,6 +428,16 @@ func resolveActiveModel(ctx sdk.Context) ModelTarget {
 		}
 		if baseURL, ok := reg["baseUrl"].(string); ok {
 			target.BaseURL = baseURL
+		}
+		if tr, ok := reg["transport"].(string); ok {
+			target.Transport = tr
+		}
+		if hooked, ok := reg["customStreamHook"].(bool); ok && hooked {
+			target.CustomStreamHook = true
+		} else if hooked, ok := reg["hasStreamHook"].(bool); ok && hooked {
+			target.CustomStreamHook = true
+		} else if reg["stream"] != nil {
+			target.CustomStreamHook = true
 		}
 		if target.ContextWindow <= 0 {
 			if cw, ok := numberField(reg, "contextWindow"); ok {

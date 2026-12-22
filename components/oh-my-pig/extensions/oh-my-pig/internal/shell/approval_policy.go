@@ -69,6 +69,7 @@ var launcherSpecs = map[string]launcherSpec{
 	"stdbuf":    {valueOpts: []string{"-i", "-o", "-e", "--input", "--output", "--error"}},
 	"exec":      {valueOpts: []string{"-a"}},
 	"nohup":     {},
+	"setsid":    {}, // upstream: tools/bash-approval-policy.ts (v19.4.10)
 	"command":   {},
 	"builtin":   {},
 	"noglob":    {},

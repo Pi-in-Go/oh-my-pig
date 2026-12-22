@@ -21,6 +21,9 @@ const (
 	FastModeBeta = "fast-mode-2026-02-01"
 	// ExtendedContextBeta is the Anthropic beta token for 1M extended context.
 	ExtendedContextBeta = "context-1m-2025-08-07"
+	// CacheKeepaliveBeta is the Anthropic beta token for prompt-cache keepalive.
+	// upstream: packages/ai/src/providers/anthropic-headers.ts:80
+	CacheKeepaliveBeta = "cache-keepalive-2026-09-03"
 
 	// Canonical service tier values.
 	TierNone      = "none"
@@ -315,6 +318,12 @@ func (m *manager) effectiveServiceTier(ctx sdk.Context, sid string, family wireF
 	if Setting == nil {
 		return "", false
 	}
+	// Check provider-specific `tier.devin` first when on a Devin provider.
+	if activeProviderLower(ctx) == "devin" {
+		if t := normalizeTierValue(Setting(ctx, "tier.devin")); t != "" {
+			return t, false
+		}
+	}
 	// Check family-specific omp tier.* setting first, then generic serviceTier.
 	var familyKey string
 	switch family {
@@ -343,12 +352,28 @@ func (m *manager) hasAnyServiceTierConfigured(ctx sdk.Context, sid string) bool 
 	if Setting == nil {
 		return false
 	}
-	for _, key := range []string{"serviceTier", "tier.anthropic", "tier.openai", "tier.google"} {
+	for _, key := range []string{"serviceTier", "tier.anthropic", "tier.openai", "tier.google", "tier.devin"} {
 		if normalizeTierValue(Setting(ctx, key)) != "" {
 			return true
 		}
 	}
 	return false
+}
+
+func (m *manager) isAnthropicCacheKeepaliveEnabled(ctx sdk.Context) bool {
+	if Setting == nil {
+		return false
+	}
+	b, _ := Setting(ctx, "providers.anthropic.cacheKeepalive").(bool)
+	return b
+}
+
+func (m *manager) isOpenAIExternalWebAccessDisabled(ctx sdk.Context) bool {
+	if Setting == nil {
+		return false
+	}
+	b, ok := Setting(ctx, "providers.openaiExternalWebAccess").(bool)
+	return ok && !b
 }
 
 func (m *manager) isExtendedContextEnabled(ctx sdk.Context, sid string) bool {
@@ -372,9 +397,11 @@ func (m *manager) onBeforeProviderRequest(ctx sdk.Context, data map[string]any) 
 	forced := m.getForcedTool(sid)
 	hasTier := m.hasAnyServiceTierConfigured(ctx, sid)
 	extCtx := m.isExtendedContextEnabled(ctx, sid)
+	cacheKeepalive := m.isAnthropicCacheKeepaliveEnabled(ctx)
+	disableOpenAIWeb := m.isOpenAIExternalWebAccessDisabled(ctx)
 
 	// Fast no-op path: keep default/oracle requests 100% untouched.
-	if forced == "" && !hasTier && !extCtx {
+	if forced == "" && !hasTier && !extCtx && !cacheKeepalive && !disableOpenAIWeb {
 		return nil, nil
 	}
 
@@ -401,9 +428,16 @@ func (m *manager) onBeforeProviderRequest(ctx sdk.Context, data map[string]any) 
 		if extCtx {
 			betas = append(betas, ExtendedContextBeta)
 		}
+		if cacheKeepalive {
+			betas = append(betas, CacheKeepaliveBeta)
+		}
 		if len(betas) > 0 {
 			mergePayloadBetas(payload, betas...)
 		}
+	}
+
+	if disableOpenAIWeb && (family == familyOpenAIResponses || family == familyOpenAICompletions) {
+		applyOpenAIExternalWebAccess(payload, false)
 	}
 
 	if forced != "" {
@@ -422,9 +456,10 @@ func (m *manager) onBeforeProviderHeaders(ctx sdk.Context, data map[string]any) 
 	sid := sessionIDOf(ctx)
 	extCtx := m.isExtendedContextEnabled(ctx, sid)
 	hasTier := m.hasAnyServiceTierConfigured(ctx, sid)
+	cacheKeepalive := m.isAnthropicCacheKeepaliveEnabled(ctx)
 
 	// Fast no-op path: do not touch headers at all when nothing is active.
-	if !extCtx && !hasTier {
+	if !extCtx && !hasTier && !cacheKeepalive {
 		return nil, nil
 	}
 
@@ -450,6 +485,9 @@ func (m *manager) onBeforeProviderHeaders(ctx sdk.Context, data map[string]any) 
 	}
 	if extCtx {
 		betas = append(betas, ExtendedContextBeta)
+	}
+	if cacheKeepalive {
+		betas = append(betas, CacheKeepaliveBeta)
 	}
 	if len(betas) == 0 {
 		return nil, nil
@@ -616,6 +654,28 @@ func applyServiceTierToPayload(payload map[string]any, family wireFamily, tier s
 	}
 }
 
+// applyOpenAIExternalWebAccess sets `external_web_access` on OpenAI `web_search`
+// tool definitions inside payload["tools"] when providers.openaiExternalWebAccess is false.
+// upstream: packages/coding-agent/test/web/search/openai.test.ts:131-141
+func applyOpenAIExternalWebAccess(payload map[string]any, allowLive bool) {
+	if allowLive {
+		return
+	}
+	rawTools, ok := payload["tools"].([]any)
+	if !ok {
+		return
+	}
+	for _, item := range rawTools {
+		tm, ok := item.(map[string]any)
+		if !ok || tm == nil {
+			continue
+		}
+		if typ, _ := tm["type"].(string); typ == "web_search" || typ == "web_search_preview" {
+			tm["external_web_access"] = false
+		}
+	}
+}
+
 // mergeAnthropicBetaHeaders merges one or more beta tokens into headers'
 // `anthropic-beta` CSV header, preserving key casing and deduplicating tokens.
 // upstream: packages/ai/src/providers/anthropic-headers.ts:26-53
@@ -681,7 +741,7 @@ func providerSupportsServiceTier(provider string, family wireFamily) bool {
 		return provider == "anthropic"
 	case familyOpenAICompletions, familyOpenAIResponses:
 		switch provider {
-		case "openai", "openai-codex", "azure-openai-responses", "azure-openai", "openrouter":
+		case "openai", "openai-codex", "azure-openai-responses", "azure-openai", "openrouter", "devin":
 			return true
 		}
 		return false

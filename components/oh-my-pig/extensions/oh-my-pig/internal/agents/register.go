@@ -140,6 +140,10 @@ func RegisterWithRuntime(e *sdk.Extension, rt *Runtime) {
 		}
 		return nil, nil
 	})
+
+	// Register headless `--output-schema` print-mode hooks (no-op unless
+	// cli_hook.go armed SetHeadlessOutputSchema).
+	registerHeadlessOutputSchemaHooks(e, rt, nil)
 }
 
 // taskToolAdvertisedSignature computes a deterministic fingerprint of every

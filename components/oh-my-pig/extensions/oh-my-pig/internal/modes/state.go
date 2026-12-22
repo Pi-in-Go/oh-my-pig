@@ -19,6 +19,7 @@ const (
 	ModeGoalPaused = "goal_paused"
 	ModeLoop       = "loop"
 	ModeLoopPaused = "loop_paused"
+	ModePrecise    = "precise"
 )
 
 // Custom session entry types persisted via ctx.AppendEntry so mode state survives
@@ -45,6 +46,11 @@ var ParentSession func(ctx sdk.Context) (parentSessionID string, isSubagent bool
 // `/goal`, `/guided-goal`, and `/clear` refuse entry while Vibe mode is active,
 // matching omp (`interactive-mode.ts:6275, 6543, 7325, 7634, 7679`).
 var VibeActive func(ctx sdk.Context) bool
+
+// PredictNextUserMessage runs an ephemeral, tool-free single next-user-message
+// prediction against the session transcript. Wired by the integrator to
+// `prediction.RunEphemeralSinglePrediction`.
+var PredictNextUserMessage func(goCtx context.Context, sdkCtx sdk.Context, messages []map[string]any) (string, bool)
 
 // ResolveRole resolves a model role selector (e.g. "@smol", "@slow:high",
 // "pi/plan", "*") to a provider, model ID, and optional thinking level.
@@ -249,12 +255,30 @@ type sessionState struct {
 	// /cleanse single-active-run guard
 	cleanseActive bool
 	cleanseCancel func()
+	// /btw and /omfg active-run cancel hooks for Escape priority chain
+	btwActive  bool
+	btwCancel  context.CancelFunc
+	omfgActive bool
+	omfgCancel context.CancelFunc
 	// /prewalk one-shot model handoff state
 	prewalk prewalkState
 	// /btw latest drafted <inject> block (btw.inject)
 	btwLastInject string
 	// Additional workspace directories (/add-dir, /remove-dir, /dirs)
 	extraDirs []string
+	// Model preset the session is on (/modelpreset switch) and what it was on
+	// before its first switch (/modelpreset clear goes back to it).
+	presetName     string
+	presetBaseline *modelPresetBaseline
+
+	// Precise mode state (/precise auto-continuation)
+	preciseEnabled         bool
+	preciseCorrectionCount int
+	preciseLastPrediction  string
+	precisePromptGen       uint64
+
+	// Cross-turn identical tool-call loop guard (model.toolCallLoopGuard.*)
+	toolCallLoopGuard *ToolCallLoopGuard
 }
 
 // strictSessionID returns the session ID from ctx, or "" when it cannot be
@@ -337,6 +361,8 @@ func (m *manager) currentMode(ctx sdk.Context) string {
 		return ModeLoopPaused
 	case st.loopEnabled:
 		return ModeLoop
+	case st.preciseEnabled:
+		return ModePrecise
 	default:
 		return ModeNone
 	}
@@ -399,6 +425,8 @@ func (m *manager) syncStatus(ctx sdk.Context, st *sessionState) {
 		ctx.SetStatus(statusKeyMode, label)
 	case st.goalState != nil && st.goalState.Goal.Status == GoalStatusPaused:
 		ctx.SetStatus(statusKeyMode, "GOAL (paused)")
+	case st.preciseEnabled:
+		ctx.SetStatus(statusKeyMode, "PRECISE")
 	default:
 		ctx.ClearStatus(statusKeyMode)
 	}

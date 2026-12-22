@@ -335,6 +335,31 @@ func TestUntaggedHeadAndTailInsertsDoNotApply(t *testing.T) {
 	}
 }
 
+// upstream: crates/edit/tests/hashline_patcher.rs: "head_and_tail_inserts_need_a_tag_this_session_issued_for_the_file"
+func TestHeadAndTailInsertsNeedTagThisSessionIssued(t *testing.T) {
+	const src = "alpha\nbeta\ngamma\n"
+	w := newTestWorkspace(t)
+	w.writeFile("a.txt", src)
+	// A tag the session never issued (made up, or a `[path#TAG]` row copied
+	// from text the model read) does not reach a file it never saw.
+	for _, op := range []string{"PUT >$:", "PUT <1:"} {
+		if _, _, err := w.apply(fmt.Sprintf("[a.txt#0000]\n%s\n+pwned\n", op)); err == nil {
+			t.Fatalf("%s: an unissued tag applied", op)
+		}
+		if got, _ := os.ReadFile(filepath.Join(w.dir, "a.txt")); string(got) != src {
+			t.Fatalf("%s: file changed to %q", op, got)
+		}
+	}
+	// A tag it issued for an earlier version still appends past the drift.
+	stale := w.snapshot("a.txt", "alpha\n", nil)
+	if _, _, err := w.apply(fmt.Sprintf("[a.txt#%s]\nPUT >$:\n+delta\n", stale)); err != nil {
+		t.Fatalf("a stale tag from this session must apply head/tail edits: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(w.dir, "a.txt")); string(got) != src+"delta\n" {
+		t.Fatalf("file = %q", got)
+	}
+}
+
 // upstream: crates/edit/tests/hashline_patcher.rs: "header_only_input_gets_the_current_tag"
 func TestHeaderOnlyInputGetsCurrentTag(t *testing.T) {
 	const src = "alpha\nbeta\ngamma\n"
@@ -343,10 +368,40 @@ func TestHeaderOnlyInputGetsCurrentTag(t *testing.T) {
 		w := newTestWorkspace(t)
 		w.writeFile("a.txt", src)
 		_, _, err := w.apply(hdr + "\n")
-		want := fmt.Sprintf("Edit rejected for a.txt: no ops follow the header; put them under this file's current tag, #%s.", current)
-		if err == nil || err.Error() != want {
-			t.Fatalf("%s: err=%v, want %q", hdr, err, want)
+		wantPrefix := fmt.Sprintf("Edit rejected for a.txt: no ops follow the header; put them under this file's current tag, #%s.", current)
+		if err == nil || !strings.HasPrefix(err.Error(), wantPrefix) {
+			t.Fatalf("%s: err=%v, want prefix %q", hdr, err, wantPrefix)
 		}
+		for _, form := range []string{"`PUT N.=M:`", "`PUT <N:`", "`PUT >N:`", "`+`-prefixed body rows", "`CUT N.=M`"} {
+			if !strings.Contains(err.Error(), form) {
+				t.Fatalf("%s: missing op form %s in %v", hdr, form, err)
+			}
+		}
+	}
+}
+
+func TestStaleMismatchRelocatesMovedAndChangedAnchors(t *testing.T) {
+	w := newTestWorkspace(t)
+	orig := "one\ntwo\nthree\nfour\nfive\nsix\n"
+	w.writeFile("a.txt", orig)
+	oldTag := w.store.RecordReadWholeFile(filepath.Join(w.dir, "a.txt"), orig)
+
+	// Insert two lines at top and modify line 3 ("three" -> "THREE")
+	updated := "zeroA\nzeroB\none\ntwo\nTHREE\nfour\nfive\nsix\n"
+	w.writeFile("a.txt", updated)
+
+	// Anchor line 3 ("three") and line 5 ("five" -> shifted to 7, with content modified at line 3)
+	// Using CUT on line 5 and PUT on line 3 with wrong body so recovery fails and mismatch triggers.
+	_, _, err := w.apply(fmt.Sprintf("[a.txt#%s]\nPUT 3.=3:\n+changed-three\nPUT 5.=5:\n+changed-five\n", oldTag))
+	if err == nil {
+		t.Fatalf("expected stale mismatch error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, fmt.Sprintf("Lines moved since #%s: 5→7.", oldTag)) {
+		t.Fatalf("expected moved anchor note in:\n%s", msg)
+	}
+	if !strings.Contains(msg, fmt.Sprintf("Changed since #%s: line 3 (nearest current row 5).", oldTag)) {
+		t.Fatalf("expected changed anchor note in:\n%s", msg)
 	}
 }
 

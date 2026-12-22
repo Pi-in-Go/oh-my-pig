@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/autolearn"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ompsession"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/skillshare"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/surface"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -387,6 +390,32 @@ func (m *manager) handleDirsCommand(ctx sdk.Context, _ string) error {
 	return nil
 }
 
+// shellPathArg reads a path as pasted from a shell or Finder's "Copy as
+// Pathname": one pair of enclosing quotes goes, and outside Windows (where `\`
+// separates) every backslash escape (`Mobile\ Documents`) is the character it
+// escapes.
+// upstream: packages/coding-agent/src/slash-commands/builtin-lifecycle.ts shellPathArg (v19.8.8)
+func shellPathArg(arg string, windows bool) string {
+	trimmed := strings.TrimSpace(arg)
+	if len(trimmed) > 1 {
+		if q := trimmed[0]; (q == '"' || q == '\'') && trimmed[len(trimmed)-1] == q {
+			return trimmed[1 : len(trimmed)-1]
+		}
+	}
+	if windows || !strings.Contains(trimmed, `\`) {
+		return trimmed
+	}
+	var b strings.Builder
+	runes := []rune(trimmed)
+	for i := 0; i < len(runes); i++ {
+		if runes[i] == '\\' && i+1 < len(runes) && runes[i+1] != '\n' {
+			i++
+		}
+		b.WriteRune(runes[i])
+	}
+	return b.String()
+}
+
 // handleAddDirCommand implements `/add-dir <path>`.
 // upstream: packages/coding-agent/src/slash-commands/builtin-lifecycle.ts:131-161,659-666
 func (m *manager) handleAddDirCommand(ctx sdk.Context, args string) error {
@@ -402,7 +431,7 @@ func (m *manager) handleAddDirCommand(ctx sdk.Context, args string) error {
 		notifyWarn(ctx, formatWorkspaceDirs(lines, "Usage: /add-dir <path>"))
 		return nil
 	}
-	target := resolveDirArg(args, ctx.Cwd())
+	target := resolveDirArg(shellPathArg(args, runtime.GOOS == "windows"), ctx.Cwd())
 	info, err := os.Stat(target)
 	if err != nil {
 		notifyError(ctx, fmt.Sprintf("Directory does not exist: %s", target))
@@ -522,128 +551,193 @@ Learned (auto-learn managed) skills:
   /skills learned                               Review learned skills and their provenance
   /skills forget <name>                         Delete a learned skill`
 
+func parseSkillTargets(rest string) (names []string, global bool, errMsg string) {
+	for _, token := range strings.Fields(rest) {
+		if token == "--global" || token == "-g" {
+			global = true
+		} else if strings.HasPrefix(token, "-") {
+			return nil, false, fmt.Sprintf("Unknown option: %s\n\n%s", token, skillsUsage)
+		} else {
+			names = append(names, token)
+		}
+	}
+	return names, global, ""
+}
+
+func resolveSkillAgentDir(ctx sdk.Context) string {
+	if AgentDirForContext != nil {
+		if dir := strings.TrimSpace(AgentDirForContext(ctx)); dir != "" {
+			return dir
+		}
+	}
+	if ch, err := ctx.ConfigHome(); err == nil && strings.TrimSpace(ch) != "" {
+		return filepath.Join(strings.TrimSpace(ch), "agent")
+	}
+	return autolearn.DefaultAgentDir()
+}
+
+func resolveSkillRegistryURL(ctx sdk.Context) string {
+	if skillRegistryBaseURL != skillshare.DefaultSkillsURL {
+		return skillRegistryBaseURL
+	}
+	if configured := strings.TrimSpace(readModeSettingString(ctx, "skills.registryUrl")); configured != "" {
+		return configured
+	}
+	return skillRegistryBaseURL
+}
+
+func skillInstallHooks(ctx sdk.Context) skillshare.InstallHooks {
+	return skillshare.InstallHooks{
+		Warn: func(message string) {
+			notifyWarn(ctx, message)
+		},
+		ConfirmScripts: func(req skillshare.ScriptApprovalRequest) (bool, error) {
+			confirmed, err := ctx.Confirm("Install skill with scripts?", skillshare.FormatScriptApproval(req))
+			if err != nil {
+				return false, err
+			}
+			b, ok := confirmed.(bool)
+			return ok && b, nil
+		},
+	}
+}
+
+func reportSkillChanges(ctx sdk.Context, changes []skillshare.SkillChange) {
+	if len(changes) == 0 {
+		notifyInfo(ctx, "Registry skills are already up to date.")
+		return
+	}
+	ctx.RefreshTools()
+	notifyInfo(ctx, skillshare.FormatSkillChanges(changes))
+}
+
 // handleSkillsCommand implements `/skills [search|install|installed|update|learned|forget]`.
-// upstream: packages/coding-agent/src/slash-commands/builtin-skills.ts:80-169
+// upstream: packages/coding-agent/src/slash-commands/builtin-skills.ts:116-195
 func (m *manager) handleSkillsCommand(ctx sdk.Context, args string) error {
-	fields := strings.Fields(strings.TrimSpace(args))
-	if len(fields) == 0 {
+	trimmed := strings.TrimSpace(args)
+	if trimmed == "" {
 		notifyInfo(ctx, skillsUsage)
 		return nil
 	}
-	verb := strings.ToLower(fields[0])
-	rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(args), fields[0]))
-
-	agentDir := ""
-	if AgentDirForContext != nil {
-		agentDir = strings.TrimSpace(AgentDirForContext(ctx))
+	verb := strings.ToLower(trimmed)
+	rest := ""
+	if idx := strings.IndexAny(trimmed, " \t\n\r\v\f"); idx >= 0 {
+		verb = strings.ToLower(trimmed[:idx])
+		rest = strings.TrimSpace(trimmed[idx+1:])
 	}
-	if agentDir == "" {
-		if ch, err := ctx.ConfigHome(); err == nil {
-			agentDir = strings.TrimSpace(ch)
-		}
-	}
+	agentDir := resolveSkillAgentDir(ctx)
 
 	switch verb {
-	case "installed":
-		var lines []string
-		for _, root := range []struct {
-			label string
-			dir   string
-		}{
-			{"project", filepath.Join(ctx.Cwd(), ".pig", "skills")},
-			{"project (.omp)", filepath.Join(ctx.Cwd(), ".omp", "skills")},
-			{"user", filepath.Join(agentDir, "skills")},
-		} {
-			if root.dir == "" || root.dir == "skills" {
-				continue
-			}
-			entries, err := os.ReadDir(root.dir)
-			if err != nil {
-				continue
-			}
-			for _, e := range entries {
-				if e.IsDir() || strings.HasSuffix(e.Name(), ".md") {
-					lines = append(lines, fmt.Sprintf("  %s (%s)", e.Name(), root.label))
-				}
-			}
-		}
-		if len(lines) == 0 {
-			notifyInfo(ctx, "No registry skills installed.")
-		} else {
-			notifyInfo(ctx, "Installed skills:\n"+strings.Join(lines, "\n"))
-		}
-		return nil
-
-	case "learned":
-		learnedDir := filepath.Join(agentDir, "learned-skills")
-		entries, err := os.ReadDir(learnedDir)
-		if err != nil || len(entries) == 0 {
-			notifyInfo(ctx, fmt.Sprintf("No learned skills in %s.", learnedDir))
-			return nil
-		}
-		var lines []string
-		lines = append(lines, fmt.Sprintf("Learned skills (%s):", learnedDir))
-		for _, e := range entries {
-			if strings.HasPrefix(e.Name(), ".") {
-				continue
-			}
-			lines = append(lines, "  "+e.Name())
-		}
-		if len(lines) == 1 {
-			notifyInfo(ctx, fmt.Sprintf("No learned skills in %s.", learnedDir))
-		} else {
-			notifyInfo(ctx, strings.Join(lines, "\n"))
-		}
-		return nil
-
-	case "forget":
-		name := strings.TrimSpace(rest)
-		if name == "" {
-			notifyError(ctx, "Usage: /skills forget <name>")
-			return nil
-		}
-		if strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
-			notifyError(ctx, fmt.Sprintf("Invalid skill name: %s", name))
-			return nil
-		}
-		target := filepath.Join(agentDir, "learned-skills", name)
-		if _, err := os.Stat(target); err != nil {
-			notifyWarn(ctx, fmt.Sprintf("Learned skill not found: %s", name))
-			return nil
-		}
-		if err := os.RemoveAll(target); err != nil {
-			notifyError(ctx, fmt.Sprintf("Failed to delete learned skill %s: %v", name, err))
-			return nil
-		}
-		notifyInfo(ctx, fmt.Sprintf("Deleted learned skill %s.", name))
-		return nil
-
 	case "search":
 		if rest == "" {
 			notifyError(ctx, "Usage: /skills search <query>")
 			return nil
 		}
-		out, err := searchSkillRegistry(context.Background(), rest)
+		client, err := skillshare.NewClient(skillshare.ClientOptions{RegistryURL: resolveSkillRegistryURL(ctx)})
 		if err != nil {
-			notifyError(ctx, fmt.Sprintf("Skill registry search failed: %v", err))
+			notifyError(ctx, fmt.Sprintf("Skills: %v", err))
 			return nil
 		}
-		notifyInfo(ctx, out)
+		resp, err := client.Search(context.Background(), rest, skillshare.SearchOptions{})
+		if err != nil {
+			notifyError(ctx, fmt.Sprintf("Skills: %v", err))
+			return nil
+		}
+		notifyInfo(ctx, skillshare.FormatSkillSearch(resp))
 		return nil
+
 	case "install":
-		if rest == "" {
+		names, global, errMsg := parseSkillTargets(rest)
+		if errMsg != "" {
+			notifyError(ctx, errMsg)
+			return nil
+		}
+		if len(names) == 0 {
 			notifyError(ctx, "Usage: /skills install <@scope/name[@range]>… [--global]")
 			return nil
 		}
-		notifyInfo(ctx, fmt.Sprintf("Skill registry install for %q requires network registry client (skills.omp.sh).", rest))
+		client, err := skillshare.NewClient(skillshare.ClientOptions{RegistryURL: resolveSkillRegistryURL(ctx)})
+		if err != nil {
+			notifyError(ctx, fmt.Sprintf("Skills: %v", err))
+			return nil
+		}
+		notifyInfo(ctx, fmt.Sprintf("Installing %s…", strings.Join(names, ", ")))
+		changes, err := skillshare.InstallSkillPackages(context.Background(), client, skillshare.InstallOptions{
+			Specs:    names,
+			Global:   global,
+			Yes:      false,
+			Cwd:      ctx.Cwd(),
+			AgentDir: agentDir,
+		}, skillInstallHooks(ctx))
+		if err != nil {
+			notifyError(ctx, fmt.Sprintf("Skills: %v", err))
+			return nil
+		}
+		reportSkillChanges(ctx, changes)
+		return nil
+
+	case "installed":
+		installed, err := skillshare.ListInstalledSkills(ctx.Cwd(), agentDir)
+		if err != nil {
+			notifyError(ctx, fmt.Sprintf("Skills: %v", err))
+			return nil
+		}
+		notifyInfo(ctx, skillshare.FormatInstalledSkills(installed))
 		return nil
 
 	case "update":
-		notifyInfo(ctx, "Registry skills are already up to date.")
+		names, global, errMsg := parseSkillTargets(rest)
+		if errMsg != "" {
+			notifyError(ctx, errMsg)
+			return nil
+		}
+		client, err := skillshare.NewClient(skillshare.ClientOptions{RegistryURL: resolveSkillRegistryURL(ctx)})
+		if err != nil {
+			notifyError(ctx, fmt.Sprintf("Skills: %v", err))
+			return nil
+		}
+		notifyInfo(ctx, "Checking the registry for updates…")
+		changes, err := skillshare.UpdateSkillPackages(context.Background(), client, skillshare.UpdateOptions{
+			Names:    names,
+			Global:   global,
+			Cwd:      ctx.Cwd(),
+			AgentDir: agentDir,
+		}, skillInstallHooks(ctx))
+		if err != nil {
+			notifyError(ctx, fmt.Sprintf("Skills: %v", err))
+			return nil
+		}
+		reportSkillChanges(ctx, changes)
+		return nil
+
+	case "learned":
+		entries, err := skillshare.ListManagedSkills(agentDir)
+		if err != nil {
+			notifyError(ctx, fmt.Sprintf("Skills: %v", err))
+			return nil
+		}
+		notifyInfo(ctx, skillshare.FormatManagedSkills(agentDir, entries))
+		return nil
+
+	case "forget":
+		if rest == "" || strings.ContainsAny(rest, " \t\n\r\v\f") {
+			notifyError(ctx, "Usage: /skills forget <name>")
+			return nil
+		}
+		if err := autolearn.DeleteManagedSkill(rest, agentDir); err != nil {
+			notifyError(ctx, fmt.Sprintf("Skills: %v", err))
+			return nil
+		}
+		ctx.RefreshTools()
+		notifyInfo(ctx, fmt.Sprintf("Forgot learned skill %q.", rest))
+		return nil
+
+	case "help":
+		notifyInfo(ctx, skillsUsage)
 		return nil
 
 	default:
-		notifyInfo(ctx, skillsUsage)
+		notifyError(ctx, fmt.Sprintf("Unknown /skills subcommand: %s\n\n%s", verb, skillsUsage))
 		return nil
 	}
 }
@@ -1014,12 +1108,23 @@ type CopyCandidate struct {
 }
 
 // ExtractCopyCandidates extracts selectable copy targets (whole assistant turns,
-// fenced code blocks, commands, and links) in most-recent-first order.
+// fenced code blocks, blockquotes, commands, tool outputs, and unique links) in
+// most-recent-first order.
 func ExtractCopyCandidates(branch []sdk.BranchEntry) []CopyCandidate {
 	var out []CopyCandidate
+	seenLinks := map[string]bool{}
 	for i := len(branch) - 1; i >= 0; i-- {
 		e := branch[i]
 		if e.Type != "message" {
+			continue
+		}
+		if e.Role == "toolResult" {
+			if txt := strings.TrimSpace(e.Content); txt != "" {
+				out = append(out, CopyCandidate{
+					Label:   "output · " + firstNonEmptyLine(txt, 60),
+					Content: txt,
+				})
+			}
 			continue
 		}
 		if e.Role == "assistant" {
@@ -1035,6 +1140,23 @@ func ExtractCopyCandidates(branch []sdk.BranchEntry) []CopyCandidate {
 						Label:   "code · " + firstNonEmptyLine(blocks[bi], 60),
 						Content: blocks[bi],
 					})
+				}
+				quotes := extractBlockquotes(txt)
+				for qi := len(quotes) - 1; qi >= 0; qi-- {
+					out = append(out, CopyCandidate{
+						Label:   "quote · " + firstNonEmptyLine(quotes[qi], 60),
+						Content: quotes[qi],
+					})
+				}
+				links := extractAllLinks(txt)
+				for li := len(links) - 1; li >= 0; li-- {
+					if !seenLinks[links[li]] {
+						seenLinks[links[li]] = true
+						out = append(out, CopyCandidate{
+							Label:   "link · " + links[li],
+							Content: links[li],
+						})
+					}
 				}
 			}
 			for ti := len(e.ToolCalls) - 1; ti >= 0; ti-- {
@@ -1058,11 +1180,63 @@ func ExtractCopyCandidates(branch []sdk.BranchEntry) []CopyCandidate {
 			}
 		}
 	}
-	if link := ExtractLastLink(branch); link != "" {
+	if link := ExtractLastLink(branch); link != "" && !seenLinks[link] {
 		out = append(out, CopyCandidate{
 			Label:   "link · " + link,
 			Content: link,
 		})
+	}
+	return out
+}
+
+func extractBlockquotes(md string) []string {
+	var quotes []string
+	var cur []string
+	flush := func() {
+		if len(cur) > 0 {
+			q := strings.TrimSpace(strings.Join(cur, "\n"))
+			if q != "" {
+				quotes = append(quotes, q)
+			}
+			cur = nil
+		}
+	}
+	inFence := false
+	for _, line := range strings.Split(md, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			inFence = !inFence
+			flush()
+			continue
+		}
+		if inFence {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(trimmed, ">"); ok {
+			cur = append(cur, strings.TrimSpace(rest))
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return quotes
+}
+
+func extractAllLinks(text string) []string {
+	var out []string
+	for _, field := range strings.Fields(text) {
+		cand := strings.Trim(field, "()[]<>\"'.,;:!?`")
+		if idx := strings.Index(cand, "http://"); idx >= 0 {
+			cand = cand[idx:]
+		} else if idx := strings.Index(cand, "https://"); idx >= 0 {
+			cand = cand[idx:]
+		} else {
+			continue
+		}
+		cand = strings.TrimRight(cand, "()[]<>\"'.,;:!?`")
+		if len(cand) > len("https://") {
+			out = append(out, cand)
+		}
 	}
 	return out
 }
@@ -1092,14 +1266,31 @@ func (m *manager) HandleEscapeChain(ctx sdk.Context) bool {
 		return false
 	}
 
-	// Tier 1: Active /cleanse run
+	// Snapshot active extension-owned interruptible tiers in omp priority order:
+	// BTW -> OMFG -> Cleanse -> Loop.
 	m.mu.Lock()
 	st := m.stateLocked(sid)
+	btwActive := st.btwActive
+	btwCancel := st.btwCancel
+	omfgActive := st.omfgActive
+	omfgCancel := st.omfgCancel
 	cleanseCancel := st.cleanseCancel
 	cleanseActive := st.cleanseActive
 	loopOn := st.loopEnabled && !st.loopPaused
 	loopCondCancel := st.loopCondCancel
 	m.mu.Unlock()
+
+	if btwActive && btwCancel != nil {
+		btwCancel()
+		notifyInfo(ctx, "BTW cancelled.")
+		return true
+	}
+
+	if omfgActive && omfgCancel != nil {
+		omfgCancel()
+		notifyInfo(ctx, "OMFG cancelled.")
+		return true
+	}
 
 	if cleanseActive && cleanseCancel != nil {
 		cleanseCancel()

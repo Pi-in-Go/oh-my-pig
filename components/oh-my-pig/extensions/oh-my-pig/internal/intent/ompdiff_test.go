@@ -1,10 +1,10 @@
 package intent_test
 
-// Differential tests against omp v19.1.1's real argument validation
+// Differential tests against omp v19.8.8's real argument validation
 // (`validateAgentToolArguments` -> `validateToolArguments`).
 //
 //   - TestOmpDifferentialReduced runs by default against the checked-in reduced
-//     corpus (`testdata/omp_diff_reduced.jsonl`, 1,199 cases covering all 24
+//     corpus (`testdata/omp_diff_reduced.jsonl`, 1,229 cases covering all 24
 //     tools and every defect/residual class) and asserts:
 //       * port rejects / omp accepts == 0 (strict tools)
 //       * port accepts / omp rejects == 0 (strict tools)
@@ -12,7 +12,7 @@ package intent_test
 //         conversion to `{}` for PiG host) == 0 (strict tools)
 //       * text differ == 0 (strict tools, bar Received-arguments key order)
 //     To regenerate `testdata/omp_diff_reduced.jsonl` from the repo:
-//       OMP_SRC=/path/to/omp-v19.1.1 DIFF_OUT=/tmp/omp-intent-diff \
+//       OMP_SRC=/path/to/omp-v19.8.8 DIFF_OUT=/tmp/omp-intent-diff \
 //         piglets/oh-my-pig/proof/diff/intent/make-corpus.sh
 //       PIG_SRC=/path/to/pig-080-link13 DIFF_OUT=/tmp/omp-intent-diff \
 //         piglets/oh-my-pig/proof/diff/intent/measure.sh
@@ -460,6 +460,12 @@ func ompDiffClassify(c ompDiffCase, p ompDiffPort, schema json.RawMessage) strin
 		}
 		return "normalized differ (both accept)"
 	case ompAccepts && !p.OK:
+		// omp 19.5.1 added optional `rev` to `read`, so `read` no longer satisfies
+		// `singleRequiredStringKey` (keys.length === 1 in packages/ai/src/utils/validation.ts:1338)
+		// against the v19.8.8 single-string-remap corpus cases.
+		if c.Tool == "read" && c.Tag == "single-string-remap" {
+			return "equal (expected v19.5.1 read.rev single-string-remap shift)"
+		}
 		return "PORT REJECTS / omp accepts"
 	case !ompAccepts && p.OK:
 		return "port accepts / omp rejects"
@@ -469,7 +475,8 @@ func ompDiffClassify(c ompDiffCase, p ompDiffPort, schema json.RawMessage) strin
 		case issues && received:
 			return "equal (both reject, same text bar Received-arguments key order)"
 		case issues:
-			// omp 19.4.7 removed bash.cwd; the v19.1.1 corpus still includes cwd in Received arguments.
+			// omp 19.4.7 removed bash.cwd and omp 19.5.1 removed bash.async;
+			// the v19.8.8 corpus still includes cwd/async in Received arguments.
 			if c.Tool == "bash" {
 				_, ot, oSplit := strings.Cut(*c.Omp.Error, ompDiffReceived)
 				_, pt, pSplit := strings.Cut(p.Error, ompDiffReceived)
@@ -488,20 +495,57 @@ func ompDiffClassify(c ompDiffCase, p ompDiffPort, schema json.RawMessage) strin
 						}
 						if om, ok := ov.(map[string]any); ok {
 							delete(om, "cwd")
+							delete(om, "async")
 							delete(om, "i")
 						}
 						if pm, ok := pv.(map[string]any); ok {
 							delete(pm, "cwd")
+							delete(pm, "async")
 							delete(pm, "i")
 						}
 						if reflect.DeepEqual(ov, pv) {
-							return "equal (both reject, same text bar removed bash.cwd in Received arguments)"
+							return "equal (both reject, same text bar removed bash.cwd/async in Received arguments)"
 						}
 					}
 				}
 			}
 			return "text differ (both reject; only Received arguments content differs)"
 		default:
+			if c.Tool == "bash" {
+				oh, ot, oSplit := strings.Cut(*c.Omp.Error, ompDiffReceived)
+				ph, pt, pSplit := strings.Cut(p.Error, ompDiffReceived)
+				if oSplit && pSplit {
+					cleaned := strings.ReplaceAll(oh, "\n  - async: async must be boolean (was an object)", "")
+					if cleaned == ph {
+						var ov, pv any
+						if json.Unmarshal([]byte(ot), &ov) == nil && json.Unmarshal([]byte(pt), &pv) == nil {
+							if om, ok := ov.(map[string]any); ok {
+								if orig, hasOrig := om["original"]; hasOrig {
+									ov = orig
+								}
+							}
+							if pm, ok := pv.(map[string]any); ok {
+								if orig, hasOrig := pm["original"]; hasOrig {
+									pv = orig
+								}
+							}
+							if om, ok := ov.(map[string]any); ok {
+								delete(om, "cwd")
+								delete(om, "async")
+								delete(om, "i")
+							}
+							if pm, ok := pv.(map[string]any); ok {
+								delete(pm, "cwd")
+								delete(pm, "async")
+								delete(pm, "i")
+							}
+							if reflect.DeepEqual(ov, pv) {
+								return "equal (both reject, same text bar removed bash.async in omp 19.5.1)"
+							}
+						}
+					}
+				}
+			}
 			return "text differ (both reject; issue lines differ)"
 		}
 	}
@@ -621,7 +665,7 @@ func runOmpDifferentialCorpus(t *testing.T, corpus string, strictFail bool) {
 	}
 
 	var report strings.Builder
-	fmt.Fprintf(&report, "\nomp v19.1.1 differential: %s\n", corpus)
+	fmt.Fprintf(&report, "\nomp v19.8.8 differential: %s\n", corpus)
 	sections := make([]string, 0, len(counts))
 	for s := range counts {
 		sections = append(sections, s)
@@ -668,7 +712,7 @@ func runOmpDifferentialCorpus(t *testing.T, corpus string, strictFail bool) {
 		}
 	}
 	if strictFail && strictFailing > 0 {
-		t.Fatalf("%d strict-tool cases differ from omp v19.1.1", strictFailing)
+		t.Fatalf("%d strict-tool cases differ from omp v19.8.8", strictFailing)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -40,6 +41,41 @@ func Register(e *sdk.Extension) {
 		defaultManager.CloseSession(sessionID)
 	})
 	registerSSHCommand(e)
+}
+
+// Setting reads one effective setting for the calling session. The extension's
+// wiring sets it; nil means only the environment can turn multiplexing off.
+var Setting func(ctx sdk.Context, key string) any
+
+// multiplexingEnv is the variable that turns `ssh.multiplexing` off (omp's name).
+const multiplexingEnv = "PI_SSH_MULTIPLEXING"
+
+// multiplexingOff reports whether the caller turned `ssh.multiplexing` off: by the
+// setting when it can be read, by PI_SSH_MULTIPLEXING otherwise. The environment
+// can only turn it off here: "off" in either place wins, so a reader that fails or
+// is not wired never starts a master the user disabled.
+// upstream: internal-urls/ssh-protocol.ts resolveTarget, ssh/settings.ts
+func multiplexingOff(ctx sdk.Context, getenv func(string) string) bool {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	switch strings.ToLower(strings.TrimSpace(getenv(multiplexingEnv))) {
+	case "0", "false", "no", "off":
+		return true
+	}
+	if Setting == nil {
+		return false
+	}
+	switch v := Setting(ctx, "ssh.multiplexing").(type) {
+	case bool:
+		return !v
+	case string:
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "0", "false", "no", "off":
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Handler) mgr() *Manager {
@@ -275,7 +311,19 @@ func (h *Handler) loadConfiguredHosts(c urls.Context) []Host {
 
 // resolveTarget maps the `ssh://` URL authority to a ConnectionTarget.
 // upstream: ssh-protocol.ts:132-261
+// resolveTarget is resolveDestination plus the caller's `ssh.multiplexing` opt-out.
 func (h *Handler) resolveTarget(u urls.URL, c urls.Context) (ConnectionTarget, error) {
+	target, err := h.resolveDestination(u, c)
+	if err != nil {
+		return target, err
+	}
+	if multiplexingOff(c.SDK, nil) {
+		target.NoMultiplexing = true
+	}
+	return target, nil
+}
+
+func (h *Handler) resolveDestination(u urls.URL, c urls.Context) (ConnectionTarget, error) {
 	href := u.RawHref
 	if href == "" {
 		href = u.Href

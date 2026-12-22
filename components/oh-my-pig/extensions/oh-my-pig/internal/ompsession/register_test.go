@@ -28,6 +28,7 @@ type fakeSessionHost struct {
 	nextID      int
 	writeMu     sync.Mutex
 	runDone     chan error
+	customCall  func(method string, args map[string]any) (any, bool)
 }
 
 type fakeWireFrame struct {
@@ -175,6 +176,11 @@ func (h *fakeSessionHost) handleHostCall(method string, raw json.RawMessage) any
 		}
 		return map[string]any{"ok": true}
 	default:
+		if h.customCall != nil {
+			if out, ok := h.customCall(method, args); ok {
+				return out
+			}
+		}
 		return map[string]any{}
 	}
 }

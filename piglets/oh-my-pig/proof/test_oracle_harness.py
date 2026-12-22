@@ -410,7 +410,7 @@ class TestHarnessFixes(unittest.TestCase):
                 {"tool": "bash", "arguments": {"command": "echo 1"}},
                 {"tool": "read", "arguments": {"path": "a.txt"}},
                 {"tool": "read", "arguments": {"path": "b.txt"}},
-                {"tool": "write", "arguments": {"path": "out://", "content": "hi"}},
+                {"tool": "write", "arguments": {"path": "agent://Peer", "content": "hi"}},
             ],
         }
         def _mk(idx: int, tool: str, det: object) -> dict:

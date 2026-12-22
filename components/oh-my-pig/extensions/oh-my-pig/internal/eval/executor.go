@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/approval"
 	"math"
 	"os"
 	"path/filepath"
@@ -34,8 +35,7 @@ const (
 )
 
 // Setting retrieves an omp setting value for the active session (e.g.
-// "eval.py", "eval.js", "eval.autoBackground.enabled",
-// "eval.autoBackground.thresholdMs", "python.interpreter",
+// "eval.py", "eval.js", "python.interpreter",
 // "python.kernelMode", "tools.maxTimeout"). Assigned by the integrator from
 // internal/settings.Any; when nil, readSessionSettings falls back to
 // ctx.GetSettings() and env vars.
@@ -63,6 +63,34 @@ type SessionSettings struct {
 	EnvPassthroughPrefixes    []string
 }
 
+// foregroundWindowForTests, when set, replaces the fixed foreground window:
+// it returns whether cells are promoted and after how many milliseconds. The
+// window is a constant in production; only tests set this.
+var foregroundWindowForTests func(ctx sdk.Context) (enabled bool, thresholdMs int, ok bool)
+
+// applyForegroundWindow settles whether a long cell is backgrounded and when.
+// v19.8.8 removed `eval.autoBackground.*`: eval shares bash's fixed 60s
+// foreground window (async/auto-background.ts FOREGROUND_WINDOW_MS), and a cell
+// is promoted unless the session cannot be woken by the result: a
+// non-interactive run without `async.printWake` (sdk.ts timedPromotion).
+func (s *SessionSettings) applyForegroundWindow(ctx sdk.Context, boolSetting func(key string) (bool, bool)) {
+	s.AutoBackgroundEnabled = true
+	s.AutoBackgroundThresholdMs = DefaultAutoBackgroundThresholdMs
+	var zero sdk.Context
+	if ctx != zero {
+		if mode := strings.ToLower(strings.TrimSpace(ctx.Mode())); mode != "" && mode != "tui" {
+			wake, _ := boolSetting("async.printWake")
+			s.AutoBackgroundEnabled = wake
+		}
+	}
+	if foregroundWindowForTests != nil {
+		if enabled, ms, ok := foregroundWindowForTests(ctx); ok {
+			s.AutoBackgroundEnabled = enabled
+			s.AutoBackgroundThresholdMs = ms
+		}
+	}
+}
+
 func clampAutoBackgroundThresholdMs(raw float64) int {
 	if math.IsNaN(raw) || math.IsInf(raw, 0) {
 		return DefaultAutoBackgroundThresholdMs
@@ -79,10 +107,11 @@ func readSessionSettings(ctx sdk.Context) SessionSettings {
 		AllowPy:                   true,
 		AllowJS:                   true,
 		EvalToolsEnabled:          IsEvalToolsEnabled(ctx),
-		AutoBackgroundEnabled:     false,
+		AutoBackgroundEnabled:     true,
 		AutoBackgroundThresholdMs: DefaultAutoBackgroundThresholdMs,
 		PythonKernelMode:          "session",
 	}
+	s.applyForegroundWindow(ctx, func(string) (bool, bool) { return false, false })
 	if Setting != nil {
 		if v, ok := settingAsBool(Setting(ctx, "eval.py")); ok {
 			s.AllowPy = v
@@ -90,12 +119,7 @@ func readSessionSettings(ctx sdk.Context) SessionSettings {
 		if v, ok := settingAsBool(Setting(ctx, "eval.js")); ok {
 			s.AllowJS = v
 		}
-		if v, ok := settingAsBool(Setting(ctx, "eval.autoBackground.enabled")); ok {
-			s.AutoBackgroundEnabled = v
-		}
-		if v, ok := settingAsFloat(Setting(ctx, "eval.autoBackground.thresholdMs")); ok {
-			s.AutoBackgroundThresholdMs = clampAutoBackgroundThresholdMs(v)
-		}
+		s.applyForegroundWindow(ctx, func(key string) (bool, bool) { return settingAsBool(Setting(ctx, key)) })
 		if v, ok := settingAsString(Setting(ctx, "python.interpreter")); ok {
 			s.PythonInterpreter = strings.TrimSpace(v)
 		}
@@ -129,12 +153,7 @@ func readSessionSettings(ctx sdk.Context) SessionSettings {
 	if v, ok := lookupBoolSetting(cfg, "eval.js"); ok && os.Getenv("PI_JS") == "" {
 		s.AllowJS = v
 	}
-	if v, ok := lookupBoolSetting(cfg, "eval.autoBackground.enabled"); ok {
-		s.AutoBackgroundEnabled = v
-	}
-	if v, ok := lookupFloatSetting(cfg, "eval.autoBackground.thresholdMs"); ok {
-		s.AutoBackgroundThresholdMs = clampAutoBackgroundThresholdMs(v)
-	}
+	s.applyForegroundWindow(ctx, func(key string) (bool, bool) { return lookupBoolSetting(cfg, key) })
 	if v, ok := lookupStringSetting(cfg, "python.interpreter"); ok {
 		s.PythonInterpreter = strings.TrimSpace(v)
 	}
@@ -480,6 +499,11 @@ func normalizeCwd(cwd string) string {
 // Execute runs one eval tool call.
 // upstream: packages/coding-agent/src/tools/eval.ts (#execute, #runCells)
 func (m *Manager) Execute(ctx sdk.Context, params map[string]any) (sdk.ToolResult, error) {
+	// Once this call has returned, a cell it left running in the background
+	// can no longer ask for approval of a tool it calls.
+	if ctx != (sdk.Context{}) {
+		defer approval.MarkCallReturned(ctx.ToolCallID())
+	}
 	langRaw, ok := params["language"].(string)
 	if !ok || (langRaw != "py" && langRaw != "js") {
 		return sdk.ToolResult{}, fmt.Errorf(`Validation failed for tool "eval": language must be "py" or "js"`)
@@ -530,7 +554,7 @@ func (m *Manager) Execute(ctx sdk.Context, params map[string]any) (sdk.ToolResul
 	var notice string
 	if rawTimeout != nil && cellTimeoutSec != *rawTimeout {
 		notice = fmt.Sprintf(
-			"Eval timeout clamped from %ss to %ss.",
+			"[timeout clamped: %ss → %ss]",
 			formatTimeoutNumber(*rawTimeout),
 			formatTimeoutNumber(cellTimeoutSec),
 		)
@@ -966,7 +990,7 @@ func (m *Manager) Execute(ctx sdk.Context, params map[string]any) (sdk.ToolResul
 					finalText = "Command aborted"
 				}
 			} else {
-				exitLine := fmt.Sprintf("Command exited with code %d", *kRes.ExitCode)
+				exitLine := fmt.Sprintf("[exit code %d]", *kRes.ExitCode)
 				if runtimeOutput != "" {
 					finalText = runtimeOutput + "\n\n" + exitLine
 				} else {
@@ -1032,7 +1056,7 @@ func (m *Manager) Execute(ctx sdk.Context, params map[string]any) (sdk.ToolResul
 		}, nil
 	}
 
-	// Default path (`eval.autoBackground.enabled == false`) or at running-job cap:
+	// No timed promotion (a run nothing can wake) or at running-job cap:
 	// run inline identically with zero job allocation or overhead.
 	// upstream: packages/coding-agent/src/tools/eval.ts:571-576
 	reg := m.jobRegistry()
@@ -1049,7 +1073,7 @@ func (m *Manager) Execute(ctx sdk.Context, params map[string]any) (sdk.ToolResul
 		)
 	}
 
-	// Auto-background path (`eval.autoBackground.enabled == true`).
+	// Foreground window path.
 	// upstream: packages/coding-agent/src/tools/eval.ts:578-711
 	var timeoutSecPtr *float64
 	if cellTimeoutSec > 0 {

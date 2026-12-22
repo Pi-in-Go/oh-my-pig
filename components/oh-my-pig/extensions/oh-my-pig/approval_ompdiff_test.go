@@ -1,11 +1,11 @@
 package ohmypig
 
-// Differential of the approval gate against omp v19.1.1's own resolver.
+// Differential of the approval gate against omp v19.8.8's own resolver.
 //
 // Default tests run automatically with `go test`:
 //   - TestOmpApprovalDifferentialReduced runs the checked-in reduced corpus
 //     (`testdata/approval_diff_reduced.jsonl`, derived deterministically via
-//     `piglets/oh-my-pig/proof/diff/approval/` from `corpus.jsonl` sha256 `b64b61eb9a439973`)
+//     `piglets/oh-my-pig/proof/diff/approval/` from `corpus.jsonl` sha256 `2df85d79a16adf91`)
 //     covering every section, every tool, and every expectation class
 //     (`port-stricter`, `port-ignores-untrusted-project`, `fail-closed`), and
 //     FAILS on any case not equal and not as expected.
@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
@@ -43,6 +44,7 @@ import (
 
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/agents"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/approval"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/shell"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/toolcmd"
 )
 
@@ -290,6 +292,63 @@ func ompApprDiffSameText(a, b ompApprDiffVerdict) bool {
 	return a.Text == b.Text && a.PromptTitle == b.PromptTitle && strings.Join(a.Choices, "\x00") == strings.Join(b.Choices, "\x00")
 }
 
+var ompApprDiffWideRmRE = regexp.MustCompile(`\brm\s+(?:-\S+\s+)*-[a-zA-Z]*[rRfF][a-zA-Z]*\s+(?:-\S+\s+)*/`)
+
+// ompApprDiffKnownDifference names the two differences from omp v19.8.8 the
+// port keeps on purpose, each recognised by its exact shape and counted under
+// its own name. Anything else that differs is still a failure.
+//
+//   - "port lists arguments by key": for a tool without detail rows of its own
+//     the prompt shows the call's arguments. omp prints them in the order the
+//     model sent; the host hands the extension a map, so the port prints them
+//     sorted by key. Same decision, same choices, same argument values.
+//   - "port keeps the wider critical rm rule": omp v19.8.8 calls a forced or
+//     recursive rm critical only for the root, system folders and home roots.
+//     The port also keeps its older rule (any absolute path), so it still
+//     withholds "approve for this session" for such a command. Stricter.
+func ompApprDiffKnownDifference(tool, rawArgs string, target, port ompApprDiffVerdict) string {
+	if tool == "bash" && target.Decision == "allow" && port.Decision == "prompt" {
+		// The same wider rule where bash is otherwise allowed: omp runs the
+		// command, the port still asks (and refuses with no UI to ask in).
+		var args struct {
+			Command string `json:"command"`
+		}
+		_ = json.Unmarshal([]byte(rawArgs), &args)
+		critical := port.PromptTitle == "Allow tool: bash\nReason: Critical pattern detected\nCommand: "+args.Command ||
+			strings.HasPrefix(port.Text, `Tool "bash" requires approval but no interactive UI available.`)
+		if ompApprDiffWideRmRE.MatchString(args.Command) && critical {
+			return "port keeps the wider critical rm rule"
+		}
+		return ""
+	}
+	if target.Decision != port.Decision {
+		return ""
+	}
+	const marker = "\nArguments:\n"
+	ti, pi := strings.Index(target.PromptTitle, marker), strings.Index(port.PromptTitle, marker)
+	if ti >= 0 && ti == pi && target.PromptTitle[:ti] == port.PromptTitle[:pi] && target.Text == port.Text &&
+		strings.Join(target.Choices, "\x00") == strings.Join(port.Choices, "\x00") {
+		var a, b any
+		if json.Unmarshal([]byte(target.PromptTitle[ti+len(marker):]), &a) == nil &&
+			json.Unmarshal([]byte(port.PromptTitle[pi+len(marker):]), &b) == nil && reflect.DeepEqual(a, b) {
+			return "port lists arguments by key"
+		}
+	}
+	if tool == "bash" && target.Decision == "prompt" && target.Text == port.Text {
+		var args struct {
+			Command string `json:"command"`
+		}
+		_ = json.Unmarshal([]byte(rawArgs), &args)
+		const head = "Allow tool: bash\n"
+		withReason := strings.Replace(target.PromptTitle, head, head+"Reason: Critical pattern detected\n", 1)
+		if ompApprDiffWideRmRE.MatchString(args.Command) && strings.HasPrefix(target.PromptTitle, head) &&
+			port.PromptTitle == withReason && strings.Join(port.Choices, "\x00") == "Approve\x00Deny" {
+			return "port keeps the wider critical rm rule"
+		}
+	}
+	return ""
+}
+
 // ompApprDiffClass names how the port's verdict relates to the target (omp's, or expectPort).
 func ompApprDiffClass(target, port ompApprDiffVerdict) string {
 	if target.Decision == port.Decision {
@@ -501,7 +560,9 @@ func runOmpApprovalDifferential(t *testing.T, corpus string, failOnBad bool, rep
 						}
 					} else {
 						class = ompApprDiffClass(target, port)
-						if class != "equal" {
+						if known := ompApprDiffKnownDifference(c.Tool, c.Args, target, port); class != "equal" && known != "" {
+							class = known + ": as expected"
+						} else if class != "equal" {
 							bad++
 						}
 					}
@@ -599,7 +660,7 @@ func runOmpApprovalDifferential(t *testing.T, corpus string, failOnBad bool, rep
 
 // TestOmpApprovalDifferentialReduced runs by default against the checked-in
 // deterministic subset (`testdata/approval_diff_reduced.jsonl`, derived from
-// omp v19.1.1 corpus sha256 `b64b61eb9a439973`) covering every section, every
+// omp v19.8.8 corpus sha256 `2df85d79a16adf91`) covering every section, every
 // tool, and every expectation class (`port-stricter`,
 // `port-ignores-untrusted-project`, `fail-closed`), failing on any mismatch.
 func TestOmpApprovalDifferentialReduced(t *testing.T) {
@@ -629,7 +690,7 @@ func TestZZOmpApprovalDifferential(t *testing.T) {
 	)
 }
 
-var ompApprDiffJobRE = regexp.MustCompile(`job (bg_\d+)`)
+var ompApprDiffJobRE = regexp.MustCompile(`"jobId":"(bg_\d+)"`)
 
 func runOmpApprovalUnwrapRoute(t *testing.T, failOnViolation bool, reportPath string) {
 	t.Helper()
@@ -650,9 +711,12 @@ func runOmpApprovalUnwrapRoute(t *testing.T, failOnViolation bool, reportPath st
 	var report strings.Builder
 	violations := 0
 	job := ""
+	// v19.8.8 has no async mode: a call becomes a job when its foreground
+	// window ends. The window is cut to nothing so the job exists at once.
+	defer shell.SetForegroundWindowForTests(-1)()
 	for i, shape := range shapes {
 		if job == "" { // one job serves every shape until a shape kills it
-			out, err := z.h.callTool("bash", fmt.Sprintf("route-b%d", i), map[string]any{"i": "x", "command": "sleep 41", "async": true})
+			out, err := z.h.callTool("bash", fmt.Sprintf("route-b%d", i), map[string]any{"i": "x", "command": "sleep 41"})
 			m := ompApprDiffJobRE.FindStringSubmatch(string(out))
 			if err != nil || m == nil {
 				t.Fatalf("could not start a background job: err=%v out=%.200s", err, string(out))

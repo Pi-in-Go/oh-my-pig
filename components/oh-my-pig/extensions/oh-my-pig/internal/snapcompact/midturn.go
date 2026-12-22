@@ -309,6 +309,14 @@ func (m *manager) onTurnEnd(ctx sdk.Context, data map[string]any) (any, error) {
 }
 
 func (m *manager) maybeBuildMidTurnCompaction(ctx sdk.Context, sid string, turnData map[string]any) map[string]any {
+	if sid != "" {
+		m.mu.Lock()
+		bg := m.sessions[sid] != nil && m.sessions[sid].backgroundCompacting
+		m.mu.Unlock()
+		if bg {
+			return nil
+		}
+	}
 	usage, err := ctx.GetContextUsage()
 	if err != nil || usage == nil || usage.Tokens == nil || *usage.Tokens <= 0 || usage.ContextWindow <= 0 {
 		return nil
@@ -750,10 +758,17 @@ func collectFileOpsFromMessages(msgs []map[string]any) FileOps {
 // recovery failures) so EventAgentBeforeSettle can attempt context promotion
 // when `contextPromotion.enabled` is true.
 func (m *manager) onSessionCompactFailed(ctx sdk.Context, data map[string]any) (any, error) {
+	sid := sessionIDFor(ctx)
+	if sid != "" {
+		m.mu.Lock()
+		if st, ok := m.sessions[sid]; ok {
+			st.backgroundCompacting = false
+		}
+		m.mu.Unlock()
+	}
 	if aborted, _ := data["aborted"].(bool); aborted {
 		return nil, nil
 	}
-	sid := sessionIDFor(ctx)
 	if sid == "" {
 		return nil, nil
 	}

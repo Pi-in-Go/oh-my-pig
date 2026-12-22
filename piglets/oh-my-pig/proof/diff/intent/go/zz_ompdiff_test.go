@@ -3,7 +3,7 @@
 
 package intent_test
 
-// Differential against omp v19.1.1's real argument validation.
+// Differential against omp v19.8.8's real argument validation.
 //
 // The corpus (OMP_INTENT_DIFF_CORPUS, a JSONL file written by proof/diff/intent/oracle.ts) holds, per
 // case, the raw arguments a model sent and what omp's `validateAgentToolArguments`
@@ -516,7 +516,7 @@ func TestZZOmpDifferential(t *testing.T) {
 	if ompDiffHostValidate != nil {
 		stage = "PrepareArguments, then PiG's real host validator (ai.ValidateToolArgumentsJSON)"
 	}
-	fmt.Fprintf(&report, "\nomp v19.1.1 differential: %s\nstage: %s\n", corpus, stage)
+	fmt.Fprintf(&report, "\nomp v19.8.8 differential: %s\nstage: %s\n", corpus, stage)
 	sections := make([]string, 0, len(counts))
 	for s := range counts {
 		sections = append(sections, s)
@@ -566,7 +566,7 @@ func TestZZOmpDifferential(t *testing.T) {
 		}
 	}
 	if os.Getenv("OMP_INTENT_DIFF_FAIL") == "1" && failing > 0 {
-		t.Fatalf("%d strict-tool cases differ from omp v19.1.1", failing)
+		t.Fatalf("%d strict-tool cases differ from omp v19.8.8", failing)
 	}
 }
 

@@ -2,6 +2,7 @@ package snapcompact
 
 import (
 	"math"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -59,12 +60,14 @@ type Geometry struct {
 
 // ModelTarget describes the active reading model for shape/billing/budget choices.
 type ModelTarget struct {
-	API           string
-	ID            string
-	Provider      string
-	ContextWindow int
-	Input         []string // e.g. ["text", "image"]
-	BaseURL       string
+	API              string
+	ID               string
+	Provider         string
+	ContextWindow    int
+	Input            []string // e.g. ["text", "image"]
+	BaseURL          string
+	Transport        string
+	CustomStreamHook bool
 }
 
 // SupportsImages reports whether target advertises image input capability.
@@ -129,7 +132,7 @@ func detectAPIFamily(api string) apiFamily {
 		return familyAnthropic
 	case "openai-completions", "openai-responses", "openai-codex-responses", "azure-openai-responses":
 		return familyOpenAI
-	case "google-generative-ai", "google-gemini-cli", "google-vertex":
+	case "google-generative-ai", "google-gemini-cli", "google-vertex", "google-interactions":
 		return familyGoogle
 	default:
 		return familyUnknown
@@ -148,12 +151,14 @@ func familyDefaultVariant(f apiFamily) string {
 }
 
 var (
-	reClaudeHighRes = regexp.MustCompile(`(?i)claude.*(fable|mythos|opus[-_. ]?(4[-_.]([789]|\d{2})|[5-9]))`)
-	reClaude        = regexp.MustCompile(`(?i)claude`)
-	reGemini        = regexp.MustCompile(`(?i)gemini`)
-	reOpenAI        = regexp.MustCompile(`(?i)(gpt|codex)`)
-	reKimi          = regexp.MustCompile(`(?i)kimi`)
-	reGLM           = regexp.MustCompile(`(?i)glm`)
+	reClaudeHighRes        = regexp.MustCompile(`(?i)claude.*(fable|mythos|opus[-_. ]?(4[-_.]([789]|\d{2})|[5-9]))`)
+	reClaude               = regexp.MustCompile(`(?i)claude`)
+	reGemini4Hydrogen      = regexp.MustCompile(`(?i)(?:^|/)gemini-4-hydrogen(?:-(?:low|medium|high|xhigh|1m)|:batch)?$`)
+	reGeminiHydrogenLatest = regexp.MustCompile(`(?i)^~google/gemini-hydrogen-latest$`)
+	reGemini               = regexp.MustCompile(`(?i)gemini`)
+	reOpenAI               = regexp.MustCompile(`(?i)(gpt|codex)`)
+	reKimi                 = regexp.MustCompile(`(?i)kimi`)
+	reGLM                  = regexp.MustCompile(`(?i)glm`)
 )
 
 // IdealShape holds the eval-winning variant and optional frameSize for a model line.
@@ -173,6 +178,8 @@ func IdealShapeVariant(modelID string) (IdealShape, bool) {
 		return IdealShape{Variant: "11on16-bw", FrameSize: 1932}, true
 	case reClaude.MatchString(modelID):
 		return IdealShape{Variant: "11on16-bw"}, true
+	case reGemini4Hydrogen.MatchString(modelID) || reGeminiHydrogenLatest.MatchString(modelID):
+		return IdealShape{Variant: "8on22-bw", FrameSize: 1568}, true
 	case reGemini.MatchString(modelID):
 		return IdealShape{Variant: "8on22-bw", FrameSize: 2048}, true
 	case reOpenAI.MatchString(modelID):
@@ -219,6 +226,8 @@ func estimateFrameTokens(target ModelTarget, frameSize int) (tokens int, verifie
 	}
 	fam := detectAPIFamily(target.API)
 	switch {
+	case strings.EqualFold(target.Provider, "google-ai-ultra") && target.API == "google-interactions" && isGoogleAIUltraBundledID(target.ID):
+		return 1089, true
 	case reGemini.MatchString(target.ID) || fam == familyGoogle:
 		// Gemini 3+ bills a fixed media_resolution budget (1,120 tokens/image).
 		return 1120, reGemini.MatchString(target.ID)
@@ -288,6 +297,16 @@ func PlannedFrameTokens(shape Shape) int {
 	return FrameTokenEstimate
 }
 
+// DenseMaxFrameSize returns the max frame edge at which the foveated middle
+// still drops down to the denser 8on16-bw grid (catalog
+// `snapcompact-dense-max-frame-size`). Returns 0 when unrestricted.
+func DenseMaxFrameSize(target ModelTarget) int {
+	if reGemini.MatchString(target.ID) || detectAPIFamily(target.API) == familyGoogle {
+		return 1568
+	}
+	return 0
+}
+
 // DenseCompanion returns the denser low-quality companion shape for the
 // foveated archive middle (HQ/LQ/HQ).
 // upstream: packages/snapcompact/src/snapcompact.ts denseCompanion
@@ -304,6 +323,80 @@ func DenseCompanion(high Shape) Shape {
 		return low
 	}
 	return high
+}
+
+// DenseCompanionForTarget applies catalog `snapcompact-dense-max-frame-size`
+// before choosing the dense middle shape.
+func DenseCompanionForTarget(high Shape, target ModelTarget) Shape {
+	if maxDense := DenseMaxFrameSize(target); maxDense > 0 && high.FrameSize > maxDense {
+		return high
+	}
+	return DenseCompanion(high)
+}
+
+func isGoogleAIUltraBundledID(id string) bool {
+	switch id {
+	case "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon", "gemini-3.5-flash-lite":
+		return true
+	default:
+		return false
+	}
+}
+
+const googleAIUltraBundledHost = "generativelanguage.googleapis.com"
+
+// isGoogleAIUltraCatalogEndpointURL mirrors packages/catalog/src/compat/catalog-endpoint.ts
+// isCatalogEndpointUrl for google-ai-ultra: requires a non-empty valid HTTPS URL
+// whose hostname matches the bundled host (generativelanguage.googleapis.com).
+func isGoogleAIUltraCatalogEndpointURL(rawURL string) bool {
+	if rawURL == "" {
+		return false
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	if !strings.EqualFold(parsed.Scheme, "https") {
+		return false
+	}
+	return strings.EqualFold(parsed.Hostname(), googleAIUltraBundledHost)
+}
+
+// isGoogleAIUltraBudgetedHost mirrors reachesBudgetedHost for google-ai-ultra
+// (`catalog-endpoint-budgets #true` on `google-interactions`): allows an unset
+// baseUrl or an HTTPS URL on the provider's bundled host.
+// upstream: packages/ai/src/providers/anthropic-state.ts:50-55 + providers/google-ai-ultra.kdl:21-24
+func isGoogleAIUltraBudgetedHost(target ModelTarget) bool {
+	if !strings.EqualFold(target.Provider, "google-ai-ultra") || target.API != "google-interactions" {
+		return false
+	}
+	return target.BaseURL == "" || isGoogleAIUltraCatalogEndpointURL(target.BaseURL)
+}
+
+// isStencilBudgetedHost reports a request that reaches Stencil Cloud itself: an unset base URL or an HTTPS
+// URL on cloud.stencil.so. A custom base URL keeps the unbudgeted floor.
+// upstream: packages/catalog/src/compat/rules/providers/stencil.kdl (`base-url`, `catalog-endpoint-budgets`)
+func isStencilBudgetedHost(target ModelTarget) bool {
+	if target.BaseURL == "" {
+		return true
+	}
+	u, err := url.Parse(target.BaseURL)
+	return err == nil && u.Scheme == "https" && strings.EqualFold(u.Hostname(), "cloud.stencil.so")
+}
+
+// isGoogleAIUltraCatalogEndpoint mirrors readerImagesReadResults's "catalog-endpoint"
+// gate for google-ai-ultra (`google-interactions`): requires direct transport (no
+// transport override, no custom provider stream hook) and a valid HTTPS catalog
+// endpoint URL (failing closed on empty baseUrl).
+// upstream: packages/snapcompact/src/snapcompact.ts:579-587 + catalog-endpoint.ts:30-43
+func isGoogleAIUltraCatalogEndpoint(target ModelTarget) bool {
+	if !strings.EqualFold(target.Provider, "google-ai-ultra") || target.API != "google-interactions" {
+		return false
+	}
+	if target.Transport != "" || target.CustomStreamHook {
+		return false
+	}
+	return isGoogleAIUltraCatalogEndpointURL(target.BaseURL)
 }
 
 // ComputeGeometry returns the character grid dimensions for shape at size.
@@ -350,8 +443,22 @@ func ProviderImageBudget(target ModelTarget) int {
 		return 200
 	case "google", "google-gemini-cli", "google-vertex":
 		return 200
+	case "google-ai-ultra":
+		// upstream: providers/google-ai-ultra.kdl:19-24 + provider-image-budget.test.ts:268-270
+		// Only direct google-interactions requests on the catalog host get 200;
+		// proxies and other wire APIs keep the unbudgeted floor (DefaultProviderImageBudget = 5).
+		if isGoogleAIUltraBudgetedHost(target) {
+			return 200
+		}
+		return DefaultProviderImageBudget
 	case "amazon-bedrock":
 		return 90
+	case "stencil":
+		// upstream: providers/stencil.kdl (`catalog-endpoint-budgets #true`, `image-count-budget 90`)
+		if isStencilBudgetedHost(target) {
+			return 90
+		}
+		return DefaultProviderImageBudget
 	case "github-copilot":
 		return 80
 	case "cursor":
@@ -376,16 +483,13 @@ func ProviderImageBudget(target ModelTarget) int {
 	}
 }
 
-// ProviderFrameBudget returns min(ProviderImageBudget, MaxFramesDefault).
+// ProviderFrameBudget is the archive frame cap for target: half its image budget (at least one frame),
+// never above MaxFramesDefault. Archive frames are a request's oldest images, so an archive that filled
+// the budget would lose a frame to the eviction of every later screenshot, each loss rewriting the cached
+// prompt from the first message. Half leaves live images the other half.
+// upstream: packages/snapcompact/src/snapcompact.ts providerFrameBudget (ffcfb95ef4)
 func ProviderFrameBudget(target ModelTarget) int {
-	b := ProviderImageBudget(target)
-	if b > MaxFramesDefault {
-		return MaxFramesDefault
-	}
-	if b < 1 {
-		return 1
-	}
-	return b
+	return min(max(1, ProviderImageBudget(target)/2), MaxFramesDefault)
 }
 
 // FrameDataBytesBudget returns the max standing base64 bytes for archive frames.
@@ -394,6 +498,18 @@ func FrameDataBytesBudget(target ModelTarget) int {
 	switch strings.ToLower(target.Provider) {
 	case "anthropic":
 		return 60_000_000
+	case "google-ai-ultra":
+		// upstream: snapcompact.ts:515-520 (half of inline-image-byte-budget 120_000_000).
+		if isGoogleAIUltraBudgetedHost(target) {
+			return 60_000_000
+		}
+		return DefaultFrameDataBytesBudget
+	case "stencil":
+		// upstream: providers/stencil.kdl (half of `inline-image-byte-budget 58720256`)
+		if isStencilBudgetedHost(target) {
+			return 29_360_128
+		}
+		return DefaultFrameDataBytesBudget
 	case "deepseek":
 		return 20_971_520
 	case "devin":

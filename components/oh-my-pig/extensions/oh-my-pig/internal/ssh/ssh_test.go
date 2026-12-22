@@ -73,7 +73,7 @@ func newFakeSSH(t *testing.T, opts ...func(*fakeSSHOpts)) *fakeSSHFixture {
 		}
 	}
 
-	// Fake ssh script parses OpenSSH flags (-G, -O check|exit, -M, -N, -f, -n, -o, -p, -i, --),
+	// Fake ssh script parses OpenSSH flags (-G, -O check|exit|stop, -M, -N, -f, -n, -o, -p, -i, --),
 	// logs the exact argv, simulates ControlMaster state files, and runs the remote command
 	// via /bin/sh -c with isolated HOME.
 	script := fmt.Sprintf(`#!/bin/sh
@@ -182,6 +182,10 @@ case "$MODE" in
 		elif [ "$OP" = "exit" ]; then
 			rm -f "$MARK"
 			printf 'EXIT: %%s\n' "$TARGET" >> "$LOG_FILE"
+			exit 0
+		elif [ "$OP" = "stop" ]; then
+			rm -f "$MARK"
+			printf 'STOP: %%s\n' "$TARGET" >> "$LOG_FILE"
 			exit 0
 		fi
 		exit 1
@@ -1386,14 +1390,18 @@ func TestFakeSSH_ControlMasterLifecycleAndSessionEndTeardown(t *testing.T) {
 		t.Fatalf("EnsureConnection(sess-2): %v", err)
 	}
 	lifecycle.End("sess-1")
-	if strings.Contains(fx.logText(t), "EXIT: prod") {
+	if strings.Contains(fx.logText(t), "STOP: prod") || strings.Contains(fx.logText(t), "EXIT: prod") {
 		t.Errorf("master closed prematurely while sess-2 still active:\n%s", fx.logText(t))
 	}
 
-	// Ending sess-2 tears down the ControlMaster socket.
+	// Ending sess-2 stops the ControlMaster: `-O stop` lets sessions another
+	// process still has on the socket finish, `-O exit` would cut them off.
 	lifecycle.End("sess-2")
-	if !strings.Contains(fx.logText(t), "EXIT: prod") {
-		t.Errorf("expected ControlMaster -O exit on last session end:\n%s", fx.logText(t))
+	if !strings.Contains(fx.logText(t), "STOP: prod") {
+		t.Errorf("expected ControlMaster -O stop on last session end:\n%s", fx.logText(t))
+	}
+	if strings.Contains(fx.logText(t), "EXIT: prod") {
+		t.Errorf("ControlMaster was told to exit, which ends other processes' sessions on it:\n%s", fx.logText(t))
 	}
 }
 
@@ -1472,5 +1480,109 @@ func TestRegisterSmoke(t *testing.T) {
 	spec, ok := urls.LookupSpec("ssh")
 	if !ok || spec.Backing != urls.BackingRemote || spec.ReadTier != "exec" || !spec.PortAuthority || spec.Write == nil || spec.Write.Via != "handler" {
 		t.Fatalf("unexpected ssh spec: %+v ok=%v", spec, ok)
+	}
+}
+
+// `ssh.multiplexing` off: no ControlMaster, ControlPath or ControlPersist option
+// reaches ssh, no master is started and none is stopped. The setting was declared
+// and never read, so a user who turned it off still got a master that outlives
+// the command for an hour.
+// upstream: ssh/connection-manager.ts (multiplexing === false, #17532)
+func TestFakeSSH_MultiplexingOffStartsNoMaster(t *testing.T) {
+	fx := newFakeSSH(t)
+	lifecycle.ResetForTests()
+	t.Cleanup(lifecycle.ResetForTests)
+	lifecycle.OnEnd("ssh-test", func(sid string) { fx.manager.CloseSession(sid) })
+
+	remoteFile := filepath.Join(t.TempDir(), "ok.txt")
+	if err := os.WriteFile(remoteFile, []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(multiplexingEnv, "false")
+	res, err := fx.handler.Resolve(urls.Context{}, mustParseURL(t, "ssh://prod"+remoteFile))
+	if err != nil || res.Content != "ok\n" {
+		t.Fatalf("read with multiplexing off = (%+v, %v)", res, err)
+	}
+	lifecycle.End("")
+	fx.manager.CloseAllConnections()
+	log := fx.logText(t)
+	for _, banned := range []string{"MASTER_START:", "ControlMaster", "ControlPath", "ControlPersist", "STOP:", "EXIT:"} {
+		if strings.Contains(log, banned) {
+			t.Errorf("multiplexing off, yet the ssh log has %q:\n%s", banned, log)
+		}
+	}
+	if !strings.Contains(log, "-- prod") {
+		t.Errorf("no command reached the host:\n%s", log)
+	}
+}
+
+// Turning multiplexing off in mid-session stops the master started before.
+func TestFakeSSH_MultiplexingTurnedOffStopsOwnMaster(t *testing.T) {
+	fx := newFakeSSH(t)
+	on := ConnectionTarget{Name: "prod", Host: "prod"}
+	if err := fx.manager.EnsureConnection(context.Background(), on, ""); err != nil {
+		t.Fatalf("EnsureConnection: %v", err)
+	}
+	if !strings.Contains(fx.logText(t), "MASTER_START: prod") {
+		t.Fatalf("expected a master first:\n%s", fx.logText(t))
+	}
+	off := on
+	off.NoMultiplexing = true
+	if err := fx.manager.EnsureConnection(context.Background(), off, ""); err != nil {
+		t.Fatalf("EnsureConnection (off): %v", err)
+	}
+	log := fx.logText(t)
+	if !strings.Contains(log, "STOP: prod") {
+		t.Errorf("the earlier master was not stopped:\n%s", log)
+	}
+	if strings.Count(log, "MASTER_START: prod") != 1 {
+		t.Errorf("a master was started with multiplexing off:\n%s", log)
+	}
+}
+
+func TestMultiplexingOff(t *testing.T) {
+	env := func(v string) func(string) string {
+		return func(k string) string {
+			if k == multiplexingEnv {
+				return v
+			}
+			return ""
+		}
+	}
+	old := Setting
+	t.Cleanup(func() { Setting = old })
+	setting := func(v any) {
+		Setting = func(_ sdk.Context, key string) any {
+			if key == "ssh.multiplexing" {
+				return v
+			}
+			return nil
+		}
+	}
+	var ctx sdk.Context
+	Setting = nil
+	for v, want := range map[string]bool{"": false, "true": false, "1": false, "false": true, "0": true, "OFF": true, " no ": true} {
+		if got := multiplexingOff(ctx, env(v)); got != want {
+			t.Errorf("env %q, no setting reader: off = %v, want %v", v, got, want)
+		}
+	}
+	setting(false)
+	if !multiplexingOff(ctx, env("")) {
+		t.Error("setting false: multiplexing stayed on")
+	}
+	// The environment cannot turn back on what the setting turned off, nor the reverse.
+	if !multiplexingOff(ctx, env("true")) {
+		t.Error("setting false, env true: multiplexing came back on")
+	}
+	setting(true)
+	if multiplexingOff(ctx, env("")) {
+		t.Error("setting true: multiplexing off")
+	}
+	if !multiplexingOff(ctx, env("false")) {
+		t.Error("setting true, env false: multiplexing stayed on")
+	}
+	setting(nil)
+	if multiplexingOff(ctx, env("")) {
+		t.Error("setting unset: multiplexing off")
 	}
 }

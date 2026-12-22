@@ -162,15 +162,9 @@
     },
     "timeout": {
      "type": "number",
-     "description": "timeout in seconds; 0 disables the command deadline; nonzero values are clamped to 1-3600"
-    },
-    "cwd": {
-     "type": "string"
+     "description": "timeout in seconds; 0 disables the command deadline unless tools.maxTimeout caps it; nonzero values are clamped to 1-3600"
     },
     "pty": {
-     "type": "boolean"
-    },
-    "async": {
      "type": "boolean"
     },
     "notify": {
@@ -179,7 +173,7 @@
     "name": {
      "type": "string",
      "pattern": "^(?:\\s*|[A-Za-z0-9][A-Za-z0-9._-]{0,47})$",
-     "description": "starts a long-lived supervised service under this name; omit for finite commands, async jobs included. 1-48 of [A-Za-z0-9._-]"
+     "description": "starts a long-lived supervised service under this name; omit for finite commands. 1-48 of [A-Za-z0-9._-]"
     },
     "ready": {
      "type": "object",
@@ -217,7 +211,8 @@
    "type": "object",
    "properties": {
     "input": {
-     "type": "string"
+     "type": "string",
+     "description": "Under `@@:open path`, put literal old lines under `@@:find`, then literal new lines under `@@:rep` (one match) or `@@:repn` (all matches; whole words for a bare identifier). No diff prefixes. No new rows deletes; one blank row replaces with a blank line. To insert beside the Find text, use `@@:before` or `@@:after` instead."
     }
    },
    "required": [
@@ -545,6 +540,7 @@
       "repo_view",
       "file_read",
       "pr_create",
+      "pr_update",
       "pr_checkout",
       "pr_push",
       "search_issues",
@@ -567,7 +563,7 @@
     },
     "path": {
      "type": "string",
-     "description": "repository-relative file path"
+     "description": "repository-relative file or directory path (optional :start-end line range)"
     },
     "pr": {
      "anyOf": [
@@ -609,7 +605,7 @@
     },
     "draft": {
      "type": "boolean",
-     "description": "open pr as draft"
+     "description": "open pr as draft or toggle draft state on pr_update"
     },
     "fill": {
      "type": "boolean",
@@ -635,6 +631,14 @@
       "type": "string"
      },
      "description": "labels"
+    },
+    "state": {
+     "enum": [
+      "open",
+      "closed"
+     ],
+     "type": "string",
+     "description": "pr state"
     },
     "query": {
      "type": "string",
@@ -691,8 +695,7 @@
     },
     "limit": {
      "type": "integer",
-     "minimum": 1,
-     "maximum": 200
+     "minimum": 1
     }
    },
    "additionalProperties": false
@@ -868,11 +871,12 @@
        "agent": {
         "type": "string"
        },
-       "tools": {
-        "type": "array",
-        "items": {
-         "type": "string"
-        }
+       "wake": {
+        "enum": [
+         "each",
+         "all"
+        ],
+        "type": "string"
        }
       },
       "required": [
@@ -881,6 +885,13 @@
       ],
       "additionalProperties": false
      }
+    },
+    "wake": {
+     "enum": [
+      "each",
+      "all"
+     ],
+     "type": "string"
     }
    },
    "required": [
@@ -951,7 +962,7 @@
        }
       }
      ],
-     "description": "verbatim task content; array targets several (not start)"
+     "description": "exact task text, never an index or ID; array targets several (not start)"
     },
     "phase": {
      "type": "string"
@@ -1109,6 +1120,102 @@
    "additionalProperties": false
   }
  },
+ "video_read": {
+  "lenient": false,
+  "wire": {
+   "type": "object",
+   "properties": {
+    "action": {
+     "enum": [
+      "metadata",
+      "read"
+     ],
+     "type": "string"
+    },
+    "video_id": {
+     "type": "string"
+    },
+    "start_seconds": {
+     "type": "number"
+    },
+    "end_seconds": {
+     "type": "number"
+    },
+    "modalities": {
+     "type": "array",
+     "items": {
+      "enum": [
+       "frames",
+       "audio"
+      ],
+      "type": "string"
+     }
+    },
+    "frames": {
+     "type": "object",
+     "properties": {
+      "fps": {
+       "type": "number"
+      },
+      "crop": {
+       "type": "object",
+       "properties": {
+        "x": {
+         "type": "number"
+        },
+        "y": {
+         "type": "number"
+        },
+        "width": {
+         "type": "number"
+        },
+        "height": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+       ],
+       "additionalProperties": false
+      },
+      "size": {
+       "type": "object",
+       "properties": {
+        "width": {
+         "type": "number"
+        },
+        "height": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "width",
+        "height"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "required": [
+      "fps"
+     ],
+     "additionalProperties": false
+    },
+    "compression": {
+     "type": [
+      "number",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "additionalProperties": false
+  }
+ },
  "resolve": {
   "lenient": false,
   "wire": {
@@ -1164,7 +1271,7 @@
    "properties": {
     "report": {
      "type": "string",
-     "description": "Report in `<tool>: <concise description>` form."
+     "description": "Report in `<tool-name>: <concise description>` form."
     }
    },
    "required": [

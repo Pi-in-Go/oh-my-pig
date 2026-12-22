@@ -83,23 +83,32 @@ type inlineState struct {
 	toolCache     map[string]*inlineFrameCacheEntry
 	systemCache   *inlineFrameCacheEntry
 	pendingSystem *pendingSystemPromptInline
+	// sentForms remembers, per model (`provider/id`), the form each tool result was last sent in:
+	// toolCallId to frames (true) or text (false). omp keeps it for one sent-form epoch of the model; here it
+	// lives until clear(), which runs where the sent prefix is rewritten anyway (compaction, a session
+	// switch) and when tool-result imaging is turned off.
+	// upstream: snapcompact-inline.ts SentToolResultForms, SnapcompactInlineTransformer#sentForms
+	sentForms map[string]map[string]bool
 }
 
 func (s *inlineState) clear() {
 	s.toolCache = nil
 	s.systemCache = nil
 	s.pendingSystem = nil
+	s.sentForms = nil
 }
 
 // ReaderImagesReadResults reports whether target opts in to receiving fresh `read`
 // tool results as snapcompact frames.
-// upstream: packages/snapcompact/src/snapcompact.ts:634-636 + packages/catalog/src/rules/classes/anthropic.kdl:139-140
-// (Claude Opus >= 5.5 and < 10.0).
+// upstream: packages/snapcompact/src/snapcompact.ts:634-636 + packages/catalog/src/compat/rules/classes/anthropic.kdl + classes/gemini.kdl (#22401)
 var reOpusMajorMinor = regexp.MustCompile(`(?i)claude.*opus[-_. ]?(\d+)(?:[-_.](\d{1,2})(?:[^0-9]|$))?`)
 
 func ReaderImagesReadResults(target ModelTarget) bool {
 	if target.ID == "" {
 		return false
+	}
+	if target.ID == "gemini-4-carbon" && isGoogleAIUltraCatalogEndpoint(target) {
+		return true
 	}
 	m := reOpusMajorMinor.FindStringSubmatch(target.ID)
 	if len(m) < 2 {
@@ -480,6 +489,9 @@ type InlinePlanInput struct {
 	SystemPrompt     *InlineSystemPromptCandidate
 	HasUserMessage   bool
 	ImageReadResults bool
+	// Decided holds the forms tool results were already sent in: id to frames (true) or text (false).
+	// Nil plans every result afresh.
+	Decided map[string]bool
 }
 
 // InlineToolSwap is one approved tool-result swap.
@@ -544,6 +556,20 @@ func PlanInlineSwaps(input InlinePlanInput) InlineSwapPlan {
 	var toolResults []InlineToolSwap
 	if input.Options.RenderToolResults {
 		for _, c := range input.ToolResults {
+			// A result that already went out keeps its form: changing it would rewrite the cached prompt
+			// from that message on. Text stays text; frames stay frames without the per-position fit check,
+			// so an earlier image leaving the request cannot flip it. A framed result whose content no
+			// longer renders (pruned to a stub) is planned afresh.
+			if sentAsFrames, decided := input.Decided[c.ID]; decided {
+				if !sentAsFrames {
+					continue
+				}
+				if c.Frames > 0 {
+					toolResults = append(toolResults, InlineToolSwap{ID: c.ID, TextTokens: c.TextTokens, Frames: c.Frames})
+					frames += c.Frames
+					continue
+				}
+			}
 			if c.IsError {
 				continue
 			}
@@ -864,6 +890,7 @@ func (m *manager) clearInlineCaches(sid string, clearTools, clearSystem bool) {
 	if st, ok := m.sessions[sid]; ok {
 		if clearTools {
 			st.inline.toolCache = nil
+			st.inline.sentForms = nil
 		}
 		if clearSystem {
 			st.inline.systemCache = nil
@@ -959,10 +986,46 @@ func (m *manager) evictStaleToolCache(sid string, liveIDs map[string]struct{}) {
 	}
 	m.mu.Unlock()
 }
+
+// sentFormsFor is a copy of the forms the model was sent for the session's tool results.
+func (m *manager) sentFormsFor(sid, modelKey string) map[string]bool {
+	if sid == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, ok := m.sessions[sid]
+	if !ok || len(st.inline.sentForms[modelKey]) == 0 {
+		return nil
+	}
+	return maps.Clone(st.inline.sentForms[modelKey])
+}
+
+// recordSentForms stores the form every tool result in this request went out in and forgets the results
+// that left the context.
+// upstream: snapcompact-inline.ts SnapcompactInlineTransformer.transform (the `sent.forms` update)
+func (m *manager) recordSentForms(sid, modelKey string, live, framed map[string]struct{}) {
+	if sid == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := m.stateLocked(sid)
+	forms := make(map[string]bool, len(live))
+	for id := range live {
+		_, asFrames := framed[id]
+		forms[id] = asFrames
+	}
+	if st.inline.sentForms == nil {
+		st.inline.sentForms = map[string]map[string]bool{}
+	}
+	st.inline.sentForms[modelKey] = forms
+}
+
 func (m *manager) hasInlineCaches() bool {
 	m.mu.Lock()
 	for _, st := range m.sessions {
-		if st.inline.systemCache != nil || len(st.inline.toolCache) > 0 {
+		if st.inline.systemCache != nil || len(st.inline.toolCache) > 0 || len(st.inline.sentForms) > 0 {
 			m.mu.Unlock()
 			return true
 		}
@@ -1153,6 +1216,11 @@ func (m *manager) onContextWithSystem(ctx sdk.Context, data map[string]any) (any
 			}
 		}
 	}
+	modelKey := target.Provider + "/" + target.ID
+	var decided map[string]bool
+	if opts.RenderToolResults {
+		decided = m.sentFormsFor(sid, modelKey)
+	}
 	plan := PlanInlineSwaps(InlinePlanInput{
 		Options:          opts,
 		Shape:            shape,
@@ -1162,10 +1230,14 @@ func (m *manager) onContextWithSystem(ctx sdk.Context, data map[string]any) (any
 		SystemPrompt:     sysCandidate,
 		HasUserMessage:   scan.firstUserIndex >= 0,
 		ImageReadResults: imageReadResults,
+		Decided:          decided,
 	})
 
+	framed := map[string]struct{}{}
 	if opts.RenderToolResults {
 		m.evictStaleToolCache(sid, liveIDs)
+		// Runs on every return below, once the swaps that really rendered are known.
+		defer func() { m.recordSentForms(sid, modelKey, liveIDs, framed) }()
 	}
 
 	if len(plan.ToolResults) == 0 && plan.SystemPrompt == nil {
@@ -1221,6 +1293,7 @@ func (m *manager) onContextWithSystem(ctx sdk.Context, data map[string]any) (any
 		clonedMsg["content"] = content
 		outMessages[built.index] = clonedMsg
 		changed = true
+		framed[swap.ID] = struct{}{}
 	}
 
 	if plan.SystemPrompt != nil && scan.firstUserIndex >= 0 && sysTarget != nil && (fromPreparedPrompt || sysMsg != nil) {

@@ -106,8 +106,27 @@ Port of omp's `eval` tool (https://github.com/can1357/oh-my-pi, MIT, release tag
 | Eval state context reminder across compaction/resume (`eval-state-context`) | `eval/state.ts` | Depends on session display-context rebuild hook; kernel restart notices on dead-kernel recovery are ported. |
 | Per-prelude first-call guide re-injection after compaction/rewind (`eval-prelude-first-call.md`) | `eval/preludes.ts:137-147`, `session/session-tools.ts:2088-2141` | Initial first-call hidden `eval-prelude-guide` message IS sent once per session via `SendMessage` (`display: false`, `DeliverAs: "steer"`, `TriggerTurn: false`) and `FirstCallGuides` is enabled in `eval.md` (matching omp's `No \`read\` needed before first use; the guide follows the first call's result (full reference linked):` section); transcript re-scanning to re-send a guide dropped by compaction/rewind is not ported. |
 | Image resizing (`resizeImage`) and dimension notes | `utils/image-resize.ts`, `tools/eval.ts:973-997` | Returns raw image attachments without host-side resizing. |
-| `out://` foreground reply streaming from bridged tool calls | `tools/eval.ts:858-866` | Depends on `out://` write interception and transcript `details.replies` rendering. |
 | Spotlight result shaping | `spotlight/` | Artifact spill for oversized eval output IS ported via `var WriteSpill func(ctx sdk.Context, label, content string) string` (`executor.go`, `types.go`, `py_kernel.go`, `js_kernel.go`, tested in `spill_test.go`), persisting full output and appending `Read <ref> for full output` + `details.meta.truncation.artifactId` when wired. |
 | Approval policy prompts for prelude calls (`tools.approval.<prelude>`) | `eval/preludes.ts:149-187` | PiG host owns tool approval; SDK has no per-prelude approval policy API. |
 | Windows Python `CTRL_BREAK_EVENT` without shared console (not run on Windows) | `eval/py/spawn-options.ts`, `proc_windows.go`, `py_kernel.go` | Windows starts kernels with `CREATE_NEW_PROCESS_GROUP`, sends `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid)`, and `buildPythonInitScript` forwards `SIGBREAK` to `SIGINT` so `py_runner.py` interrupts the cell without killing the kernel (not run on Windows; verified via `GOOS=windows go vet` only). If the host has no attached console (e.g., headless RPC), the console event cannot be delivered and timeout escalates to `taskkill /F /T`. |
 | Built-in eval namespaces: `dsm` | `disasm/prelude-definition.ts` | Not ported; binary disassembly/IDA/Ghidra bridge is outside the extension's scope, so its `<namespaces>` entry and `help://eval/dsm` doc are absent unless registered as a prelude. (`archive` IS ported in `internal/archive`, `commit` IS ported in `internal/commit`; `ratchet` IS ported in `internal/ratchet`, gated off by default via `ratchet.enabled`.) |
+
+## v19.8.8 re-check
+
+Re-checked against tag `v19.8.8`:
+
+- `packages/coding-agent/src/eval/py/runner.py` -> `py_runner.py` (verbatim)
+- `packages/coding-agent/src/eval/py/prelude.py` -> `py_prelude.py` (verbatim)
+- `packages/coding-agent/src/eval/js/shared/prelude.txt` -> `js_prelude.txt` (verbatim)
+- `packages/coding-agent/src/eval/write-bridge.ts` -> `dispatchWriteCall` (`__write__`)
+- `packages/coding-agent/src/prompts/tools/eval.md` -> `eval.md` (content; this port's template syntax)
+- `packages/coding-agent/src/async/auto-background.ts`, `tools/eval.ts` notice call sites
+
+Changed on purpose:
+
+- `eval.md` leaves out "`tool.<name>()` images attach on return, unprinted; the result's `images` is a placeholder": here a tool result's images are returned to the cell as data and are not attached on return.
+- `__write__` writes the file and returns its path; it records no change journal entry (this port keeps none for eval).
+- The runner's `memory` request (`eval/py/memory-guard.ts`) is never sent by this host.
+- `foregroundWindowForTests`: a test-only replacement for the fixed 60s window (`eval.autoBackground.*` are no longer read).
+- `js_runner.js` is this port's own runner and was not re-checked; `eval-helpers.md`, `eval-judge.md`, `eval-agents.md` did not change upstream between v19.6.0 and v19.8.8 and were left as they are.
+- `js_runner.js` / `bridge.go` per-call abort (port-only fix, no upstream counterpart: omp's JS cells call tools in process). An aborted tool call used to be signalled only by closing its connection, which the host notices on its own schedule, so a later call could start first and an aborted call could still start. The kernel now gives each call an id, posts `/v1/cancel` on abort and holds back later calls until the host has cancelled the call and answered (bounded at 2s for a host that is gone); the host refuses a call whose abort arrived first. Python cells do not use this path.
