@@ -790,8 +790,7 @@ func TestGlobBangExclusions(t *testing.T) {
 		want []string
 	}{
 		{"**/*.ts;!**/*.test.ts", []string{"gen/c.ts", "src/a.ts", "src/gen/b.ts"}},
-		// Upstream also splits `**/*.ts !**/*.test.ts` on the space; the port
-		// splits path lists on `;` only and does not describe the space form.
+		{"**/*.ts !**/*.test.ts", []string{"gen/c.ts", "src/a.ts", "src/gen/b.ts"}},
 		// A slashless name matches at any depth; `./gen` is anchored to cwd and leaves `src/gen` alone.
 		{"**/*.ts;!gen", []string{"src/a.test.ts", "src/a.ts"}},
 		{"**/*.ts;!./gen", []string{"src/a.test.ts", "src/a.ts", "src/gen/b.ts"}},
@@ -2731,5 +2730,58 @@ func TestFindSharesJudgeSlotsAcrossConcurrentSearches(t *testing.T) {
 		if c != "complete" {
 			t.Fatalf("cascade %d coverage = %q", i, c)
 		}
+	}
+}
+
+// The space-separated list form the glob description names, and its limits.
+// upstream: packages/coding-agent/src/tools/path-utils.ts (tryDelimitedPathSplit, "whitespace"); omp #12179
+func TestGlobSpaceSeparatedLists(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.ts", "b.md", "c.go", "src/x.ts", "test/y.ts", "lib/z.ts", "notes/my deep research v2.md", "notes/research-plan.md", "two words/k.ts", "{rule}one.md", "ruleone.md", "star[x].md", "starx.md"} {
+		writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), "")
+	}
+	run := func(path string) (string, sdk.ToolResult) {
+		res := runToolResult(t, runGlob, dir, map[string]any{"path": path})
+		details, _ := res.Details.(map[string]any)
+		var got []string
+		switch list := details["files"].(type) {
+		case []string:
+			got = append(got, list...)
+		case []any:
+			for _, item := range list {
+				got = append(got, fmt.Sprint(item))
+			}
+		}
+		slices.Sort(got)
+		return strings.Join(got, ","), res
+	}
+	for _, tc := range []struct{ path, want string }{
+		// Globs that each start with a glob token, or with a directory, split.
+		{"*.go *.md", "b.md,c.go,notes/my deep research v2.md,notes/research-plan.md,ruleone.md,star[x].md,starx.md,{rule}one.md"},
+		{"src/*.ts test/*.ts", "src/x.ts,test/y.ts"},
+		{"src test", "src/x.ts,test/y.ts"},
+		// A bare glob part opening with literal text is the tail of a spaced name.
+		{"notes/*deep research*.md", "notes/my deep research v2.md"},
+		// An existing name with a space stays whole.
+		{"two words", "two words/k.ts"},
+		{"two words/*.ts", "two words/k.ts"},
+		// Every part must name something real, or the entry stays whole.
+		{"src/*.ts nope/*.ts", ""},
+		// Braces without a comma are literal; a class makes a glob token literal.
+		{"{rule}*.md", "{rule}one.md"},
+		{"star[[]x].md", "star[x].md"},
+		{"star[[]?].md", "star[x].md"},
+		{"{src,test}/*.ts", "src/x.ts,test/y.ts"},
+	} {
+		if got, _ := run(tc.path); got != tc.want {
+			t.Errorf("glob %q = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+	// An empty result after a space split says the path was split.
+	if _, res := run("src/*.zz test/*.zz"); !strings.Contains(res.Content, "`path` was split into 2 entries: `src/*.zz`, `test/*.zz`; to match a space inside one name, use `?`") {
+		t.Errorf("no split note: %q", res.Content)
+	}
+	if _, res := run("src/*.zz;test/*.zz"); strings.Contains(res.Content, "was split") {
+		t.Errorf("split note for a `;` list: %q", res.Content)
 	}
 }

@@ -78,7 +78,9 @@ Pinned upstream release: **omp `v19.1.1`** (commit `31ffee513f`).
 
 Only these changes of the `v19.6.0`..`v19.8.8` window were checked; the pinned release above is the package baseline.
 
-- `tools/glob.ts`, `tools/search-exclusions.ts` (`f8f88c9518`): `!glob` exclusion entries in `glob` (`glob.go`), with upstream's tests. `prompts/glob.md` gained the exclusion sentence. Not ported: the approval-cache targets that account for exclusions (they live in the approval package), and splitting a path list on a space (`**/*.ts !**/*.test.ts`), which the port never did and does not describe.
+- `tools/glob.ts`, `tools/search-exclusions.ts` (`f8f88c9518`): `!glob` exclusion entries in `glob` (`glob.go`), with upstream's tests. `prompts/glob.md` gained the exclusion sentence. The approval-cache targets that account for exclusions live in the approval package: until that package keys cwd for a list holding an exclusion, a `glob` made only of `!glob` entries has no cache target.
+- `tools/path-utils.ts` (`tryDelimitedPathSplit`, mode `whitespace`): `glob` and `grep` path lists written with spaces split when the entry does not exist as written, every part names an existing base, and no bare glob part opens with literal text (`pathutil.go`: `splitWhitespacePathEntry`). `glob` says so when a split list finds nothing. Not ported: the comma and mixed recovery modes, which the description does not name.
+- `crates/xfs/src/glob.rs` (`escape_literal_braces`): a closed `{...}` group without a top-level `,` is literal (`walker.go`: `globFragment`). With this and the space form, `prompts/glob.md` carries upstream's third line. Still omitted: the templated `find` and Task lines.
 - `crates/xfs/src/pattern.rs` (`9b50167cef`): empty brace alternatives already matched; regression test added.
 - `tools/path-utils.ts` (`09c6c3fb10`): the port never split a `;` list twice; regression test added.
 - `tools/jfind/cascade.ts`, `jfind/index.ts` (`0a97b7c96e`): expired judge requests, the 16 shared judge slots per session and the new messages are ported (`find.go`). Not ported: skipping passage scoring when no filename batch answers in time (`namesStalled`).

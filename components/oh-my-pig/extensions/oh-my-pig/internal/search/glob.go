@@ -586,6 +586,23 @@ func runGlobWithURLs(bgCtx context.Context, cwd string, urlCtx urls.Context, tim
 		if !timedOut {
 			parts = append(parts, "No files found matching pattern")
 		}
+		// An empty result after delimiter recovery split one entry must say so, or
+		// a parsing effect reads as proof of absence (omp #12179).
+		if len(expandedEntries) > len(scopedPaths) {
+			spaced := false
+			for _, entry := range scopedPaths {
+				if strings.ContainsAny(entry, " \t\n") {
+					spaced = true
+				}
+			}
+			if spaced {
+				quoted := make([]string, len(expandedEntries))
+				for i, entry := range expandedEntries {
+					quoted[i] = "`" + entry + "`"
+				}
+				parts = append(parts, fmt.Sprintf("`path` was split into %d entries: %s; to match a space inside one name, use `?`", len(expandedEntries), strings.Join(quoted, ", ")))
+			}
+		}
 		if timeoutNotice != "" {
 			parts = append(parts, timeoutNotice)
 		}
