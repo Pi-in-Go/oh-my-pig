@@ -161,6 +161,8 @@ func runSiteScrapers(ctx context.Context, client *http.Client, rawURL string) *s
 	switch {
 	case host == "github.com":
 		return scrapeGitHub(ctx, client, u)
+	case host == gitlabHost:
+		return scrapeGitLab(ctx, client, u)
 	case host == "www.npmjs.com" || host == "npmjs.com":
 		return scrapeNpm(ctx, client, u)
 	case host == "pypi.org" || host == "www.pypi.org":
