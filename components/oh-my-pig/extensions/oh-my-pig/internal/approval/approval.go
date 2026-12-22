@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 
@@ -120,6 +121,43 @@ var OutPolicy func(ctx sdk.Context) urls.OutPolicy
 // paused without subscribing a second `EventToolCall` IPC handler on default
 // sessions). Returning a non-nil error blocks the tool call.
 var BeforeVeto func(ctx sdk.Context) error
+
+// PromptInfo describes one tool approval prompt about to be shown.
+// upstream: tools/approval.ts buildApprovalPrompt (`shellCommand`) and
+// presentApproval (`toolCallId`, `parentToolCallId`), omp v19.8.8.
+type PromptInfo struct {
+	ToolName string
+	// Text is the prompt as the select dialog shows it.
+	Text string
+	// ShellCommand is a bash call's whole command, with control characters shown
+	// as escapes, so a host can draw it as the transcript draws the call. Empty
+	// for other tools and for a missing or empty command.
+	ShellCommand string
+	// ToolCallID names the gated tool call, for a host that shows the prompt on
+	// it. ParentToolCallID names the call it runs under, when the event gives one.
+	ToolCallID       string
+	ParentToolCallID string
+}
+
+// OnPrompt, when set, is called just before a tool approval prompt is shown.
+// The host's select dialog takes a title and choices only, so this hook is how
+// the three v19.8.8 prompt fields leave the package. It must not block: the
+// prompt waits for it. Not called for eval prelude prompts, which gate no tool
+// call of their own, nor when no prompt is shown.
+var OnPrompt func(ctx sdk.Context, info PromptInfo)
+
+// promptInfo builds the PromptInfo for a tool_call event.
+func promptInfo(toolName string, input map[string]any, event map[string]any, text string) PromptInfo {
+	info := PromptInfo{ToolName: toolName, Text: text}
+	if toolName == "bash" {
+		if cmd, ok := input["command"].(string); ok && cmd != "" {
+			info.ShellCommand = VisibleControls(cmd)
+		}
+	}
+	info.ToolCallID, _ = event["toolCallId"].(string)
+	info.ParentToolCallID, _ = event["parentToolCallId"].(string)
+	return info
+}
 
 // BashEvaluator evaluates bash's tool-owned approval decision (bashInterceptor,
 // bash.patterns, CRITICAL_BASH_PATTERNS, tool-command-line read tier).
@@ -1407,17 +1445,10 @@ func EvaluateToolDecision(ctx sdk.Context, toolName string, input map[string]any
 		return ToolDecision{Tier: TierRead}
 
 	case "learn":
-		// upstream: tools/learn.ts:36-39
+		// upstream: tools/learn.ts:57-83 (requestedSkill, approval)
 		if input != nil {
-			if skill, hasSkill := input["skill"]; hasSkill && skill != nil {
-				switch v := skill.(type) {
-				case string:
-					if strings.TrimSpace(v) != "" {
-						return ToolDecision{Tier: TierWrite}
-					}
-				default:
-					return ToolDecision{Tier: TierWrite}
-				}
+			if learnRequestsSkill(input["skill"]) {
+				return ToolDecision{Tier: TierWrite}
 			}
 			if scope, _ := input["scope"].(string); scope == "global" {
 				return ToolDecision{Tier: TierWrite}
@@ -1598,19 +1629,106 @@ func FormatApprovalArguments(args any) []string {
 	return []string{"Arguments:\n" + TruncateForPrompt(formatted, defaultPromptTruncateChars)}
 }
 
+// learnRequestsSkill reports whether a learn call's `skill` argument asks for a
+// managed skill. Strict tool schemas make `skill` required-nullable, and some
+// models spell "absent" as an object of blank strings instead of null: that
+// placeholder is a lesson-only call. The arguments are unvalidated here, so only
+// a string counts as blank: an object with any field missing, non-string or
+// non-blank still requests a skill, and so does any other non-null value.
+// upstream: tools/learn.ts:57-67 (requestedSkill)
+func learnRequestsSkill(skill any) bool {
+	switch v := skill.(type) {
+	case nil:
+		return false
+	case string:
+		// Not a shape omp's schema allows; a blank one names nothing to write.
+		return strings.TrimSpace(v) != ""
+	case map[string]any:
+		blank := func(key string) bool {
+			s, ok := v[key].(string)
+			return ok && strings.TrimSpace(s) == ""
+		}
+		return !(blank("name") && blank("description") && blank("body"))
+	default:
+		return true
+	}
+}
+
 // FormatApprovalPrompt formats omp's approval prompt header and per-tool
 // details shown in `ctx.Select`.
 // Note: MCP tools (`mcp__*`) declare `approval = "write"` in omp
 // (`mcp/tool-bridge.ts:811`), so omp does NOT print `Origin: MCP server tool`
 // (`tools/approval.ts:701`).
 // upstream: tools/approval.ts:698-726
+//
+// The text is built from the call's arguments, which the model writes, and from
+// file names. Control characters in it are shown as escapes (see VisibleControls),
+// so a command cannot redraw the prompt it is being approved in.
 func FormatApprovalPrompt(toolName string, input map[string]any, reason string) string {
 	lines := []string{fmt.Sprintf("Allow tool: %s", toolName)}
 	if reason != "" {
 		lines = append(lines, fmt.Sprintf("Reason: %s", reason))
 	}
 	lines = append(lines, formatToolDetails(toolName, input)...)
-	return strings.Join(lines, "\n")
+	return VisibleControls(strings.Join(lines, "\n"))
+}
+
+// VisibleControls returns s with every character that can move the cursor, erase
+// or reorder what a terminal shows replaced by a visible escape: C0 controls
+// other than newline and tab, DEL, C1 controls, the line and paragraph
+// separators, bidirectional overrides and isolates, and bytes that are not
+// valid UTF-8. An ESC becomes the four characters `\x1b`. Text an approval
+// prompt shows passes through it: the prompt must show what will run, and a
+// stripped sequence would hide that something was there.
+//
+// This is a port addition. omp builds the same text unescaped and relies on
+// its own dialog to draw it safely; here the text goes to the host's select
+// dialog, which this package does not control.
+func VisibleControls(s string) string {
+	clean := true
+	for i := 0; i < len(s) && clean; {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		clean = !(r == utf8.RuneError && size == 1) && !hiddenInPrompt(r)
+		i += size
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 16)
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case r == '\r':
+			b.WriteString(`\r`)
+		case !hiddenInPrompt(r):
+			b.WriteRune(r)
+		case r < 0x100:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+		i += size
+	}
+	return b.String()
+}
+
+func hiddenInPrompt(r rune) bool {
+	switch {
+	case r == '\n' || r == '\t':
+		return false
+	case r < 0x20 || r == 0x7f:
+		return true
+	case r >= 0x80 && r <= 0x9f:
+		return true
+	case r == 0x2028 || r == 0x2029:
+		return true
+	case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069, r == 0x200e, r == 0x200f, r == 0x061c:
+		return true
+	}
+	return false
 }
 
 func formatToolDetails(toolName string, input map[string]any) []string {
@@ -1946,7 +2064,7 @@ func HandleToolCallVeto(ctx sdk.Context, event map[string]any) (any, error) {
 		}
 		offerSession := sessionID != "" && scopeKey != ""
 		offerTargetGrants := sessionID != "" && grantable
-		answer, grantScope, blockRes := promptOrDenyHeadless(ctx, toolName, input, resolved, cacheTargets, offerSession, offerTargetGrants)
+		answer, grantScope, blockRes := promptOrDenyHeadless(ctx, toolName, input, event, resolved, cacheTargets, offerSession, offerTargetGrants)
 		if blockRes != nil {
 			return blockRes, nil
 		}
@@ -2015,6 +2133,7 @@ func promptOrDenyHeadless(
 	ctx sdk.Context,
 	toolName string,
 	input map[string]any,
+	event map[string]any,
 	resolved Resolved,
 	cacheTargets []string,
 	offerSession bool,
@@ -2026,6 +2145,11 @@ func promptOrDenyHeadless(
 		if offerTargetGrants && len(cacheTargets) > 0 {
 			folderKey, folderLabel, hasFolder := approvalFolderCandidate(cacheTargets)
 			grants = approvalGrantChoices(cacheTargets, folderKey, folderLabel, hasFolder)
+			// A folder name comes from the filesystem; the labels are shown and matched as escaped.
+			for i := range grants {
+				grants[i].label = VisibleControls(grants[i].label)
+				grants[i].alwaysLabel = VisibleControls(grants[i].alwaysLabel)
+			}
 			if hasFolder {
 				listing := readApprovalFolderListing(folderKey, approvalFolderFullLimit)
 				folderBlock = formatApprovalFolderBlock(folderLabel, listing, approvalFolderFullLimit)
@@ -2034,7 +2158,7 @@ func promptOrDenyHeadless(
 
 		title := FormatApprovalPrompt(toolName, input, resolved.Reason)
 		if folderBlock != "" {
-			title = title + "\n" + folderBlock
+			title = title + "\n" + VisibleControls(folderBlock)
 		}
 
 		// Choice order matches omp's `approvalChoiceLabels` (`tools/approval.ts:914-923`):
@@ -2057,6 +2181,9 @@ func promptOrDenyHeadless(
 		}
 		choices = append(choices, choiceDeny)
 
+		if fn := OnPrompt; fn != nil {
+			fn(ctx, promptInfo(toolName, input, event, title))
+		}
 		selected, ok, err := ctx.Select(title, choices)
 		if err != nil || !ok {
 			return "deny", "", map[string]any{
