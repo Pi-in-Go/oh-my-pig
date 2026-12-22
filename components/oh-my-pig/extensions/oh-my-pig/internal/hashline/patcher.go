@@ -1162,6 +1162,13 @@ func applyWithRecovery(
 		return ApplyResult{}, mismatchForSection(section, canonical, normalized, expected, store)
 	}
 	if !hasAnchorScopedEdit(resolved) {
+		// A head/tail edit applies past drift, but only under a tag this session
+		// issued for this file: one it never issued (made up, or copied from
+		// text the model read) is no evidence the caller ever saw the file.
+		// upstream: crates/edit/src/modes/hashline/patcher.rs (apply_with_recovery)
+		if stored == nil {
+			return ApplyResult{}, mismatchForSection(section, canonical, normalized, expected, store)
+		}
 		res, err := ApplyEdits(normalized, resolved, ApplyOptions{
 			Clipboard:    clipboard,
 			Path:         canonical,

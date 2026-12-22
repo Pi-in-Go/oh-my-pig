@@ -277,8 +277,8 @@ func RepeatedSnapshotRowMessage(line uint32) string {
 // upstream: crates/edit/src/modes/hashline/messages.rs:254
 func LiteralOpRowWarning(line uint32, text string) string {
 	return fmt.Sprintf(
-		"line %d: body row `%s%s` is itself a valid hunk header, so it was inserted into the file as literal text rather than executed. Ops are never `%s`-prefixed — drop the `%s` to run it, and re-issue if this line landed in the file by mistake.",
-		line, HLPayloadReplace, text, HLPayloadReplace, HLPayloadReplace,
+		"line %d: body row `%s%s` is itself a valid hunk header, so it was inserted into the file as literal text rather than executed. Ops are never `%s`-prefixed; if you meant to write an operation, write your own rather than one copied from file or page text.",
+		line, HLPayloadReplace, text, HLPayloadReplace,
 	)
 }
 
