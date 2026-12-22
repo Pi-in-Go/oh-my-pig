@@ -140,7 +140,7 @@ func toolSchema() sdk.Schema {
 					map[string]any{"type": "string"},
 					map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 				},
-				"description": "verbatim task content; array targets several (not start)",
+				"description": "exact task text, never an index or ID; array targets several (not start)",
 			},
 			"phase": map[string]any{
 				"type": "string",
@@ -673,6 +673,8 @@ func (a *app) prepareTodoArguments(params map[string]any) (map[string]any, error
 		}
 		storeMu.Unlock()
 	}
+	// The unwrapped arguments are what the host validates and executes.
+	params = UnwrapEncodedOp(params)
 	resolved, errText := ResolveTodoParams(params, hasExisting)
 	if errText != "" {
 		return nil, fmt.Errorf("%s", errText)
