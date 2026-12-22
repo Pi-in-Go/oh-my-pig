@@ -167,7 +167,6 @@ func executeWrite(ctx sdk.Context, store *hashline.Store, cwd, rawPath string, c
 				}
 			}
 			touchesNoFiles := spec.Write.Scope == "coordination" ||
-				spec.Write.Scope == "reply" ||
 				(spec.Write.Cancels != nil && spec.Write.Cancels(u))
 			if !touchesNoFiles {
 				if err := gate.Check(ctx, gate.Request{Tool: "write", Op: gate.OpWrite, URL: unwrapped}); err != nil {

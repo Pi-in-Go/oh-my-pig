@@ -658,7 +658,6 @@ var ompSchemeOrder = map[string]int{
 	"skill":      1,
 	"rule":       2,
 	"memory":     3,
-	"out":        4,
 	"agent":      5,
 	"history":    6,
 	"local":      7,

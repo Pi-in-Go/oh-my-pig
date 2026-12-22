@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-
 )
 
 func withSloppyEditMode(t *testing.T) {
@@ -272,7 +271,6 @@ func TestSloppyDispatchRetiredActionsAndAtomicity(t *testing.T) {
 		t.Fatalf("expected apply_patch retired directive error, got err=%v res=%+v", err, res)
 	}
 }
-
 
 // Outside the hashline edit mode nothing can consume `[path#TAG]` headers or
 // `LINE:` anchors, so read and write show plain text.
