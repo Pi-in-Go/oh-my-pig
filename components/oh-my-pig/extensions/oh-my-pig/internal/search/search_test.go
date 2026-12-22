@@ -262,6 +262,22 @@ func TestGrepOmitsAnchorsOutsideHashlineMode(t *testing.T) {
 	}
 }
 
+// upstream: packages/coding-agent/test/tools/grep-path-lists.test.ts: "grep keeps a missing `;` entry whole instead of re-splitting it on whitespace (#23568)"
+func TestGrepKeepsMissingSemicolonEntryWhole(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "one.md"), "MARK one\n")
+	writeFile(t, filepath.Join(dir, "wanted.md"), "MARK root\n")
+	writeFile(t, filepath.Join(dir, "notes", "wanted.md"), "MARK notes-wanted\n")
+	writeFile(t, filepath.Join(dir, "notes", "unrelated.md"), "MARK notes-unrelated\n")
+	text := runToolText(t, runGrep, dir, map[string]any{"pattern": "MARK", "path": "one.md;notes/ wanted.md"})
+	if !strings.Contains(text, "MARK one") || strings.Contains(text, "MARK root") || strings.Contains(text, "MARK notes-") {
+		t.Fatalf("missing `;` entry was re-split on whitespace:\n%s", text)
+	}
+	if !strings.Contains(text, "notes/ wanted.md") {
+		t.Fatalf("missing entry not reported whole:\n%s", text)
+	}
+}
+
 // upstream: crates/xfs/src/grep/engine.rs: "invalid_regex_falls_back_to_literal", "stray_parenthesis_preserves_surrounding_regex",
 // "escapes_non_quantifier_braces", "preserves_valid_quantifiers"
 func TestGrepRegexRepairsAndLiteralFallback(t *testing.T) {
@@ -744,6 +760,64 @@ func TestGrepLongLineWindowingASCIIAndUTF8(t *testing.T) {
 
 // upstream: glob.test.ts: "rejects bare root search path /",
 // "rejects a limit above the schema's maximum and an undeclared argument instead of dropping them"
+// upstream: packages/coding-agent/test/tools/glob.test.ts: "GlobTool `!glob` exclusions"
+func TestGlobBangExclusions(t *testing.T) {
+	files := []string{"src/a.ts", "src/a.test.ts", "src/gen/b.ts", "gen/c.ts", "docs/x.md"}
+	workspace := func(t *testing.T, names []string) string {
+		dir := t.TempDir()
+		for _, name := range names {
+			writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), "")
+		}
+		return dir
+	}
+	globbed := func(t *testing.T, dir, path string) []string {
+		t.Helper()
+		details, _ := runToolResult(t, runGlob, dir, map[string]any{"path": path}).Details.(map[string]any)
+		var got []string
+		switch list := details["files"].(type) {
+		case []string:
+			got = append(got, list...)
+		case []any:
+			for _, item := range list {
+				got = append(got, fmt.Sprint(item))
+			}
+		}
+		slices.Sort(got)
+		return got
+	}
+	cases := []struct {
+		path string
+		want []string
+	}{
+		{"**/*.ts;!**/*.test.ts", []string{"gen/c.ts", "src/a.ts", "src/gen/b.ts"}},
+		// Upstream also splits `**/*.ts !**/*.test.ts` on the space; the port
+		// splits path lists on `;` only and does not describe the space form.
+		// A slashless name matches at any depth; `./gen` is anchored to cwd and leaves `src/gen` alone.
+		{"**/*.ts;!gen", []string{"src/a.test.ts", "src/a.ts"}},
+		{"**/*.ts;!./gen", []string{"src/a.test.ts", "src/a.ts", "src/gen/b.ts"}},
+		// Rebased onto a deeper search root.
+		{"src/**/*.ts;!src/gen", []string{"src/a.test.ts", "src/a.ts"}},
+		// Only exclusions: the whole workspace minus them.
+		{"!src;!gen", []string{"docs/", "docs/x.md"}},
+	}
+	for _, tc := range cases {
+		dir := workspace(t, files)
+		if got := globbed(t, dir, tc.path); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.path, got, tc.want)
+		}
+	}
+	// An absolute exclusion applies to the roots it lies under.
+	dir := workspace(t, files)
+	if got := globbed(t, dir, "**/*.ts;!"+filepath.Join(dir, "src", "gen")); !slices.Equal(got, []string{"gen/c.ts", "src/a.test.ts", "src/a.ts"}) {
+		t.Errorf("absolute exclusion: got %v", got)
+	}
+	// An existing path whose name starts with `!` is globbed, not excluded.
+	dir = workspace(t, []string{"!keep/a.md", "b.md"})
+	if got := globbed(t, dir, "!keep"); !slices.Equal(got, []string{"!keep/a.md"}) {
+		t.Errorf("bang directory: got %v", got)
+	}
+}
+
 func TestGlobValidationAndRootRejection(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "a.ts"), "export {};\n")
@@ -2567,5 +2641,37 @@ func TestFind22613StrongestFirstAndUnansweredCutoff(t *testing.T) {
 	}
 	if res3.coverage != "partial" || res3.stats.Failed == 0 {
 		t.Fatalf("expected partial coverage with failed=1, got coverage=%q failed=%d", res3.coverage, res3.stats.Failed)
+	}
+}
+
+// upstream: crates/xfs/src/pattern/tests.rs: "empty_alternative_matches_the_bare_path"
+func TestGlobEmptyBraceAlternativeMatchesBarePath(t *testing.T) {
+	g, err := compileGlob("routes/{,sub/}index.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		"routes/index.ts":       true,
+		"routes/sub/index.ts":   true,
+		"routes/other/index.ts": false,
+	} {
+		if got := g.re.MatchString(path); got != want {
+			t.Errorf("%s: match = %v, want %v", path, got, want)
+		}
+	}
+	for pattern, paths := range map[string][]string{
+		"a{,.bak}":      {"a", "a.bak"},
+		"{,a/}*.rs":     {"x.rs", "a/x.rs"},
+		"a{,/x{,/y}}/b": {"a/b", "a/x/b", "a/x/y/b"},
+	} {
+		g, err := compileGlob(pattern)
+		if err != nil {
+			t.Fatalf("%s: %v", pattern, err)
+		}
+		for _, path := range paths {
+			if !g.re.MatchString(path) {
+				t.Errorf("%s does not match %s", pattern, path)
+			}
+		}
 	}
 }
