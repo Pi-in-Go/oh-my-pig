@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/approval"
 	"math"
 	"os"
 	"path/filepath"
@@ -498,6 +499,11 @@ func normalizeCwd(cwd string) string {
 // Execute runs one eval tool call.
 // upstream: packages/coding-agent/src/tools/eval.ts (#execute, #runCells)
 func (m *Manager) Execute(ctx sdk.Context, params map[string]any) (sdk.ToolResult, error) {
+	// Once this call has returned, a cell it left running in the background
+	// can no longer ask for approval of a tool it calls.
+	if ctx != (sdk.Context{}) {
+		defer approval.MarkCallReturned(ctx.ToolCallID())
+	}
 	langRaw, ok := params["language"].(string)
 	if !ok || (langRaw != "py" && langRaw != "js") {
 		return sdk.ToolResult{}, fmt.Errorf(`Validation failed for tool "eval": language must be "py" or "js"`)

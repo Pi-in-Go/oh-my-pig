@@ -338,6 +338,7 @@ func ResetForTests() {
 	sessionTargetGrants = map[string]map[string]bool{}
 	configWarned = map[string]bool{}
 	sessionGrantsMu.Unlock()
+	resetReturnedCallsForTests()
 }
 
 // TierRank returns the privilege rank of tier (read=0, write=1, exec=2).
@@ -2057,6 +2058,16 @@ func HandleToolCallVeto(ctx sdk.Context, event map[string]any) (any, error) {
 		}, nil
 
 	case PolicyPrompt:
+		// A job or service whose starting call has returned runs unattended:
+		// its tool command fails instead of opening a prompt nobody expects.
+		// Allow policies and session grants were applied above and still hold.
+		// upstream: extensibility/extensions/wrapper.ts (approvalUnavailable)
+		if startedByReturnedCall(event) {
+			return map[string]any{
+				"block":  true,
+				"reason": fmt.Sprintf("Tool %q requires approval, but %s.", toolName, JobApprovalUnavailable),
+			}, nil
+		}
 		grantable := mode == ModeAlwaysAskCached && resolved.Source == "mode" && len(cacheTargets) > 0
 		scopeKey := ""
 		if !grantable {

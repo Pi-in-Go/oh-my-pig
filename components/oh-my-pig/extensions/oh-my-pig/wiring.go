@@ -49,6 +49,7 @@ import (
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/shell"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/slashui"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/snapcompact"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ssh"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/tern"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/think"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/todo"
@@ -206,6 +207,9 @@ func wireSettings() {
 	snapcompact.Setting = settings.Any
 	snapcompact.HandoffPrompt = modes.RenderHandoffPrompt
 	files.Setting = settings.Any
+	// `ssh.multiplexing: false` must reach the connection manager; without
+	// this only PI_SSH_MULTIPLEXING could turn the shared master off.
+	ssh.Setting = settings.Any
 	providerwire.Setting = settings.Any
 	providerwire.SetSetting = settings.Set
 	prompt.Skillful = func(ctx sdk.Context) bool {

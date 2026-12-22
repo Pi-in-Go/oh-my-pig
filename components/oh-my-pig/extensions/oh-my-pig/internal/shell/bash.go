@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/approval"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
@@ -630,6 +631,9 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 		toolCallID = ctx.ToolCallID()
 		hostCwd = ctx.Cwd()
 	}
+	// Once this call has returned, a job or service it left running can no
+	// longer ask for approval of a tool command (see approval.MarkCallReturned).
+	defer approval.MarkCallReturned(toolCallID)
 	if hostCwd == "" {
 		if wd, wdErr := os.Getwd(); wdErr == nil {
 			hostCwd = wd
