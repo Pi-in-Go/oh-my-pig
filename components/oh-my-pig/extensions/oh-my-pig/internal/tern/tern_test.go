@@ -270,7 +270,6 @@ func TestParseCardTitleReply(t *testing.T) {
 
 	// upstream: packages/coding-agent/test/title-card.test.ts: "keeps a plain title for %s"
 	plainCases := []string{
-		`<title nf="nf-md-flask" emoji="🧪" code="FLAKIEST">Fix flaky tests</title>`,
 		`<title emoji="🧪" code="FL-KY">Fix flaky tests</title>`,
 		`<title nf="nf-md-not_a_glyph" emoji="flask" code="FLAKY">Fix flaky tests</title>`,
 		`<title emoji="#️⃣" code="HASH">Fix flaky tests</title>`,
@@ -346,7 +345,8 @@ func TestSplitKeepAndParseCardReply(t *testing.T) {
 		"Fix flaky park tests",
 		"Fix BUG: the parser",
 		"🧪 flaky: Fix flaky park tests",
-		"🧪 FLAKIEST: Fix flaky park tests",
+		// v19.8.8: a code has up to 8 characters, so 9 is the first that is none.
+		"🧪 FLAKINESS: Fix flaky park tests",
 	} {
 		if _, ok := SplitCardTitle(plain); ok {
 			t.Errorf("SplitCardTitle(%q) = true, want false", plain)
@@ -372,7 +372,7 @@ func TestSplitKeepAndParseCardReply(t *testing.T) {
 		t.Fatalf("ParseCardReply repair = (%+v, %v)", card, ok)
 	}
 	// upstream: packages/coding-agent/test/title-card.test.ts: "names no card for %s"
-	for _, invalid := range []string{"FLAKY", "🧪", "🧪 FLAKIEST", "Card 🧪 FLAKY"} {
+	for _, invalid := range []string{"FLAKY", "🧪", "🧪 FL-KY", "Card 🧪 FLAKY"} {
 		if _, ok := ParseCardReply(invalid, TitleIconsEmoji, nf); ok {
 			t.Errorf("ParseCardReply(%q) = true, want false", invalid)
 		}
