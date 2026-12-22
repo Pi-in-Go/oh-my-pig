@@ -74,28 +74,29 @@ func TestStoreZeroLimitsAndClearRestoresDefaults(t *testing.T) {
 
 // upstream: crates/edit/src/store.rs: "invalidation_and_eviction_release_their_budget"
 func TestStoreInvalidationReleasesBudget(t *testing.T) {
+	// The budget also counts each absolute path, so root the names: relative ones pick up the checkout path.
 	// Tight byte budget: fits two ~1200-2400 byte entries, evicting the oldest when exceeded,
 	// and invalidating an entry releases its budget so a replacement fits alongside `last`.
 	store := NewStoreWithLimits(10, 2, 4200)
-	store.Record("old", strings.Repeat("😀", 600), nil, false)
-	store.Record("next", strings.Repeat("é", 1200), nil, false)
-	if _, ok := store.Head("old"); ok {
+	store.Record("/old", strings.Repeat("😀", 600), nil, false)
+	store.Record("/next", strings.Repeat("é", 1200), nil, false)
+	if _, ok := store.Head("/old"); ok {
 		t.Fatal("expected old evicted by byte budget")
 	}
-	store.Record("last", strings.Repeat("x", 1000), nil, false)
-	if _, ok := store.Head("next"); !ok {
+	store.Record("/last", strings.Repeat("x", 1000), nil, false)
+	if _, ok := store.Head("/next"); !ok {
 		t.Fatal("expected next retained")
 	}
-	if _, ok := store.Head("last"); !ok {
+	if _, ok := store.Head("/last"); !ok {
 		t.Fatal("expected last retained")
 	}
-	store.Invalidate("next")
-	store.Invalidate("next") // absent history releases nothing
-	store.Record("replacement", strings.Repeat("😀", 600), nil, false)
-	if _, ok := store.Head("last"); !ok {
+	store.Invalidate("/next")
+	store.Invalidate("/next") // absent history releases nothing
+	store.Record("/replacement", strings.Repeat("😀", 600), nil, false)
+	if _, ok := store.Head("/last"); !ok {
 		t.Fatal("expected last retained after invalidation freed budget")
 	}
-	if _, ok := store.Head("replacement"); !ok {
+	if _, ok := store.Head("/replacement"); !ok {
 		t.Fatal("expected replacement retained after invalidation freed budget")
 	}
 }
