@@ -359,3 +359,38 @@ func TestResolveGitlabAPIToken(t *testing.T) {
 	close(release)
 	<-finished
 }
+
+// upstream: crates/web/src/sites/github.rs: "a_pull_diff_or_patch_url_reads_that_text_and_other_segments_decline"
+func TestGitHubPullDiffAndPatchURLs(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "gh-secret")
+	t.Setenv("GH_TOKEN", "")
+	for format, accept := range map[string]string{"diff": "application/vnd.github.diff", "patch": "application/vnd.github.patch"} {
+		fake := &gitlabFake{fn: func(req *http.Request) (int, string, string, string) {
+			if got := req.URL.String(); got != "https://api.github.com/repos/o/r/pulls/7" {
+				t.Errorf("request = %s", got)
+			}
+			if got := req.Header.Get("Accept"); got != accept {
+				t.Errorf("Accept = %q, want %q", got, accept)
+			}
+			if got := req.Header.Get("Authorization"); got != "Bearer gh-secret" {
+				t.Errorf("Authorization = %q", got)
+			}
+			return textReply("diff --git a/x b/x\n+added")
+		}}
+		done := runSiteScrapers(context.Background(), &http.Client{Transport: fake, CheckRedirect: checkSafeRedirect}, "https://github.com/o/r/pull/7."+format)
+		if done == nil || done.method != "github-pr-diff" || !strings.Contains(done.content, "+added") {
+			t.Fatalf("%s = %+v", format, done)
+		}
+	}
+	for _, target := range []string{"https://github.com/o/r/pull/7.txt", "https://github.com/o/r/issues/7.diff"} {
+		fake := &gitlabFake{fn: func(req *http.Request) (int, string, string, string) {
+			if strings.Contains(req.URL.Path, "/pulls/") {
+				t.Errorf("%s asked for a pull diff: %s", target, req.URL)
+			}
+			return 404, "text/plain", "", ""
+		}}
+		if done := runSiteScrapers(context.Background(), &http.Client{Transport: fake, CheckRedirect: checkSafeRedirect}, target); done != nil && done.method == "github-pr-diff" {
+			t.Errorf("%s read as a pull diff", target)
+		}
+	}
+}

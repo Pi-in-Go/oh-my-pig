@@ -87,4 +87,6 @@ See `urls_test.go` and `conflict_test.go` (ported test groups carry `// upstream
 ## Re-checked at omp `v19.8.8`
 
 - `internal-urls/out-protocol.ts` and `prompts/internal-urls/out.md` were deleted upstream. `OutHandler`, `prompts/out.md`, `MaxOutReplyBytes` and the `out` entry of the scheme order are removed. `OutPolicy`, `SetOutPolicyProvider`, `ResetOutPolicyForTests` and `SchemeHost.OutReplies` remain as no-ops because code outside this package names them. The rows above about `out://` and `out.enabled` describe behaviour that no longer exists.
-- Nothing else in this package was re-checked against `v19.8.8`.
+- `prompts/internal-urls/git-reference.md` (`470c0210ea`): re-synced verbatim; `read` applies JSON selectors to `git://show` files (`internal/files`).
+- `prompts/tools/read-sources.md`: the JSON line names `git://show` files only. Upstream also names archive members, located internal files and SSH files, which the port does not support.
+- Every other embedded prompt here was compared with `v19.8.8`: none of the rest changed upstream between `v19.6.0` and `v19.8.8`, so their recorded differences stand. Handler code was not re-checked.

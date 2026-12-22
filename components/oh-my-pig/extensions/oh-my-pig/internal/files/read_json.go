@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
 )
 
 // upstream: packages/coding-agent/src/tools/read-json.ts
@@ -646,4 +648,73 @@ func readJSONQuery(ctx context.Context, absPath string, sel *jsonSelector, lineS
 		"maxBytes":    DefaultMaxBytes,
 	})
 	return sdk.ToolResult{Content: out, Details: details}, nil
+}
+
+// jsonSelectorQueryKeys are the query parameters a JSON selector may carry.
+var jsonSelectorQueryKeys = map[string]bool{"q": true, "query": true, "raw": true, "compact": true, "offset": true, "limit": true}
+
+// isJSONQueryText reports whether text read from name (a path or URL) takes a
+// JSON selector: a JSON name, or content opening like JSON.
+// upstream: packages/coding-agent/src/tools/read-json.ts:isJsonQueryText
+func isJSONQueryText(name, content string) bool {
+	head := content
+	if len(head) > 8192 {
+		head = head[:8192]
+	}
+	return jsonFilePattern.MatchString(name) || opensLikeJSON([]byte(head))
+}
+
+// tryReadGitShowJSON applies a JSON selector to a `git://show/<rev>:<path>`
+// file (`git://show/main:package.json?q=keys`). Only the file view of git://
+// takes JSON selectors; log, diff and the other views own their queries. The
+// file is resolved without its query, so the filter never reaches the protocol
+// handler, and a blob that is not JSON text keeps its usual route.
+// upstream: packages/coding-agent/src/tools/read.ts (urlQuery branch), omp 470c0210ea, b9ef75073a
+func tryReadGitShowJSON(ctx sdk.Context, uc urls.Context, urlPart string, lineSel ParsedSelector) (sdk.ToolResult, bool, error) {
+	jsonURL, queryString, ok := splitJSONQueryTarget(urlPart)
+	if !ok || strings.Contains(queryString, "#") {
+		return sdk.ToolResult{}, false, nil
+	}
+	u, err := urls.Parse(urlPart)
+	if err != nil || u.Scheme != "git" || !strings.EqualFold(u.Host, "show") {
+		return sdk.ToolResult{}, false, nil
+	}
+	for key := range u.Query {
+		if !jsonSelectorQueryKeys[key] {
+			return sdk.ToolResult{}, false, nil
+		}
+	}
+	sel := parseJSONSelector(queryString)
+	if sel == nil {
+		return sdk.ToolResult{}, false, nil
+	}
+	resource, err := urls.Resolve(uc, jsonURL)
+	if err != nil {
+		return sdk.ToolResult{}, true, err
+	}
+	if resource.IsDirectory {
+		return sdk.ToolResult{}, true, fmt.Errorf("JSON selectors require a regular file, not a directory.")
+	}
+	if resource.Bytes != nil || !isJSONQueryText(jsonURL, resource.Content) {
+		return sdk.ToolResult{}, false, nil
+	}
+	tmpDir, err := os.MkdirTemp("", "omp-git-json-*")
+	if err != nil {
+		return sdk.ToolResult{}, true, err
+	}
+	defer os.RemoveAll(tmpDir)
+	tmpFile := filepath.Join(tmpDir, "blob.json")
+	if err := os.WriteFile(tmpFile, []byte(resource.Content), 0o600); err != nil {
+		return sdk.ToolResult{}, true, err
+	}
+	res, err := readJSONQuery(safeRunSignal(ctx), tmpFile, sel, lineSel, nil)
+	if err != nil {
+		return sdk.ToolResult{}, true, err
+	}
+	// The result keeps the URL's identity: the temporary copy is never named.
+	details := ensureDetailsMap(&res)
+	delete(details, "resolvedPath")
+	setMetaSource(details, "internal", urlPart)
+	res.Content = strings.ReplaceAll(res.Content, tmpFile, urlPart)
+	return res, true, nil
 }

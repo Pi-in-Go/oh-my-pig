@@ -288,6 +288,9 @@ func tryReadInternalURL(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 		return sdk.ToolResult{}, true, invalidSelectorErr(selStr)
 	}
 	uc := urls.Context{SDK: ctx, Cwd: cwd}
+	if res, handled, err := tryReadGitShowJSON(ctx, uc, urlPart, parsed); handled || err != nil {
+		return res, true, err
+	}
 	target, err := urls.ResolveTarget(uc, urlPart)
 	if err != nil {
 		return sdk.ToolResult{}, true, err

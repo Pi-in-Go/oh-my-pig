@@ -97,3 +97,14 @@ By default `readSettings` reads PiG's host settings map via `ctx.GetSettings()`.
 | `session.enableLsp` subagent override, `lspReadOnly` subagent flag, and per-action `approval` / `formatApprovalDetails` callbacks | `lsp/tool.ts:314-326,357`, `tools/index.ts:810` | PiG's `sdk.ToolDefinition` and `sdk.Context` have no `approval` callback, `enableLsp`, or `lspReadOnly` session fields; host owns approval. |
 | `useless: true` compaction hint on empty lookup results | `lsp/tool.ts:1909` | PiG's `sdk.ToolResult` has no `Useless` field. |
 | Themed TUI status glyphs (`severityToIcon` / `statusSymbol`) and custom TUI/Tern tool renderers (`renderCall`, `renderResult`, `describe`) | `packages/tui/src/tools/lsp.ts`, `lsp/utils.ts:184-200`, `lsp/tool.ts:188-197` | Renderer lane concern (`internal/ansi` draws `LspToolDetails`); `symbols` output uses omp's `getSymbolKindIcons` with `symbolPreset` (`unicode`/`nerd`/`ascii`), while diagnostics status lines use omp's plain glyphs (`✓`/`⚠`/`✗`). |
+
+## Re-checked at omp `v19.8.8`
+
+Only the six fixes below were re-checked; the rest of the package stands at the tag named above.
+
+- `lsp/workspace-diagnostics.ts` (`d87622bdd7`): workspace diagnostics resolve `tsc` from the project's `node_modules/.bin`, then PATH, never through `npx`; none found reports the check as skipped.
+- `lsp/client.ts` (`b9eb1112ef`): `SendRequest` retries a ContentModified (-32801) cancellation once within the first attempt's budget, on any server, except `workspace/executeCommand`.
+- `lsp/client.ts`, `lsp/tool.ts` (`63506a4795`): rename opens the files its edit touches and asks again (`OpenEditedDocuments`).
+- `lsp/client.ts` (`fb570961ff`): already satisfied; the startup lock is dropped on every settlement and an aborted start is not negative-cached. Regression test added. The shared-daemon attach it was written for does not exist here.
+- `lsp/config.ts` (`b0f5b85700`): root markers are searched up to the filesystem root (`nearestRootMarkerDir`), relative paths resolve against the session cwd, and PATH is searched afresh on every config load. Narrower than upstream on purpose: a marker above the cwd enables the server but that directory's bin directories are not searched, because the trust decision covers the cwd. Not applicable: rebuilding an external project's server list (the port has no per-project servers for files outside the cwd).
+- `lsp/client.ts`, `lsp/tool.ts` (`48ceb61f17`): position actions, per-file diagnostics and raw requests for a file in another checkout of the session's repository (linked worktree, or a copy borrowing its object store) use a client rooted at that checkout (`sibling_checkout.go`). The port has no workspace-folder negotiation, so every such checkout gets its own client; the binary is the one resolved for the session.
