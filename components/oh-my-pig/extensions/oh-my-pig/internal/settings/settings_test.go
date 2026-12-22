@@ -17,24 +17,24 @@ import (
 
 func TestSchemaCountMatchesTag(t *testing.T) {
 	all := Schema()
-	// omp v19.4.7 + #22389 (enabledExtensions) registers 690 settings across 121 namespaces.
-	const wantCount = 690
+	// omp v19.8.8 registers 719 settings; 11 it removed since v19.6.0 stay until their readers are gone.
+	const wantCount = 730
 	if len(all) != wantCount {
 		t.Fatalf("Schema() returned %d keys, want %d", len(all), wantCount)
 	}
 	ns := NamespaceCounts()
-	const wantNamespaces = 121
+	const wantNamespaces = 122
 	if len(ns) != wantNamespaces {
 		t.Fatalf("NamespaceCounts() returned %d namespaces, want %d", len(ns), wantNamespaces)
 	}
-	if ns["(top-level)"] != 48 {
-		t.Errorf("top-level count = %d, want 48", ns["(top-level)"])
+	if ns["(top-level)"] != 50 {
+		t.Errorf("top-level count = %d, want 50", ns["(top-level)"])
 	}
 	if ns["advisor"] != 8 {
 		t.Errorf("advisor count = %d, want 8", ns["advisor"])
 	}
-	if ns["task"] != 37 {
-		t.Errorf("task count = %d, want 37", ns["task"])
+	if ns["task"] != 43 {
+		t.Errorf("task count = %d, want 43", ns["task"])
 	}
 
 	check := func(id string, wantType ValueType) *Entry {
@@ -1135,13 +1135,13 @@ func TestCfgProtocolNamespaceAndLeafRead(t *testing.T) {
 		t.Errorf("formatValue reordered bashInterceptor rule keys:\n%s", bi.Content)
 	}
 
-	// Root listing cfg:// returns all 690 settings.
+	// Root listing cfg:// returns all 730 settings.
 	root, err := cfgRead(t, "cfg://", store)
 	if err != nil {
 		t.Fatalf("cfg://: %v", err)
 	}
 	rootDet := root.Details["cfg"].(ReadDetails)
-	if rootDet.Path != "" || rootDet.Count != 690 || rootDet.Modified != 1 {
+	if rootDet.Path != "" || rootDet.Count != 730 || rootDet.Modified != 1 {
 		t.Errorf("root details.cfg = %+v", rootDet)
 	}
 }
