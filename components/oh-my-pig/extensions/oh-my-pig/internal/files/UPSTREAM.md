@@ -113,3 +113,35 @@ Writing a member into an archive (`archive.ext:member`) rewrites the whole archi
 | `write` non-stdlib archive formats (`.tar.zst`/`.tzst`, `.asar`) | omp also writes `tar.zst` (zstd codec) and `asar` (Electron ASAR format), which require codecs/encoders outside the Go standard library; this port writes stdlib formats (`zip` family `.zip`/`.jar`/`.war`/`.ear`/`.apk`/`.whl`/`.ipa`/`.xpi`/`.vsix`/`.nupkg`/`.cbz`, `tar`, and `tar.gz`/`.tgz`) and refuses `tar.zst`/`asar` with an explicit error (read-only formats like `7z`/`rar`/`iso`/`cab`/`tar.bz2`/`tar.xz`/etc. are refused with omp's exact read-only error) |
 | `write` LSP formatting (`lsp.formatOnWrite`) | LSP area provides diagnostics hook only; format-on-write edits are not wired |
 | `write` held-open SQLite file guard (`assertNotHeldOpen`) | Requires process-wide SQLite handle tracking not present since SQLite is not linked |
+
+## Re-checked at omp `v19.8.8`
+
+The tag at the top of this file is the package baseline. Only the files below were re-checked against `v19.8.8`; the rest of the package was last compared at `v19.6.0`.
+
+| Upstream (`v19.8.8`) | Go | State |
+|---|---|---|
+| `crates/edit/src/modes/sloppy/parse.rs`, `types.rs` | `sloppy_parse.go` | Ported in full. |
+| `crates/edit/src/modes/sloppy/apply.rs` | `sloppy_apply.go` | Ported in full, except the per-character NFC step of `normalize_unicode` (the module has no Unicode normalization dependency); a Find typed in a different normalization form than the file falls through to the fuzzy pass instead of the normalized pass. |
+| `crates/edit/src/modes/sloppy/update_patch.rs` | `sloppy_update_patch.go` | Ported in full. |
+| `crates/edit/src/modes/sloppy/mod.rs` (`stage`, `preview`, `inspect`) | `sloppy_engine.go` | `stage` and `inspect` (`SloppyEditTargets`) are wired; `preview` (`previewSloppy`) is ported and tested but no caller streams previews. Suffix-match recovery of a missing target (`apply_recovery_misses`) is not ported: a missing target is `File not found`. |
+| `crates/edit/src/fuzzy.rs` (`levenshtein_within`, `PatternDistance`) | `sloppy_apply.go` | Ported. |
+| `packages/ai/src/providers/grammar.ts` (`customToolInput`: trailing `*** End Patch` strip) | `sloppy_parse.go` (`stripTrailingEndPatch`) | Ported; applied in `executeSloppy` because the port has no provider-side grammar. |
+| `crates/edit/prompts/{hashline,sloppy,replace,patch,apply_patch}.md` | `edit.md`, `edit_sloppy.md`, `edit_replace.md`, `edit_patch.md`, `edit_apply_patch.md` | Verbatim. |
+| `crates/edit/tests/sloppy.rs`, `sloppy_parse.rs`, `sloppy_range_safety.rs`, `sloppy_update_patch.rs`, `tests/fixtures/sloppy/apply.json`, unit tests of `sloppy/parse.rs` | `sloppy_upstream_test.go`, `sloppy_fixture_test.go`, `testdata/sloppy/apply.json` | Ported; the fixture file is an unmodified copy (103 cases). |
+| `packages/coding-agent/src/utils/file-display-mode.ts` | `display_mode.go` | Ported, without the `hasEditTool` input (the port has no session without the edit tool). |
+| `packages/coding-agent/src/prompts/tools/read.md` | `read.md`, `display_mode.go` (`ReadDescriptionForMode`) | Unchanged upstream since `v19.6.0`. The three template renderings (`IS_HL_MODE`, `HAS_LINE_NUMBERS`, neither) are produced in Go. The sentences listed above stay removed. |
+| `packages/coding-agent/src/edit/index.ts` (`entryHeaders`, `updateOnlyRefusal`) | `edit_modes.go` | Header reading ported. The port is stricter on URL targets: see below. |
+| `packages/coding-agent/src/tools/read.ts` (`rev` parameter removed) | `register.go` | `rev` removed; `git_rev.go` deleted. A revision is read through `git://show`. |
+
+### Changed on purpose at `v19.8.8`
+
+- The replace, patch and apply_patch edit modes refuse every URL target (`ssh://`, `local://`, ...). omp refuses only a create, delete or move of a remote URL and updates one in place through a mirror; these modes have no mirror in the port and resolved a URL as a local path.
+- The port's `magic` edit mode takes sloppy payloads and `<<<<<<< SEARCH` blocks. omp's `magic` (changes in words, patched by an auxiliary model) is not ported, so `EditDescriptionForMode("magic")` returns the sloppy description.
+- `DefaultEditMode` is `hashline`; omp's default is `sloppy`. The integrator flips it.
+- Wire-level header defusing (`packages/ai/src/tool-markup-defuse.ts`, a zero-width space after `@@` in text shown to the model) is a provider-layer feature the port does not have. The parser side is ported: a defused header in a payload is read back as text.
+
+### Not ported from the `v19.6.0`..`v19.8.8` window
+
+- `translateReadRangeArguments` (`view_range`, `start_line`, `offset`/`limit` and others translated into path selectors): the `read` schema is strict and the host validates arguments before `Execute`, so the translation needs a pre-validation hook.
+- `read.ts` URL selector changes of `93d11cca87` (literal-URL fallback, HTTP status on failed ranged reads, `:5-10,:20-30`), `?q=` selectors on `git://show`, archive members and located files (`470c0210ea`, `b9ef75073a`), and the media repeat-read fingerprint (`94ee78f2d3`).
+- Native PDF page rendering (`crates/natives/src/pdf/render.rs`): deliberate gap.

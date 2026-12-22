@@ -36,3 +36,7 @@ Original DOCX, PPTX, XLSX, and EPUB converters in omp are adapted from `markit-a
 | Vision/audio `describe` / `transcribe` callbacks on `MarkitOptions` | `packages/coding-agent/src/markit/types.ts:19-26` | Requires multimodal sub-call plumbing not wired into `read`. |
 | Custom mammoth `styleMap` overrides (`ConvertToHtmlOptions.styleMap`) | `packages/utils/src/docx/converter.ts:304-322` | Not exposed by `markit`'s `DocxConverter` (only default heading/style mapping is used by `markit`). |
 | Legacy binary Office formats (`.doc`, `.ppt`, `.xls`, `.rtf`) | `packages/coding-agent/src/markit/NOTICE:9-11`, `packages/coding-agent/src/utils/markit.ts:17-21` | Intentionally absent upstream as well; falls through to binary-file handling. |
+
+## Re-checked at omp `v19.8.8`
+
+- `markit/converters/xml.ts` (`2995e80059`, namespace prefixes in XLSX, PPTX and EPUB parts): no change needed. The port decodes with `encoding/xml` and matches elements by local name, so a part that binds its namespaces to other prefixes was already read. Upstream's XLSX regression test is ported.

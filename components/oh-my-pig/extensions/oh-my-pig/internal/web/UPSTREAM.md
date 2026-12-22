@@ -105,3 +105,9 @@ func Fetch(ctx context.Context, rawURL string, raw bool) (string, error)
 | `html-to-markdown-rs` 3.18.3 `hiddenContent: "reachable"` exact parity | `html2md.go` is a pure-stdlib Go converter rather than Rust `html-to-markdown-rs` 3.18.3; matches core markdown and front-matter structure without cgo/Rust FFI. |
 | URL line selectors (`:50-100`, `:raw`), head truncation/artifact persistence (`executeReadUrl`, `materializeReadUrlToFile`) | Owned by the `read` tool in the files lane; `Fetch` exposes the core URL-to-text primitive. |
 | Custom TUI tool call/result renderers (`packages/tui/src/tools/web-search.ts`) | Frontend/renderer concern outside `internal/web`. |
+
+## Re-checked at omp `v19.8.8`
+
+- `crates/web/src/sniff.rs` (`e36c83399f`): script and config media types are text (`fetch.go`, `isNonTextMime`).
+- `crates/web/src/reader.rs`, `strategy.rs` (`fa18e012c4`): not applicable. The port follows no meta refresh and has no `llms.txt` lookup, so there is no delayed cross-host refresh to refuse and no ancestor `llms.txt` to drop.
+- Not ported: GitHub `pull/N.diff` and `pull/N.patch` through the API (`sites/github.rs`), the GitLab token or `glab` login for gitlab.com reads (`sites/gitlab.rs`, `68b98e6e83`), and the URL selector changes of `93d11cca87`.

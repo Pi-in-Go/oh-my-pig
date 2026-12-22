@@ -73,3 +73,13 @@ Pinned upstream release: **omp `v19.1.1`** (commit `31ffee513f`).
 | Transient HTTP error retry in chat `TextJudge` | `packages/ai/src/judgment/chat.ts:57-87` | PiG SDK `Context.Complete` wraps host provider transport and does not surface raw HTTP status codes for retry classification |
 | Streaming `onUpdate` progress callbacks in `glob` | `packages/coding-agent/src/tools/glob.ts:570-601` | `find` streams phase progress via `ctx.OnUpdate`; `glob` returns final (or partial-timeout) results directly |
 | `eagerDelegation` description branch in `grep`/`glob` | `packages/coding-agent/src/tools/{grep,glob}.ts` | `hasFind` switches dynamically via `PrepareLoadout`; `eagerDelegation` stays on omp's default `false` branch because PiG has no `sessionDelegationBias` API |
+
+## Re-checked at omp `v19.8.8`
+
+Only these changes of the `v19.6.0`..`v19.8.8` window were checked; the pinned release above is the package baseline.
+
+- `tools/glob.ts`, `tools/search-exclusions.ts` (`f8f88c9518`): `!glob` exclusion entries in `glob` (`glob.go`), with upstream's tests. `prompts/glob.md` gained the exclusion sentence. Not ported: the approval-cache targets that account for exclusions (they live in the approval package), and splitting a path list on a space (`**/*.ts !**/*.test.ts`), which the port never did and does not describe.
+- `crates/xfs/src/pattern.rs` (`9b50167cef`): empty brace alternatives already matched; regression test added.
+- `tools/path-utils.ts` (`09c6c3fb10`): the port never split a `;` list twice; regression test added.
+- `tools/jfind/cascade.ts`, `jfind/index.ts` (`0a97b7c96e`): expired judge requests, the 16 shared judge slots per session and the new messages are ported (`find.go`). Not ported: skipping passage scoring when no filename batch answers in time (`namesStalled`).
+- `utils/file-display-mode.ts`: outside the hashline edit mode `grep` prints no snapshot tag and no anchors (`hashline.UsesAnchors`).
