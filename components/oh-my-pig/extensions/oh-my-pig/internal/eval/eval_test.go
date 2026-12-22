@@ -136,7 +136,7 @@ func TestDescriptionRendersOnlyAvailableRuntimes(t *testing.T) {
 	}
 	// Embedded eval.md template with JS disabled keeps the single blank line produced by line 16.
 	pyDesc := RenderDescription(DescriptionOptions{Py: true, JS: false})
-	if !strings.Contains(pyDesc, "Top-level `await` works; `asyncio.run(…)` fails.\n\nOn error,") {
+	if !strings.Contains(pyDesc, "Top-level `await` works; so does `asyncio.run(…)`, but its coroutine runs on a worker thread, where main-thread-only APIs (`loop.add_signal_handler`, `signal.signal`) fail.\n\nOn error,") {
 		t.Fatalf("expected blank line from eval.md line 16 when js=false:\n%s", pyDesc)
 	}
 }
@@ -229,7 +229,7 @@ func TestDescriptionGoldenDefaultRender(t *testing.T) {
 		"A cell without `timeout` stops after 30s; pass a larger `timeout` for slow subprocesses, network calls or large scans.",
 		"Python: plain Python subprocess, not IPython (no `get_ipython()`, `obj?`, or %matplotlib).",
 		"Magics like %pip, %load, %time and `!cmd` are rewritten to Python.",
-		"Top-level `await` works; `asyncio.run(…)` fails.",
+		"Top-level `await` works; so does `asyncio.run(…)`, but its coroutine runs on a worker thread, where main-thread-only APIs (`loop.add_signal_handler`, `signal.signal`) fail.",
 		"JS: Bun (Bun.file, Bun.write, Bun.$); top-level `await`/`return` work.",
 		"On error, retry only the failed step; earlier steps may have taken effect.",
 		"Printing an image or figure attaches it.",
@@ -242,15 +242,15 @@ func TestDescriptionGoldenDefaultRender(t *testing.T) {
 		"read(path, offset?, limit?)  write(path, content)  output(*ids, format?, query?, offset?, limit?); JS: await read(…)  await write(…)  await output(…)",
 		"wait(handles, timeout?=None, raise_errors?=True); JS: await wait(…) — agent/completion barrier, ordered results; raise_errors=False retains failures",
 		"await tool.<name>(args) — session tool; `args` is its parameter object",
-		"sh(command, cwd?, timeout?); JS: await sh(…) or await sh`cmd ${arg}` — embedded bash engine, runs to completion (never backgrounded)",
+		"sh(command, timeout?); JS: await sh(…) or await sh`cmd ${arg}` — embedded bash engine, runs to completion (never backgrounded)",
 		"  returns stdout+stderr; non-zero exit raises ShellError (.exit_code/.exitCode, .output)",
-		"  JS interpolations are shell-quoted; starts in the session cwd unless cwd is given",
+		"  JS interpolations are shell-quoted; each call starts in the session cwd",
 		"```",
 		"</prelude>",
 		"",
 		"<namespaces>",
 		"More globals; `read` the linked docs before first use:",
-		"- `judge`, `judge_batch`, `completion`: classification, bulk judgment, model calls → help://eval/judge",
+		"- `judge`, `judge_batch` (Py) / `judgeBatch` (JS), `completion`: classification, bulk judgment, model calls → help://eval/judge",
 		"- `%load`, `%pip`, `%bun add`, `budget`, `@tool`/`tool(fn)`: setup, installs, utilities → help://eval/helpers",
 		"</namespaces>",
 		"",
@@ -2122,7 +2122,7 @@ func TestEvalSettingHookControlsDescriptionSchemaAndExecution(t *testing.T) {
 		if isErr {
 			t.Fatalf("expected ok js result, got error: %q", text)
 		}
-		wantNotice := "Eval timeout clamped from 100s to 7s."
+		wantNotice := "[timeout clamped: 100s → 7s]"
 		if details.Notice != wantNotice || !strings.HasPrefix(text, wantNotice) {
 			t.Fatalf("expected timeout clamp notice %q, got details.Notice=%q text=%q", wantNotice, details.Notice, text)
 		}
@@ -2882,12 +2882,13 @@ func TestDescriptionRendersAutoBackgroundNoteWhenEnabled(t *testing.T) {
 	registerWithManager(ext, mgr)
 
 	h := startHost(t, ext, hostOptions{})
-	// Before session_start, initial description stays default-off.
+	// v19.8.8: the foreground window is unconditional, so the description
+	// carries the note from registration on.
 	h.mu.Lock()
 	initialDesc := h.tools["eval"].Description
 	h.mu.Unlock()
-	if strings.Contains(initialDesc, wantLine1) {
-		t.Fatalf("expected initial registration description to stay default-off:\n%s", initialDesc)
+	if !strings.Contains(initialDesc, wantLine1) {
+		t.Fatalf("expected the registration description to carry the note:\n%s", initialDesc)
 	}
 	if _, errMsg := h.emitEvent("session_start", nil); errMsg != "" {
 		t.Fatalf("session_start failed: %s", errMsg)
@@ -3110,11 +3111,11 @@ func TestEvalAutoBackgroundSlowCellDeliversViaJobs(t *testing.T) {
 		close(releaseCell)
 		t.Fatalf("expected running eval async details, got %+v", details.Async)
 	}
-	if !strings.Contains(text, "Backgrounded as job "+details.Async.JobID) || !strings.Contains(text, "kernel stays busy") {
+	if !strings.Contains(text, "[backgrounded as "+details.Async.JobID) {
 		close(releaseCell)
 		t.Fatalf("expected background notice in text, got:\n%s", text)
 	}
-	if !strings.Contains(text, "(killed once it has run 30s in total; `timeout: 0` disables the deadline)") {
+	if !strings.Contains(text, ", deadline 30s total;") {
 		close(releaseCell)
 		t.Fatalf("expected default 30s deadline in background notice, got:\n%s", text)
 	}
@@ -3233,8 +3234,8 @@ func TestEvalAutoBackgroundCancelInterruptsCell(t *testing.T) {
 	if details.Async == nil || details.Async.JobID == "" {
 		t.Fatalf("expected auto-backgrounded job, got text=%q details=%+v", text, details)
 	}
-	if !strings.Contains(text, "(no deadline)") {
-		t.Fatalf("expected (no deadline) for timeout: 0, got:\n%s", text)
+	if !strings.Contains(text, ", no deadline;") {
+		t.Fatalf("expected no deadline for timeout: 0, got:\n%s", text)
 	}
 	j, ok := jobs.Get(sessID, details.Async.JobID)
 	if !ok {
@@ -3464,6 +3465,15 @@ await tool.settled({ outcome });
 					case "stubborn":
 						startedOnce.Do(func() { close(started) })
 						<-release
+						// The abort reaches the host as the call's connection
+						// closing, which the host notices on its own schedule:
+						// the later `settled` call travels on another connection
+						// and can arrive first. The cancel is guaranteed to
+						// arrive, not to arrive before a later call.
+						select {
+						case <-ctx.Done():
+						case <-time.After(5 * time.Second):
+						}
 						sawCancel <- (ctx.Err() != nil)
 						return sdk.AgentToolResult{Content: []sdk.ToolResultContent{{Type: "text", Text: "too late"}}}, nil
 					case "started":
@@ -3493,7 +3503,7 @@ await tool.settled({ outcome });
 					if !gotCancel {
 						t.Fatalf("expected host stubborn call context to be cancelled")
 					}
-				case <-time.After(5 * time.Second):
+				case <-time.After(15 * time.Second):
 					t.Fatalf("timed out waiting for stubborn tool goroutine to observe cancel")
 				}
 			})

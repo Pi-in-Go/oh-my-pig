@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -277,6 +278,8 @@ func dispatchBridgeCall(run *bridgeRun, name string, rawArgs json.RawMessage) (a
 		return dispatchJudgeCall(run, rawArgs)
 	case "__judge_batch__":
 		return dispatchJudgeBatchCall(run, rawArgs)
+	case "__write__":
+		return dispatchWriteCall(rawArgs)
 	default:
 		return dispatchSessionToolCall(run, name, rawArgs)
 	}
@@ -930,6 +933,32 @@ func dispatchWaitCall(run *bridgeRun, rawArgs json.RawMessage) (any, error) {
 		}
 		return map[string]any{"items": snaps}, nil
 	})
+}
+
+// dispatchWriteCall is the host side of the eval `write()` helper's text
+// writes: the kernel resolves the helper path itself and hands the absolute
+// path here, so the write lands through the host.
+// upstream: packages/coding-agent/src/eval/write-bridge.ts runEvalWrite
+func dispatchWriteCall(rawArgs json.RawMessage) (any, error) {
+	var raw map[string]any
+	if err := json.Unmarshal(rawArgs, &raw); err != nil {
+		return nil, errors.New("write() expects a path and string content")
+	}
+	file, okPath := raw["path"].(string)
+	content, okContent := raw["content"].(string)
+	if !okPath || !okContent {
+		return nil, errors.New("write() expects a path and string content")
+	}
+	if !filepath.IsAbs(file) {
+		return nil, fmt.Errorf("write() bridge expects an absolute path: %s", file)
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+		return nil, err
+	}
+	return file, nil
 }
 
 func dispatchStatusCall(run *bridgeRun, rawArgs json.RawMessage) (any, error) {
