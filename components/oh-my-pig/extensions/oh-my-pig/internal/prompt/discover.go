@@ -246,13 +246,14 @@ func findNearestProjectOmpDir(cwd, home string) string {
 		if ceilings[pathKey(cur)] {
 			return ""
 		}
-		if absHome == "" || !sameCleanPath(cur, absHome) {
+		atHome := isHomeDir(cur, absHome)
+		if !atHome {
 			ompDir := filepath.Join(cur, ".omp")
 			if info, err := os.Stat(ompDir); err == nil && info.IsDir() {
 				return ompDir
 			}
 		}
-		if stopAt != "" && sameCleanPath(cur, stopAt) {
+		if (stopAt != "" && sameCleanPath(cur, stopAt)) || (atHome && sameCleanPath(stopAt, absHome)) {
 			return ""
 		}
 		parent := filepath.Dir(cur)
