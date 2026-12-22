@@ -394,6 +394,15 @@ func (t *BashTool) Runtime() *Runtime { return t.runtime }
 // set this.
 var foregroundWindowForTests atomic.Int64
 
+// SetForegroundWindowForTests sets the foreground window of every bash call
+// in milliseconds (negative: a call becomes a background job at once) and
+// returns a func that restores the previous value. Tests outside this package
+// use it to get a background job without waiting out the 60 s window.
+func SetForegroundWindowForTests(ms int64) (restore func()) {
+	prev := foregroundWindowForTests.Swap(ms)
+	return func() { foregroundWindowForTests.Store(prev) }
+}
+
 // bashParametersSchema returns omp's JSON Schema for the `bash` tool:
 // when includePty is false (headless session without service launch), `pty` is
 // omitted. v19.8.8 has no `async` parameter.

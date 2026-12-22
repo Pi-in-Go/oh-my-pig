@@ -4,8 +4,8 @@
 """Deterministically select the reduced approval differential corpus from corpus.jsonl.
 
 Reproduces `components/oh-my-pig/extensions/oh-my-pig/testdata/approval_diff_reduced.jsonl`
-byte for byte (3,873 cases, sha256 `00bb1a189d9c960ccc13afa26642789d30f62f988c075940368fcbd18903059c`)
-when fed the omp v19.1.1 full corpus (`b64b61eb9a439973cea276bef7142d7953234de7fc6daddf5c849d13c978d494`).
+byte for byte (3,828 cases, sha256 `ea265194780fa2f02a6b1ea0ba930b2773c1f6085ce2c0316567c6521eb94196`)
+when fed the omp v19.8.8 full corpus (`2df85d79a16adf9184bcbfe173c7b57e8883cd187e97b3b748edc7b107513ba2`).
 
 Usage:
     python3 select-reduced.py <full_corpus.jsonl> <reduced_out.jsonl>

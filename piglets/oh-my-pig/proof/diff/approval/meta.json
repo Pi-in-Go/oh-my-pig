@@ -1,5 +1,5 @@
 {
- "omp": "v19.1.1 (31ffee513f)",
+ "omp": "v19.8.8 (70577af357)",
  "cases": 32599,
  "mounted": [
   "ast_edit",
@@ -24,9 +24,9 @@
   "write"
  ],
  "ompDecisions": {
-  "allow": 13040,
-  "deny": 8626,
-  "prompt": 9653,
+  "allow": 13058,
+  "deny": 8533,
+  "prompt": 9728,
   "no-such-tool": 1232,
   "port-stricter": 47,
   "port-ignores-untrusted-project": 80,

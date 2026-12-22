@@ -1637,7 +1637,7 @@ func learnRequestsSkill(skill any) bool {
 // file names. Control characters in it are shown as escapes (see VisibleControls),
 // so a command cannot redraw the prompt it is being approved in.
 func FormatApprovalPrompt(toolName string, input map[string]any, reason string) string {
-	return formatApprovalPromptMode(toolName, input, reason, "")
+	return formatApprovalPromptMode(toolName, input, reason, "", "")
 }
 
 // FormatApprovalPromptFor is FormatApprovalPrompt for a session: an `edit`
@@ -1647,15 +1647,19 @@ func FormatApprovalPromptFor(ctx sdk.Context, toolName string, input map[string]
 	if toolName == "edit" {
 		editMode = editModeFor(ctx)
 	}
-	return formatApprovalPromptMode(toolName, input, reason, editMode)
+	cwd := ""
+	if ctx != (sdk.Context{}) {
+		cwd = ctx.Cwd()
+	}
+	return formatApprovalPromptMode(toolName, input, reason, editMode, cwd)
 }
 
-func formatApprovalPromptMode(toolName string, input map[string]any, reason, editMode string) string {
+func formatApprovalPromptMode(toolName string, input map[string]any, reason, editMode, cwd string) string {
 	lines := []string{fmt.Sprintf("Allow tool: %s", toolName)}
 	if reason != "" {
 		lines = append(lines, fmt.Sprintf("Reason: %s", reason))
 	}
-	lines = append(lines, formatToolDetails(toolName, input, editMode)...)
+	lines = append(lines, formatToolDetails(toolName, input, editMode, cwd)...)
 	return VisibleControls(strings.Join(lines, "\n"))
 }
 
@@ -1717,7 +1721,7 @@ func hiddenInPrompt(r rune) bool {
 	return false
 }
 
-func formatToolDetails(toolName string, input map[string]any, editMode string) []string {
+func formatToolDetails(toolName string, input map[string]any, editMode, cwd string) []string {
 	switch toolName {
 	case "bash":
 		hookMu.RLock()
@@ -1928,32 +1932,118 @@ func formatToolDetails(toolName string, input map[string]any, editMode string) [
 		}
 		return out
 
-	case "read", "grep", "glob", "ast_grep", "find", "web_search":
-		// These have detail rows of their own in omp v19.8.8 (`Path:`, the search
-		// rows of `searchApprovalDetails`, the web search rows) that are not ported:
-		// the prompt names the tool and, for a cached mode, the folder. They keep the
-		// rows the port had, so they are not shown the generic argument dump either.
-		return nil
+	case "read":
+		// upstream: tools/read.ts formatApprovalDetails
+		raw := ""
+		if v, ok := input["path"]; ok && v != nil {
+			raw = fmt.Sprint(v)
+		}
+		if raw == "" {
+			return []string{"Path: (missing)"}
+		}
+		return []string{"Path: " + TruncateForPrompt(raw, defaultPromptTruncateChars)}
+
+	case "grep":
+		// upstream: tools/grep.ts formatApprovalDetails
+		roots := input["path"]
+		if roots == nil {
+			roots = input["paths"]
+		}
+		return searchApprovalDetails(cwd, approvalPathList(roots), "Pattern", input["pattern"], true)
+
+	case "glob":
+		// upstream: tools/glob.ts formatApprovalDetails
+		return searchApprovalDetails(cwd, approvalPathList(globSearchPath(input)), "", nil, false)
+
+	case "ast_grep":
+		// upstream: tools/ast-grep.ts formatApprovalDetails
+		return searchApprovalDetails(cwd, approvalPathList(input["path"]), "Pattern", input["pat"], true)
+
+	case "find":
+		// upstream: tools/jfind/index.ts formatApprovalDetails
+		var roots []string
+		if p, ok := input["path"].(string); ok {
+			roots = []string{p}
+		}
+		return searchApprovalDetails(cwd, roots, "Query", input["query"], true)
+
+	case "web_search":
+		// upstream: web/search/index.ts formatSearchApprovalDetails
+		if q, ok := input["query"].(string); ok {
+			return []string{"Query: " + TruncateForPrompt(q, defaultPromptTruncateChars)}
+		}
+		return []string{"Query: (missing)"}
 
 	default:
 		// A tool without its own detail rows shows its arguments: no prompt asks
 		// for approval without naming what it allows. Until omp v19.6 only MCP
 		// tools did.
 		// upstream: tools/approval.ts approvalDetails
-		if ArgumentRowsForPlainTools || strings.HasPrefix(toolName, "mcp__") {
-			return FormatApprovalArguments(input)
-		}
-		return nil
+		return FormatApprovalArguments(input)
 	}
 }
 
-// ArgumentRowsForPlainTools makes the approval prompt of a tool that has no
-// detail rows of its own (github, todo, ask, any extension tool) show the call's
-// arguments, as omp does since v19.6. It is off because the extension's
-// differential test compares prompt text with answers recorded from omp v19.1.1,
-// where such a prompt was the tool's name alone: turn it on together with a
-// corpus recorded from the current omp.
-var ArgumentRowsForPlainTools = false
+// searchApprovalDetails is the detail rows of a search call: what it looks
+// for, when the tool takes a pattern or query, then the roots it searches as
+// given, or the working directory when none are.
+// upstream: packages/coding-agent/src/tools/search-approval-targets.ts (searchApprovalDetails)
+func searchApprovalDetails(cwd string, roots []string, label string, value any, hasMatch bool) []string {
+	given := make([]string, 0, len(roots))
+	for _, root := range roots {
+		if root = strings.TrimSpace(root); root != "" {
+			given = append(given, root)
+		}
+	}
+	where := shortenHomePath(cwd)
+	if len(given) > 0 {
+		where = strings.Join(given, "; ")
+	}
+	where = "Path: " + TruncateForPrompt(where, defaultPromptTruncateChars)
+	if !hasMatch {
+		return []string{where}
+	}
+	shown := "(missing)"
+	if text, ok := value.(string); ok {
+		shown = TruncateForPrompt(text, defaultPromptTruncateChars)
+	}
+	return []string{label + ": " + shown, where}
+}
+
+// approvalPathList reads a path argument as omp's toPathList does: a list, a
+// string holding a JSON array of strings, or one path.
+// upstream: packages/coding-agent/src/utils/render-utils.ts (toPathList)
+func approvalPathList(raw any) []string {
+	switch v := raw.(type) {
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			var parsed []any
+			if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil {
+				out := make([]string, 0, len(parsed))
+				for _, entry := range parsed {
+					text, ok := entry.(string)
+					if !ok {
+						return []string{v}
+					}
+					out = append(out, text)
+				}
+				return out
+			}
+		}
+		return []string{v}
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, entry := range v {
+			if text, ok := entry.(string); ok {
+				out = append(out, text)
+			}
+		}
+		return out
+	}
+	return nil
+}
 
 const (
 	choiceOnce      = "Approve"

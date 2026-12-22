@@ -117,6 +117,32 @@ func matchesCriticalDD(command string) bool {
 	return false
 }
 
+// criticalRmProtectedRE ports omp v19.8.8's CRITICAL_RM_PATTERN: a recursive or
+// forced `rm` whose operands include the filesystem root, a system directory,
+// a home root (`~`, `$HOME`, `/home/x`, `/Users/x`) or `/*`, wherever in the
+// command it stands (so also inside `$(...)` or after another operand).
+//
+// RE2 has no lookaround or backreference, so the JS pattern is rewritten with
+// the same language: the `(?!#)` in front of an operand becomes a first
+// character class without `#`, the optional quote and its backreference
+// become three alternatives, and the closing lookahead is consumed (it is the
+// end of the pattern, so consuming it changes no verdict).
+//
+// The port keeps its older rule next to this one (criticalBashPatterns[0]):
+// that one flags `rm -rf` of any absolute path, which v19.8.8 no longer does.
+// upstream: packages/coding-agent/src/tools/bash.ts (RM_WORD, RM_PROTECTED_TARGET, CRITICAL_RM_PATTERN)
+var criticalRmProtectedRE = func() *regexp.Regexp {
+	const bt = "`"
+	space := jsSpaceClass[1 : len(jsSpaceClass)-1] // the inside of the class
+	plain := `[^` + space + `;&|()<>"'` + bt + `\\]`
+	plainNoHash := `[^` + space + `;&|()<>"'` + bt + `\\#]`
+	quoted := `\\[^\n]|"[^"\\]*(?:\\.[^"\\]*)*"|'[^']*'`
+	word := `(?:` + plainNoHash + `|` + quoted + `)(?:` + plain + `|` + quoted + `)*`
+	target := `(?:/+(?:\./+)*(?:(?:Applications|bin|boot|dev|etc|lib(?:32|64|x32)?|opt|proc|root|sbin|sys|usr|var|Library|System|(?:home|Users)(?:/+[^/` + space + `;&|()<>"'` + bt + `\\]+)?|private(?:/+(?:etc|var))?)(?:/+\.)*(?:/+\*?)?|[.*])?|(?:~|\$(?:HOME|\{HOME\}))(?:/+\.)*(?:/+\*?)?)`
+	return regexp.MustCompile(`(?i)\brm[ \t]+(?:-[^` + space + `;&|()<>"'` + bt + `]+[ \t]+)*(?:-[a-z]*[rf][a-z]*|--recursive|--force)[ \t]+` +
+		`(?:` + word + `[ \t]+)*?(?:"` + target + `"|'` + target + `'|` + target + `)["'` + bt + `]?(?:[` + space + `;&|()<>]|$)`)
+}()
+
 // isCriticalBashCommand reports whether command matches any CRITICAL_BASH_PATTERNS rule.
 func isCriticalBashCommand(command string) bool {
 	if command == "" {
@@ -127,7 +153,21 @@ func isCriticalBashCommand(command string) bool {
 			return true
 		}
 	}
-	return matchesCriticalDD(command)
+	return criticalRmProtectedRE.MatchString(command) || matchesCriticalDD(command)
+}
+
+// isCriticalBashCommandOrArgv is isCriticalBashCommand for the command as
+// written and, when it is one simple command, for its words after the shell's
+// quote and backslash removal: `'rm' -rf /` and `r\m -rf /` run `rm -rf /`.
+// upstream: packages/coding-agent/src/tools/bash.ts (singleArgvLine)
+func isCriticalBashCommandOrArgv(command string) bool {
+	if isCriticalBashCommand(command) {
+		return true
+	}
+	if argv, _, ok := parseSimpleCommandForAllow(command); ok && len(argv) > 0 {
+		return isCriticalBashCommand(strings.Join(argv, " "))
+	}
+	return false
 }
 
 var (
@@ -1033,7 +1073,7 @@ func evaluateBashApprovalViewsWithCompound(
 	if sessionDec.kind == "prompt" && sessionDec.rule != nil {
 		return approvalVerdict{Kind: "prompt", Reason: fmt.Sprintf("Prompt required by bash pattern: %s", sessionDec.rule.Match)}
 	}
-	criticalCommand := isCriticalBashCommand(command)
+	criticalCommand := isCriticalBashCommandOrArgv(command)
 	if len(compoundSegments) == 0 && criticalCommand {
 		return approvalVerdict{Kind: "critical", Reason: "Critical pattern detected"}
 	}

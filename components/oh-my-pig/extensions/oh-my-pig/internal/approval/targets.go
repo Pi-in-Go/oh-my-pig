@@ -555,6 +555,37 @@ func splitGlobBase(entry string) (basePath string, globPattern string) {
 	return base, cleaned[lastSep+1:]
 }
 
+var singleSlashURLRe = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*):/([^/].*)?$`)
+
+// globApprovalBase is the folder or URL a glob entry walks. An internal URL is
+// split at its first glob segment and keeps its `scheme://` root; the one-slash
+// spelling `scheme:/x` of a registered scheme is read as that URL, as omp's
+// router reads it. Read as a plain path, `local:/*.go` would name a folder
+// that does not exist, key nothing, and so never ask.
+// upstream: packages/coding-agent/src/tools/path-utils.ts (parseUrlSearchPath)
+func globApprovalBase(entry string) string {
+	cleaned := strings.TrimSpace(entry)
+	if m := singleSlashURLRe.FindStringSubmatch(cleaned); m != nil {
+		if _, isURL := isInternalOrUpstreamURL(m[1] + "://"); isURL {
+			cleaned = m[1] + "://" + m[2]
+		}
+	}
+	if i := strings.Index(cleaned, "://"); i > 0 {
+		root := cleaned[:i+3]
+		if _, isURL := isInternalOrUpstreamURL(root); isURL {
+			segments := strings.Split(cleaned[i+3:], "/")
+			for n, segment := range segments {
+				if strings.ContainsAny(segment, globMetaChars) {
+					return root + strings.Join(segments[:n], "/")
+				}
+			}
+			return cleaned
+		}
+	}
+	base, _ := splitGlobBase(entry)
+	return base
+}
+
 func splitReadSelector(rawPath, cwd string) (selectorless, sel string) {
 	// If literal path exists, do not peel selector (`read.ts:1281`).
 	if _, err := os.Lstat(resolvePathToCwd(rawPath, cwd)); err == nil {
@@ -740,10 +771,19 @@ func toolApprovalCacheTargets(toolName string, input map[string]any, cwd, editMo
 		return searchApprovalCacheTargets(
 			roots,
 			cwd,
-			func(e string) string { base, _ := splitGlobBase(e); return base },
+			globApprovalBase,
 			func(e string) bool {
 				_, pat := splitGlobBase(e)
-				return pat == "" || strings.Contains(pat, "**")
+				if pat == "" || strings.Contains(pat, "**") {
+					return true
+				}
+				// A bare pattern recurses (`*.ts` matches at any depth); only a
+				// pattern under an explicit base (`dir/*.ts`, `./*.ts`, a URL)
+				// stays inside that folder's own entries.
+				// upstream: tools/path-utils.ts parseFindPattern (firstGlobIndex === 0)
+				cleaned := strings.TrimSpace(e)
+				first := strings.IndexAny(cleaned, globMetaChars)
+				return first >= 0 && !strings.ContainsAny(cleaned[:first], `/\\`)
 			},
 			func(cand string, wholeList bool) bool {
 				if wholeList {
@@ -836,18 +876,70 @@ func toolApprovalCacheTargets(toolName string, input map[string]any, cwd, editMo
 	return nil
 }
 
+// globSearchPath is the `path` a glob call searches, as execution reads it:
+// each `;` entry of a `pattern` argument is scoped under each `path` entry
+// unless it is absolute, home-relative or a URL. Approval reads the same value,
+// so a `pattern` that reaches outside `path` is approved, restricted and shown
+// where it actually searches.
+// upstream: packages/coding-agent/src/tools/details/glob.ts (globSearchPath)
 func globSearchPath(input map[string]any) any {
 	if input == nil {
 		return nil
 	}
-	if p, ok := input["path"]; ok && p != nil {
-		return p
+	base, hasBase := input["path"].(string)
+	pattern, hasPattern := input["pattern"].(string)
+	if !hasPattern {
+		if hasBase {
+			return base
+		}
+		// The port's glob also takes the legacy `paths`.
+		if p, ok := input["path"]; ok && p != nil {
+			return p
+		}
+		if p, ok := input["paths"]; ok && p != nil {
+			return p
+		}
+		return nil
 	}
-	if p, ok := input["paths"]; ok && p != nil {
-		return p
+	split := func(raw string) []string {
+		var out []string
+		for _, entry := range strings.Split(raw, ";") {
+			if entry = strings.TrimSpace(entry); entry != "" {
+				out = append(out, entry)
+			}
+		}
+		return out
 	}
-	return nil
+	patterns := split(pattern)
+	if len(patterns) == 0 {
+		return base
+	}
+	var bases []string
+	if hasBase {
+		bases = split(base)
+	}
+	if len(bases) == 0 {
+		return strings.Join(patterns, ";")
+	}
+	seen := map[string]bool{}
+	var scoped []string
+	for _, dir := range bases {
+		dir = strings.TrimRight(dir, `/\`)
+		for _, pat := range patterns {
+			entry := pat
+			if !(filepath.IsAbs(pat) || strings.HasPrefix(pat, "/") || strings.HasPrefix(pat, "~") || globPatternSchemeRe.MatchString(pat)) {
+				entry = dir + "/" + pat
+			}
+			if !seen[entry] {
+				seen[entry] = true
+				scoped = append(scoped, entry)
+			}
+		}
+	}
+	return strings.Join(scoped, ";")
 }
+
+var globPatternSchemeRe = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
 
 // ── Restricted folders (tools.restrictedFolders) ─────────────────────────────
 

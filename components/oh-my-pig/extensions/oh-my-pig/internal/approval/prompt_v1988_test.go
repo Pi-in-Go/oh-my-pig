@@ -76,7 +76,7 @@ func TestApprovalPromptShowsControlCharactersAsText(t *testing.T) {
 			t.Errorf("%s prompt does not show the sequence as text: %q", c.tool, got)
 		}
 	}
-	if got := FormatApprovalPrompt("read", nil, "why\x1b[2K"); got != "Allow tool: read\nReason: why\\x1b[2K" {
+	if got := FormatApprovalPrompt("read", nil, "why\x1b[2K"); got != "Allow tool: read\nReason: why\\x1b[2K\nPath: (missing)" {
 		t.Errorf("reason: %q", got)
 	}
 
@@ -125,11 +125,6 @@ func TestPromptInfoCarriesShellCommandAndCallIDs(t *testing.T) {
 // own used to be asked about by name alone ("Allow tool: deploy"), unless it was
 // an MCP tool. The prompt now shows what the call would be allowed to do.
 func TestApprovalPromptShowsArgumentsOfToolsWithoutDetails(t *testing.T) {
-	if got := FormatApprovalPrompt("deploy_release", map[string]any{"target": "production"}, ""); got != "Allow tool: deploy_release" {
-		t.Errorf("switch off: %q", got)
-	}
-	ArgumentRowsForPlainTools = true
-	t.Cleanup(func() { ArgumentRowsForPlainTools = false })
 	prompt := FormatApprovalPrompt("deploy_release", map[string]any{"target": "production", "force": true}, "")
 	for _, want := range []string{"Allow tool: deploy_release", "Arguments:", "production", "force"} {
 		if !strings.Contains(prompt, want) {
