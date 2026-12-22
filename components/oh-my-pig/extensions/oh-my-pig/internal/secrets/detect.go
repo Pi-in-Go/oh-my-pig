@@ -227,14 +227,22 @@ type DetectedSecret struct {
 }
 
 var (
-	reAlreadyPlace   = regexp.MustCompile(`(?s)^\$\$.*\$\$$`)
-	reUUID           = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	reURILike        = regexp.MustCompile(`(?i)^(?:@s:|[a-z][a-z0-9+.-]*://|\.{1,2}/|~/|[a-z]:[\\/]|[a-z_]\w*=[^=])`)
-	reEmailLike      = regexp.MustCompile(`^[^@]+@[^@]+\.[^@]+$`)
-	rePathSep        = regexp.MustCompile(`[^/\\]+[/\\][^/\\]+`)
-	reSlugPart       = regexp.MustCompile(`^(?:[a-z]+|[A-Z]+|[a-zA-Z]{4,}|\d+|[a-zA-Z]\d{1,4}|\d{3,4}[a-zA-Z])$`)
-	reThreeLower     = regexp.MustCompile(`[a-z]{3}`)
-	reSlugSplit      = regexp.MustCompile(`[-_.]+`)
+	reAlreadyPlace = regexp.MustCompile(`(?s)^\$\$.*\$\$$`)
+	reUUID         = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	reURILike      = regexp.MustCompile(`(?i)^(?:@s:|[a-z][a-z0-9+.-]*://|\.{1,2}/|~/|[a-z]:[\\/]|[a-z_]\w*=[^=])`)
+	reEmailLike    = regexp.MustCompile(`^[^@]+@[^@]+\.[^@]+$`)
+	rePathSep      = regexp.MustCompile(`[^/\\]+[/\\][^/\\]+`)
+	// reSlugPart is one part of an identifier, slug or file stem: a lowercase
+	// or UPPERCASE word or a mixed-case word of 4+ letters, each optionally
+	// ending in a number (`v2`, `Q4`, `sha256`); a number; or a tag like
+	// `1080p` or `580xx`. Short mixed-case groups and digits between letters
+	// (`Xk3`, `mRt`, `aZ2`, `k3j9`) stay suspicious.
+	// upstream: packages/coding-agent/src/secrets/detect.ts NAME_SEGMENT_RE (v19.8.8)
+	reSlugPart   = regexp.MustCompile(`^(?:(?:[a-z]+|[A-Z]+|[a-zA-Z]{4,})\d*|\d+|\d{3,4}(?:[a-z]{1,2}|[A-Z]{1,2}))$`)
+	reThreeLower = regexp.MustCompile(`[a-z]{3}`)
+	// reSlugSplit separates name parts: `-`, `_`, `.`, code punctuation, `::`.
+	// upstream: packages/coding-agent/src/secrets/detect.ts NAME_SEPARATOR_RE (v19.8.8)
+	reSlugSplit      = regexp.MustCompile(`[-_.,()<>\[\]{}&]+|::`)
 	reFileExt        = regexp.MustCompile(`\.(?:[a-z][a-z0-9]{0,4}|[A-Z][A-Z0-9]{0,4})$`)
 	rePrintableASCII = regexp.MustCompile(`^[\x21-\x7e]+$`)
 	reHexOnly        = regexp.MustCompile(`(?i)^[a-f0-9]+$`)
