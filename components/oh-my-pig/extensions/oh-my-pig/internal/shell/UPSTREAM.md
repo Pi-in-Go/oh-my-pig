@@ -154,3 +154,9 @@ Changed on purpose at v19.8.8:
 - `foregroundWindowForTests`: a test-only replacement for the fixed 60s window.
 
 Not ported from v19.8.8: `proc://` IDs for `cmd &` jobs (`shell-job-controller.ts`, `bash-promoted.md`), `proc://<id>/streams`, the background-job approval refusal (`JOB_APPROVAL_UNAVAILABLE`), file-move pairing (`tools/file-changes.ts`; this package keeps no change journal).
+
+### `cmd &` (second pass)
+
+omp v19.8.8 registers every shell job a command leaves behind under a `proc://` ID (`shell-job-controller.ts`), and its `bash.md` and `wait.md` tell the model to use `cmd &` and to `wait` on it. This port does not register such children: a `cmd &` child keeps running after the call returns (the call is not held by the pipe the child inherited), has no job ID, cannot be watched by `wait`, and is stopped with its process group when the session ends in an interactive session, `nohup` included (`TestV1988_AmpersandChildDoesNotHoldTheCallAndIsStoppedAtSessionEnd`). In print, RPC and JSON modes such children are left running, as before. `bash.md` therefore leaves out the `cmd &` / `proc://` sentences and the "An omitted `timeout` limits the foreground command, not the children it leaves" sentence.
+
+Other text of the description the 19.8.8 binary sends that is left out because the port lacks the behaviour: the bash version in "Persistent bash 5.3", "with `set -e` off; `pty` = interactive", internal URIs as paths, the in-process builtins list, and the `o2ctl mcp` block.

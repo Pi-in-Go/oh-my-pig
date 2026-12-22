@@ -260,3 +260,14 @@ func TestSubagentThinkingIsCappedAtTheParents(t *testing.T) {
 		t.Fatalf("with the cap off the child was changed: %q", got)
 	}
 }
+
+// A turn that ends aborted on its own (a provider that stops without an error
+// message) reports an unknown cause, not a bare "Aborted" and never the caller.
+func TestOwnAbortReasonNamesAnUnknownCause(t *testing.T) {
+	if got := ownAbortReason("  "); got != "Aborted with no reported cause" {
+		t.Fatalf("blank cause reported as %q", got)
+	}
+	if got := ownAbortReason(" Request was aborted "); got != "Request was aborted" {
+		t.Fatalf("the message's own error was not kept: %q", got)
+	}
+}

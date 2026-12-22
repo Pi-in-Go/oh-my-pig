@@ -825,6 +825,19 @@ var CapEffortAtParentEnabled = func(ctx sdk.Context) bool {
 	return st.Bool("task.capEffortAtParent")
 }
 
+// ownAbortReason names the cause of a turn that ended aborted without anyone
+// here asking for it (no caller signal, timer or budget stop): the assistant
+// message's own error, else an unknown cause. It is never "Cancelled by
+// caller", which would blame a caller that did nothing.
+//
+// upstream: packages/coding-agent/src/task/executor.ts (resolveAbortReasonText, 52d9707ad2)
+func ownAbortReason(lastErrorMsg string) string {
+	if msg := strings.TrimSpace(lastErrorMsg); msg != "" {
+		return msg
+	}
+	return "Aborted with no reported cause"
+}
+
 // minimumSupportedEffort is the lowest effort modelObj supports, or "" when
 // the model declares no limits.
 func minimumSupportedEffort(modelObj map[string]any) string {
@@ -1901,11 +1914,7 @@ func RunSubagent(ctx context.Context, reg *Registry, req RunRequest) SingleResul
 	} else if lastStopReason == "aborted" && !yieldTerminal {
 		aborted = true
 		exitCode = 1
-		if lastErrorMsg != "" {
-			abortReason = lastErrorMsg
-		} else {
-			abortReason = "Aborted"
-		}
+		abortReason = ownAbortReason(lastErrorMsg)
 		errMsg = abortReason
 	}
 	var rawOutput string
@@ -2790,10 +2799,7 @@ func makeMonitoredWakeHandler(reg *Registry, ref *AgentRef, req RunRequest, stru
 			} else if lastStopReason == "aborted" {
 				aborted = true
 				exitCode = 1
-				abortReason = lastErrorMsg
-				if abortReason == "" {
-					abortReason = "Aborted"
-				}
+				abortReason = ownAbortReason(lastErrorMsg)
 				errMsg = abortReason
 			}
 			durMs := time.Since(turnStart).Milliseconds()
@@ -3037,8 +3043,8 @@ func makeReviveHandler(reg *Registry, ref *AgentRef, req RunRequest, structured 
 		}
 		if reg != nil && session.SessionID != "" {
 			childMeta := buildChildSessionMeta(req, childDepth, parentID, toolsList)
-		childMeta.Mcp = mcpScope
-		reg.RegisterChildSession(session.SessionID, childMeta)
+			childMeta.Mcp = mcpScope
+			reg.RegisterChildSession(session.SessionID, childMeta)
 		}
 		if err := session.BindExtensions(); err != nil {
 			session.Dispose()
