@@ -17,18 +17,18 @@ import (
 
 func TestSchemaCountMatchesTag(t *testing.T) {
 	all := Schema()
-	// omp v19.8.8 registers 719 settings; 11 it removed since v19.6.0 stay until their readers are gone.
-	const wantCount = 730
+	// omp v19.8.8 registers 719 settings.
+	const wantCount = 719
 	if len(all) != wantCount {
 		t.Fatalf("Schema() returned %d keys, want %d", len(all), wantCount)
 	}
 	ns := NamespaceCounts()
-	const wantNamespaces = 122
+	const wantNamespaces = 120
 	if len(ns) != wantNamespaces {
 		t.Fatalf("NamespaceCounts() returned %d namespaces, want %d", len(ns), wantNamespaces)
 	}
-	if ns["(top-level)"] != 50 {
-		t.Errorf("top-level count = %d, want 50", ns["(top-level)"])
+	if ns["(top-level)"] != 49 {
+		t.Errorf("top-level count = %d, want 49", ns["(top-level)"])
 	}
 	if ns["advisor"] != 8 {
 		t.Errorf("advisor count = %d, want 8", ns["advisor"])
@@ -1135,13 +1135,13 @@ func TestCfgProtocolNamespaceAndLeafRead(t *testing.T) {
 		t.Errorf("formatValue reordered bashInterceptor rule keys:\n%s", bi.Content)
 	}
 
-	// Root listing cfg:// returns all 730 settings.
+	// Root listing cfg:// returns all 719 settings.
 	root, err := cfgRead(t, "cfg://", store)
 	if err != nil {
 		t.Fatalf("cfg://: %v", err)
 	}
 	rootDet := root.Details["cfg"].(ReadDetails)
-	if rootDet.Path != "" || rootDet.Count != 730 || rootDet.Modified != 1 {
+	if rootDet.Path != "" || rootDet.Count != 719 || rootDet.Modified != 1 {
 		t.Errorf("root details.cfg = %+v", rootDet)
 	}
 }

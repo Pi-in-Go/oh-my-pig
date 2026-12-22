@@ -110,7 +110,7 @@ type Config struct {
 	// a negative value disables the wall-time notice (used by tests not
 	// testing the notice so slow/loaded CI machines never alter expected text).
 	WallTimeNoticeMinMS float64
-	// AsyncEnabled is unused: v19.8.8 removed `async.enabled` and bash's `async` parameter.
+
 	AsyncEnabled   bool
 	LaunchEnabled  bool
 	MaxTimeoutSec  int

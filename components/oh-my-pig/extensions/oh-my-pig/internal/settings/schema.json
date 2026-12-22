@@ -3278,7 +3278,7 @@
     "id": "edit.mode",
     "type": "enum",
     "hasDefault": true,
-    "default": "hashline",
+    "default": "sloppy",
     "enum": [
       "apply_patch",
       "hashline",
@@ -3444,7 +3444,7 @@
         "message": "Use the `edit` tool instead of sed -i. It provides diff preview and fuzzy matching."
       },
       {
-        "pattern": "^[ \\t]*perl[ \\t]+(?:-(?=[^ \\t\\r\\n-])(?:[0-7acfglnpSstTuUwWX]|d(?!t?[:=])|V(?!:))*(?:[eEImM](?:(?:[^ \\t\\r\\n;|&<>()'\\\"\\\\]|\\\\[^\\n]|'[^']*'|\\\"(?:[^\\\"\\\\]|\\\\[\\s\\S])*\\\")+|[ \\t]+(?!#)(?:[^ \\t\\r\\n;|&<>()'\\\"\\\\]|\\\\[^\\n]|'[^']*'|\\\"(?:[^\\\"\\\\]|\\\\[\\s\\S])*\\\")+)|(?:[CDFx]|dt?[:=]|V:)(?:(?:[^ \\t\\r\\n;|&<>()'\\\"\\\\]|\\\\[^\\n]|'[^']*'|\\\"(?:[^\\\"\\\\]|\\\\[\\s\\S])*\\\")+)?)?[ \\t]+)*-(?:[0-7acfglnpSstTuUwWX]|d(?!t?[:=])|V(?!:))*i",
+        "pattern": "^[ \\t]*perl[ \\t]+(?:-(?=[^ \\t\\r\\n-])(?:[0-7acfglnpSstTuUwWX]|d(?!t?[:=])|V(?!:))*(?:[eEImM](?:(?:[^ \\t\\r\\n;|&<>()'\"\\\\]|\\\\[^\\n]|'[^']*'|\"(?:[^\"\\\\]|\\\\[\\s\\S])*\")+|[ \\t]+(?!#)(?:[^ \\t\\r\\n;|&<>()'\"\\\\]|\\\\[^\\n]|'[^']*'|\"(?:[^\"\\\\]|\\\\[\\s\\S])*\")+)|(?:[CDFx]|dt?[:=]|V:)(?:(?:[^ \\t\\r\\n;|&<>()'\"\\\\]|\\\\[^\\n]|'[^']*'|\"(?:[^\"\\\\]|\\\\[\\s\\S])*\")+)?)?[ \\t]+)*-(?:[0-7acfglnpSstTuUwWX]|d(?!t?[:=])|V(?!:))*i",
         "tool": "edit",
         "message": "Use the `edit` tool instead of perl -i. It provides diff preview and fuzzy matching."
       },
@@ -3457,11 +3457,6 @@
         "pattern": "^\\s*(?:(?:echo|printf)\\s+|cat\\s*<<|cat(?=\\s+(?:\\d+|&)?>)\\s+)(?:(?:\\\\[\\s\\S]|\\$\\((?:[^()\"'`]|\"[^\"]*\"|'[^']*'|`[^`]*`|\\([^()]*\\))*\\)|\\$\\{[^{}]*\\}|`[^`]*`|\\$(?!\\((?:[^()\"'`]|\"[^\"]*\"|'[^']*'|`[^`]*`|\\([^()]*\\))*\\)|\\{[^{}]*\\})|`(?![^`]*`)|[^\"'>;&|\\n\\\\$`]|(?<=[<>])&|(?<![<>])&(?=>)|(?<=(?:^|\\s)[02-9])>{1,2}\\|?|\"[^\"]*\"|'[^']*')|(?<!\\||>|(?:^|\\s)[02-9])>{1,2}\\|?\\s*(?:\"/dev/(?:null|tty|stdout|stderr)\"|'/dev/(?:null|tty|stdout|stderr)'|/dev/(?:null|tty|stdout|stderr))(?=[\\s;&|]|$))*(?<!\\||>|(?:^|\\s)[02-9])>{1,2}\\|?\\s*(?!(?:\"/dev/(?:null|tty|stdout|stderr)\"|'/dev/(?:null|tty|stdout|stderr)'|/dev/(?:null|tty|stdout|stderr))(?:[\\s;&|]|$))[$\\w./~\"'-]",
         "tool": "write",
         "message": "Use the `write` tool instead of echo/cat redirection. It handles encoding and provides confirmation. `write` replaces the whole file; to append to an existing file, use `edit` to insert after its last line."
-      },
-      {
-        "pattern": "^\\s*nohup\\s+|(?<!&)\\&\\s*$",
-        "tool": "bash",
-        "message": "Use `bash` with `name` instead of nohup or background shell syntax so the service stays observable and managed."
       },
       {
         "pattern": "^\\s*(?:(?:bun|npm|pnpm|yarn)\\s+(?:run\\s+)?(?:dev|start)(?:\\s|$)|(?:vite|next\\s+dev|nuxt\\s+dev|nodemon|lldb|gdb|tail\\s+-f)(?:\\s|$)|docker\\s+compose\\s+up(?!.*(?:\\s-d(?:\\s|$)|--detach))(?:\\s|$))",
@@ -4300,7 +4295,7 @@
         ],
         "suggestedTool": "write",
         "pattern": "(?:^|[^\\w.])write\\s*\\(|\\.\\s*write_(?:text|bytes)\\s*\\(|(?:^|[^\\w.])(?:io\\.)?open\\s*\\([^()\\n]*,\\s*(?:mode\\s*=\\s*)?(?:[\"'][waxWAX][^\"']*[\"']|[\"'][^\"']*\\+[^\"']*[\"'])|\\bBun\\.write\\s*\\(|\\b(?:writeFile|appendFile)(?:Sync)?\\s*\\(",
-        "question": "Is this code writing or modifying text files in the project or workspace that should be written with the write or edit tool (rather than writing to an internal URL such as out://, local://, or agent://, generating binary/plot/image data, or creating an isolated temporary test fixture)?",
+        "question": "Is this code writing or modifying text files in the project or workspace that should be written with the write or edit tool (rather than writing to an internal URL such as local:// or agent://, generating binary/plot/image data, or creating an isolated temporary test fixture)?",
         "message": "Use the `write` or `edit` tool instead of writing or modifying workspace text files in `eval`."
       }
     ],
@@ -5907,85 +5902,5 @@
     "type": "boolean",
     "hasDefault": true,
     "default": false
-  },
-  {
-    "id": "bash.autoBackground.enabled",
-    "type": "boolean",
-    "hasDefault": true,
-    "default": true,
-    "description": "Automatically background long-running bash commands and deliver the result later"
-  },
-  {
-    "id": "bash.autoBackground.thresholdMs",
-    "type": "number",
-    "hasDefault": true,
-    "default": 60000
-  },
-  {
-    "id": "eval.autoBackground.enabled",
-    "type": "boolean",
-    "hasDefault": true,
-    "default": false,
-    "description": "Automatically background long-running eval cells and deliver the result later"
-  },
-  {
-    "id": "eval.autoBackground.thresholdMs",
-    "type": "number",
-    "hasDefault": true,
-    "default": 60000
-  },
-  {
-    "id": "out.enabled",
-    "type": "boolean",
-    "hasDefault": true,
-    "default": true,
-    "description": "Let the agent reply mid-task by writing to out://, shown like a response without ending its turn. Unset: on in the interactive TUI, off in print, RPC, and ACP"
-  },
-  {
-    "id": "async.enabled",
-    "type": "boolean",
-    "hasDefault": true,
-    "default": true,
-    "description": "Enable async bash commands and background task execution"
-  },
-  {
-    "id": "display.showTokenUsage",
-    "type": "boolean",
-    "hasDefault": true,
-    "default": false,
-    "description": "Show per-turn token usage on assistant messages"
-  },
-  {
-    "id": "display.showTurnTime",
-    "type": "boolean",
-    "hasDefault": true,
-    "default": false,
-    "description": "Show the total prompt-to-yield time (including tool calls) on assistant message usage rows"
-  },
-  {
-    "id": "encourageEdits",
-    "type": "boolean",
-    "hasDefault": true,
-    "default": true,
-    "description": "Require the edit tool for file edits and forbid sed/perl/python edits"
-  },
-  {
-    "id": "provider.appendOnlyContext",
-    "type": "enum",
-    "hasDefault": true,
-    "default": "auto",
-    "enum": [
-      "auto",
-      "on",
-      "off"
-    ],
-    "description": "Cache system prompt + tool specs and keep an append-only message log so provider prefix caches (DeepSeek, Xiaomi/SGLang, Anthropic) hit at maximum rate. Auto enables for known prefix-cache providers."
-  },
-  {
-    "id": "bash.reapBackground",
-    "type": "boolean",
-    "hasDefault": true,
-    "default": true,
-    "description": "Remind the agent about processes its bash calls left running (`cmd &`, `nohup`) when it stops, and kill the `&` ones at session end unless registered as services; off in non-interactive runs (print, RPC, ACP)"
   }
 ]

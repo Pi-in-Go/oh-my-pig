@@ -111,6 +111,10 @@ func TestOmpParity_NativeReadBareRowAndInlineError(t *testing.T) {
 //
 // upstream: packages/tui/src/tools/edit.ts:1552-1561
 func TestOmpParity_EditCardHeaderAndSGR(t *testing.T) {
+	// This test feeds a read's anchor header back to edit, so it runs in hashline mode.
+	prevEditMode := files.DefaultEditMode
+	files.DefaultEditMode = "hashline"
+	t.Cleanup(func() { files.DefaultEditMode = prevEditMode })
 	// Real omp v19.1.1 captured edit card lines (plain text, 120 cols, from
 	// /tmp/omp-proof9-ansi/diff.txt lines 25-30 / omp.raw.bin):
 	const ompAbsPath = "/tmp/omp-proof9-ansi/omp/work/notes.txt"

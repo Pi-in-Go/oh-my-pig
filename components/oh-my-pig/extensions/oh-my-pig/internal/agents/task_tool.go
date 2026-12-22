@@ -474,7 +474,8 @@ func (rt *Runtime) EffectiveConfig(ctx sdk.Context) Config {
 		cfg.InheritContext = resolveInheritContextSetting(nil, cfg.InheritContext)
 		return cfg
 	}
-	cfg.AsyncEnabled = st.Bool("async.enabled")
+	// v19.8.8 removed `async.enabled`: a task always runs as a background job
+	// unless its agent is blocking. cfg.AsyncEnabled keeps its default, true.
 	cfg.BatchEnabled = st.Bool("task.batch")
 	cfg.Structured = st.Bool("task.structured")
 	cfg.StepsEnabled = st.Bool("task.steps")

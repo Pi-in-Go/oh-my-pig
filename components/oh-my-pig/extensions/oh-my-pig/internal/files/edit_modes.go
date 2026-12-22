@@ -17,10 +17,10 @@ import (
 
 // DefaultEditMode is the edit mode used when `edit.mode` is unset or not a
 // known mode, and the mode whose description and schema Register gives the
-// `edit` tool. omp's default is "sloppy"; the port keeps "hashline" until the
-// integrator sets this before calling Register.
+// `edit` tool before a session's own setting is known (see SyncSessionTools).
+// It is omp's default.
 // upstream: packages/coding-agent/src/edit/settings.ts (cfgEditMode default)
-var DefaultEditMode = "hashline"
+var DefaultEditMode = "sloppy"
 
 // EditMode returns the active `edit.mode` setting ("hashline", "replace",
 // "patch", "apply_patch", "sloppy", "magic"). Defaults to DefaultEditMode.

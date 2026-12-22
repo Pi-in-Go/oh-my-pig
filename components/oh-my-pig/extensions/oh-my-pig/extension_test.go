@@ -13,6 +13,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/files"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/github"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/modes"
@@ -322,13 +323,14 @@ func TestExtensionEndToEndCallsMountedPlanGateAndNoIntent(t *testing.T) {
 	if writeRes.IsError {
 		t.Fatalf("write returned error: %+v", writeRes)
 	}
-	header := strings.SplitN(writeRes.Content, "\n", 2)[0]
-	if !strings.HasPrefix(header, "[notes.txt#") {
-		t.Fatalf("expected hashline header from write, got %q", header)
+	// The default edit mode is sloppy (omp v19.8.8): write returns no anchor
+	// header and edit takes an @@:open payload.
+	if !strings.HasPrefix(writeRes.Content, "Successfully wrote") {
+		t.Fatalf("unexpected write result: %q", writeRes.Content)
 	}
 	editRaw, err := h.callTool("edit", "tc-edit-1", map[string]any{
 		"i":     "Updating second line",
-		"input": header + "\nPUT 2.=2:\n+line TWO\n",
+		"input": "@@:open notes.txt\n@@:find\nline two\n@@:rep\nline TWO\n",
 	})
 	if err != nil {
 		t.Fatalf("edit failed: %v", err)
@@ -388,6 +390,11 @@ func TestExtensionEndToEndCallsMountedPlanGateAndNoIntent(t *testing.T) {
 // (i) session_shutdown{reason: "new"} for A followed by session_start for new id B:
 // A's state is gone, B is clean.
 func TestExtensionSessionShutdownIsolationAndNewSession(t *testing.T) {
+	// Session B edits with the anchor header of an earlier read, so this test
+	// runs in hashline mode.
+	prevEditMode := files.DefaultEditMode
+	files.DefaultEditMode = "hashline"
+	t.Cleanup(func() { files.DefaultEditMode = prevEditMode })
 	t.Setenv("PI_NO_INTENT", "")
 	t.Setenv("PI_INTENT_TRACING", "")
 
@@ -960,7 +967,6 @@ func TestExtensionRealSettingsOverridesAndBashPatternAuthority(t *testing.T) {
 				v any
 			}{
 				{"eval.py", false},
-				{"async.enabled", false},
 				{"tools.intentTracing", false},
 				{"providers.webKeyless", false},
 			} {
@@ -1032,7 +1038,7 @@ func TestExtensionRealSettingsOverridesAndBashPatternAuthority(t *testing.T) {
 		t.Fatalf("project deny rule should deny immediately without prompting, got prompts=%v", promptedTitles)
 	}
 
-	// Apply session overrides: eval.py=false, async.enabled=false,
+	// Apply session overrides: eval.py=false,
 	// tools.intentTracing=false, providers.webKeyless=false.
 	if err := h.callCommand("apply-overrides", ""); err != nil || applyErr != nil {
 		t.Fatalf("apply-overrides failed: cmd=%v set=%v", err, applyErr)
@@ -1068,22 +1074,6 @@ func TestExtensionRealSettingsOverridesAndBashPatternAuthority(t *testing.T) {
 	}
 	if pyMsg == "" || !strings.Contains(strings.ToLower(pyMsg), "python") && !strings.Contains(strings.ToLower(pyMsg), "disabled") {
 		t.Errorf("expected eval.py=false refusal, got err=%v raw=%s", pyErr, string(pyRaw))
-	}
-
-	// async.enabled=false stops `bash {notify: ...}` async mode. Use an operator-allowed
-	// command (`npm test`) so the approval hook lets it reach bash's async check.
-	asyncRaw, asyncErr := h.callTool("bash", "ov-bash-async", map[string]any{
-		"command": "npm test",
-		"notify":  "ready",
-	})
-	var asyncMsg string
-	if asyncErr != nil {
-		asyncMsg = asyncErr.Error()
-	} else if res := decodeToolOutcome(t, asyncRaw); res.IsError {
-		asyncMsg = res.Content
-	}
-	if !strings.Contains(asyncMsg, "Async bash execution is disabled") {
-		t.Errorf("expected async.enabled=false refusal, got err=%v raw=%s", asyncErr, string(asyncRaw))
 	}
 
 	// providers.webKeyless=false refuses web_search with omp's keyless-off message

@@ -18,6 +18,10 @@ import (
 // genuine sdk.ToolResult payloads through PiG SDK's view encoder at widths
 // 20, 80, and 200, verifying omp's cards and strict width/node invariants.
 func TestRealGoToolsRenderedAtWidths20_80_200(t *testing.T) {
+	// This test feeds a read's anchor header back to edit, so it runs in hashline mode.
+	prevEditMode := files.DefaultEditMode
+	files.DefaultEditMode = "hashline"
+	t.Cleanup(func() { files.DefaultEditMode = prevEditMode })
 	workDir := t.TempDir()
 	notesPath := filepath.Join(workDir, "notes.txt")
 	if err := os.WriteFile(notesPath, []byte("project: oh-my-pig\nstatus: draft\nowner: proof-harness\n"), 0o644); err != nil {

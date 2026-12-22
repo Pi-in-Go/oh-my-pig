@@ -386,6 +386,7 @@ func saveApprovalGlobals(t *testing.T) {
 func TestDecisionMatrixEveryToolEveryModeEveryPolicy(t *testing.T) {
 	saveApprovalGlobals(t)
 	registerTestSchemes(t)
+	withEditMode(t, "hashline") // the edit payloads below are anchored edits
 
 	type toolCase struct {
 		name     string
@@ -889,6 +890,7 @@ func TestLegacyNameFailClosedInheritance(t *testing.T) {
 func TestReviewFixes_RestrictedFoldersAndCachedGrantsAndFailClosed(t *testing.T) {
 	saveApprovalGlobals(t)
 	registerTestSchemes(t)
+	withEditMode(t, "hashline") // the edit payloads below are anchored edits
 
 	cwd := t.TempDir()
 	secretDir := filepath.Join(cwd, "secrets")
@@ -1076,7 +1078,7 @@ func TestReviewFixes_RestrictedFoldersAndCachedGrantsAndFailClosed(t *testing.T)
 	if dec := EvaluateToolDecision(sdk.Context{}, "edit", map[string]any{"input": editReadOnly}); dec.Policy != PolicyDeny || dec.Reason != "skill:// URLs are read-only" {
 		t.Fatalf("edit skill:// must deny read-only, got %+v", dec)
 	}
-	editPrompt := FormatApprovalPrompt("edit", map[string]any{"input": "[a.txt#1A2B]\nMV b.txt\n"}, "")
+	editPrompt := FormatApprovalPromptFor(sdk.Context{}, "edit", map[string]any{"input": "[a.txt#1A2B]\nMV b.txt\n"}, "")
 	if !strings.Contains(editPrompt, "File: a.txt") || !strings.Contains(editPrompt, "Move: a.txt → b.txt") {
 		t.Fatalf("unexpected edit prompt details: %q", editPrompt)
 	}
