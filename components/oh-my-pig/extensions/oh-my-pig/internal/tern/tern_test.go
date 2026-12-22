@@ -32,18 +32,71 @@ func TestDetectTerminalID_Tern(t *testing.T) {
 	}
 }
 
+// upstream: packages/tui/test/terminal-capabilities.test.ts: a known TERM_PROGRAM
+// outranks the markers other emulators leak into its shell.
 func TestDetectTerminalID_TernWithKittyWindowID(t *testing.T) {
-	// Tern panes may export KITTY_WINDOW_ID, so DetectTerminalID reports kitty
-	// (matching omp), while IsTernProgramEnv still identifies Tern.
 	env := mapEnv(map[string]string{
 		"KITTY_WINDOW_ID": "1",
 		"TERM_PROGRAM":    "tern",
 	})
-	if got := DetectTerminalID(env); got != TermKitty {
-		t.Fatalf("DetectTerminalID = %q, want %q", got, TermKitty)
+	if got := DetectTerminalID(env); got != TermTern {
+		t.Fatalf("DetectTerminalID = %q, want %q", got, TermTern)
 	}
 	if !IsTernProgramEnv(env) {
 		t.Fatalf("IsTernProgramEnv = false, want true")
+	}
+	// Kitty's own TERM beside its marker is Kitty, whatever TERM_PROGRAM it inherited.
+	kitty := mapEnv(map[string]string{"KITTY_WINDOW_ID": "1", "TERM": "xterm-kitty", "TERM_PROGRAM": "tern"})
+	if got := DetectTerminalID(kitty); got != TermKitty {
+		t.Fatalf("DetectTerminalID(kitty in a Tern shell) = %q, want %q", got, TermKitty)
+	}
+}
+
+// upstream 1b7951d3bc: a TERM_PROGRAM=tern whose hello went unanswered was
+// inherited by another emulator. It is identified without that name, and the
+// markers beside it stay untrusted, so it gets no Tern profile (OSC 99).
+func TestDetectTerminalID_InheritedTernProgram(t *testing.T) {
+	env := mapEnv(map[string]string{
+		"TERM_PROGRAM":    "tern",
+		"KITTY_WINDOW_ID": "1",
+		"TERM":            "xterm-256color",
+		"COLORTERM":       "truecolor",
+	})
+	got := DetectTerminalIDWith(env, DetectOptions{InheritedProgram: true})
+	if got != TermTrueColor {
+		t.Fatalf("DetectTerminalIDWith(inherited) = %q, want %q", got, TermTrueColor)
+	}
+	if NotifyProtocolFor(got) != NotifyBell {
+		t.Fatalf("inherited Tern program keeps a Tern notify protocol: %q", NotifyProtocolFor(got))
+	}
+	plain := mapEnv(map[string]string{"TERM_PROGRAM": "tern", "TERM": "xterm"})
+	if got := DetectTerminalIDWith(plain, DetectOptions{InheritedProgram: true}); got != TermBase {
+		t.Fatalf("DetectTerminalIDWith(inherited, no markers) = %q, want %q", got, TermBase)
+	}
+}
+
+// The latch the frontend member sets when its hello goes unanswered turns the
+// process-level Tern checks off: no Tern reads this pane.
+func TestProgramInheritedTurnsTernChecksOff(t *testing.T) {
+	t.Setenv("TERM_PROGRAM", "tern")
+	t.Cleanup(func() { SetProgramInherited(false) })
+	SetProgramInherited(false)
+	if !IsTernProgram() {
+		t.Fatal("IsTernProgram = false in a Tern pane")
+	}
+	tc := &TitleController{lookup: osLookupEnv}
+	if !tc.usesNativeTitleLocked() {
+		t.Fatal("native title off in a Tern pane")
+	}
+	SetProgramInherited(true)
+	if IsTernProgram() {
+		t.Fatal("IsTernProgram = true with an inherited TERM_PROGRAM")
+	}
+	if tc.usesNativeTitleLocked() {
+		t.Fatal("native title on with an inherited TERM_PROGRAM")
+	}
+	if !IsTernProgramEnv(osLookupEnv) {
+		t.Fatal("IsTernProgramEnv must keep reading the environment alone")
 	}
 }
 
