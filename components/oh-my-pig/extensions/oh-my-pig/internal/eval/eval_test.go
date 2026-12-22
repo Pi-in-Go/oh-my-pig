@@ -3465,15 +3465,9 @@ await tool.settled({ outcome });
 					case "stubborn":
 						startedOnce.Do(func() { close(started) })
 						<-release
-						// The abort reaches the host as the call's connection
-						// closing, which the host notices on its own schedule:
-						// the later `settled` call travels on another connection
-						// and can arrive first. The cancel is guaranteed to
-						// arrive, not to arrive before a later call.
-						select {
-						case <-ctx.Done():
-						case <-time.After(5 * time.Second):
-						}
+						// The abort is acknowledged by the host before the
+						// later `settled` call is sent, so the cancel is
+						// already visible here, with no grace period.
 						sawCancel <- (ctx.Err() != nil)
 						return sdk.AgentToolResult{Content: []sdk.ToolResultContent{{Type: "text", Text: "too late"}}}, nil
 					case "started":

@@ -1,9 +1,13 @@
 package eval
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
@@ -85,5 +89,63 @@ func TestV1988_WriteBridgeWritesAbsolutePathsOnly(t *testing.T) {
 	raw, _ = json.Marshal(map[string]any{"path": target, "content": 5})
 	if _, err := dispatchBridgeCall(nil, "__write__", raw); err == nil || err.Error() != "write() expects a path and string content" {
 		t.Fatalf("non-string content: %v", err)
+	}
+}
+
+// An abort that overtakes its own request is remembered: the request is
+// refused and the tool never starts. Without `/v1/cancel` the only abort
+// signal was the call's socket closing, which the host notices on its own
+// schedule, so a call could start after its caller had aborted it.
+func TestBridgeRefusesACallAbortedBeforeItArrived(t *testing.T) {
+	b, err := startBridgeServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	unregister := b.register("s", "r", &bridgeRun{ctx: ctx, sessionID: "s"})
+	post := func(path string, body map[string]any) (int, bridgeResponse) {
+		raw, _ := json.Marshal(body)
+		req, _ := http.NewRequest(http.MethodPost, b.url+path, bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+b.token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out bridgeResponse
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out
+	}
+	target := filepath.Join(t.TempDir(), "must-not-exist.txt")
+	args := map[string]any{"path": target, "content": "x"}
+
+	if code, out := post("/v1/cancel", map[string]any{"session": "s", "run": "r", "call": "7"}); code != 200 || !out.OK {
+		t.Fatalf("cancel = %d %+v", code, out)
+	}
+	_, out := post("/v1/tool", map[string]any{"session": "s", "run": "r", "name": "__write__", "args": args, "call": "7"})
+	if out.OK || out.Error != `bridge call "__write__" aborted by its caller` {
+		t.Fatalf("aborted call was not refused: %+v", out)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("the aborted call ran")
+	}
+	// Another call of the run is unaffected, and the refusal is used up.
+	if _, out := post("/v1/tool", map[string]any{"session": "s", "run": "r", "name": "__write__", "args": args, "call": "8"}); !out.OK {
+		t.Fatalf("an unrelated call was refused: %+v", out)
+	}
+	// A cancel needs the bridge token, and leaves nothing behind once the run ends.
+	req, _ := http.NewRequest(http.MethodPost, b.url+"/v1/cancel", strings.NewReader(`{"session":"s","run":"r","call":"9"}`))
+	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != http.StatusForbidden {
+		t.Fatalf("unauthenticated cancel was not refused: %v %v", res, err)
+	}
+	post("/v1/cancel", map[string]any{"session": "s", "run": "r", "call": "10"})
+	unregister()
+	b.callMu.Lock()
+	left := len(b.aborted)
+	b.callMu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d abort record(s) outlived their run", left)
 	}
 }
