@@ -1,6 +1,11 @@
 package shell
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -161,5 +166,62 @@ func TestV1988_HeadWindowStaysClosedAfterAMultiByteCharOverflowsIt(t *testing.T)
 	}
 	if out := sink.Dump("").Output; out != "abcéZtail" {
 		t.Fatalf("output order changed around the head window: %q", out)
+	}
+}
+
+// v19.8.8 dropped the nohup/`&` interceptor rule and bash's `async`, so the
+// model is free to write `cmd &`. Whatever the path the call takes, it must
+// return once the foreground part is done (not hang on the pipe the child
+// inherited), and the child, `nohup` included, must be stopped when the
+// session ends.
+func TestV1988_AmpersandChildDoesNotHoldTheCallAndIsStoppedAtSessionEnd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX process-group test")
+	}
+	for _, tc := range []struct {
+		name    string
+		window  bool
+		command string
+	}{
+		{"direct, plain", false, `sleep 45 & echo $! > %s; echo started`},
+		{"direct, nohup", false, `nohup sleep 45 & echo $! > %s; echo started`},
+		{"foreground window, plain", true, `sleep 45 & echo $! > %s; echo started`},
+		{"foreground window, nohup", true, `nohup sleep 45 & echo $! > %s; echo started`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, dir := newTestTool(t, func(cfg *Config) {
+				cfg.AutoBackgroundEnabled = tc.window
+				cfg.AutoBackgroundThreshold = 20 * time.Second
+			})
+			pidFile := filepath.Join(dir, "amp.pid")
+			start := time.Now()
+			res, err := runTool(t, tool, map[string]any{"command": fmt.Sprintf(tc.command, singleQuotePosix(pidFile)), "cwd": dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := os.ReadFile(pidFile)
+			pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if pid <= 0 {
+				t.Fatalf("no child pid; result %q", res.Content)
+			}
+			t.Cleanup(func() { forceKillPID(pid) })
+			if took := time.Since(start); took > 10*time.Second {
+				t.Fatalf("the call was held %s by its background child: %q", took, res.Content)
+			}
+			if !strings.Contains(res.Content, "started") || strings.Contains(res.Content, "backgrounded as") {
+				t.Fatalf("unexpected result: %q", res.Content)
+			}
+			if !isProcessAlive(pid) {
+				t.Fatalf("the background child was killed when the call returned")
+			}
+			tool.runtime.DisposeSession("default")
+			deadline := time.Now().Add(15 * time.Second)
+			for time.Now().Before(deadline) && isProcessAlive(pid) {
+				time.Sleep(25 * time.Millisecond)
+			}
+			if isProcessAlive(pid) {
+				t.Fatalf("background child %d survived the end of the session", pid)
+			}
+		})
 	}
 }
