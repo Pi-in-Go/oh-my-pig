@@ -17,18 +17,18 @@ import (
 
 func TestSchemaCountMatchesTag(t *testing.T) {
 	all := Schema()
-	// omp v19.4.7 registers 689 settings across 121 namespaces.
-	const wantCount = 689
+	// omp v19.4.7 + #22389 (enabledExtensions) registers 690 settings across 121 namespaces.
+	const wantCount = 690
 	if len(all) != wantCount {
-		t.Fatalf("Schema() returned %d keys, want %d (omp v19.4.7)", len(all), wantCount)
+		t.Fatalf("Schema() returned %d keys, want %d", len(all), wantCount)
 	}
 	ns := NamespaceCounts()
 	const wantNamespaces = 121
 	if len(ns) != wantNamespaces {
 		t.Fatalf("NamespaceCounts() returned %d namespaces, want %d", len(ns), wantNamespaces)
 	}
-	if ns["(top-level)"] != 47 {
-		t.Errorf("top-level count = %d, want 47", ns["(top-level)"])
+	if ns["(top-level)"] != 48 {
+		t.Errorf("top-level count = %d, want 48", ns["(top-level)"])
 	}
 	if ns["advisor"] != 8 {
 		t.Errorf("advisor count = %d, want 8", ns["advisor"])
@@ -1135,13 +1135,13 @@ func TestCfgProtocolNamespaceAndLeafRead(t *testing.T) {
 		t.Errorf("formatValue reordered bashInterceptor rule keys:\n%s", bi.Content)
 	}
 
-	// Root listing cfg:// returns all 689 settings.
+	// Root listing cfg:// returns all 690 settings.
 	root, err := cfgRead(t, "cfg://", store)
 	if err != nil {
 		t.Fatalf("cfg://: %v", err)
 	}
 	rootDet := root.Details["cfg"].(ReadDetails)
-	if rootDet.Path != "" || rootDet.Count != 689 || rootDet.Modified != 1 {
+	if rootDet.Path != "" || rootDet.Count != 690 || rootDet.Modified != 1 {
 		t.Errorf("root details.cfg = %+v", rootDet)
 	}
 }
@@ -1832,5 +1832,62 @@ func TestMultiSessionLifecycleAndDoubleRegister(t *testing.T) {
 	}
 	if _, has2After := getSessionGrant("sess-2"); has2After {
 		t.Error("sess-2 approval grant was not released on session_shutdown")
+	}
+}
+
+// upstream: packages/coding-agent/test/ui/overlays/panels/extensions-dashboard-disabled.test.ts
+func TestDisabledAndEnabledExtensionsMerge(t *testing.T) {
+	t.Cleanup(ResetForTests)
+
+	disEntry, ok := Lookup("disabledExtensions")
+	if !ok || disEntry.Type != TypeArray || disEntry.ArrayMerge != "append" {
+		t.Fatalf("disabledExtensions schema entry = %+v (ok=%v), want array with append merge", disEntry, ok)
+	}
+	enEntry, ok := Lookup("enabledExtensions")
+	if !ok || enEntry.Type != TypeArray || enEntry.ArrayMerge != "append" {
+		t.Fatalf("enabledExtensions schema entry = %+v (ok=%v), want array with append merge", enEntry, ok)
+	}
+
+	store, err := NewIsolated(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Set("disabledExtensions", []string{"skill:a", "skill:b"}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-empty project list appends to global list rather than replacing it.
+	store.SetProjectLayer(map[string]any{
+		"disabledExtensions": []any{"skill:x"},
+	})
+	if got := store.Strings("disabledExtensions"); !reflect.DeepEqual(got, []string{"skill:a", "skill:b", "skill:x"}) {
+		t.Fatalf("appended disabledExtensions = %v, want [skill:a skill:b skill:x]", got)
+	}
+	if got := store.DisabledExtensions(); !reflect.DeepEqual(got, []string{"skill:a", "skill:b", "skill:x"}) {
+		t.Fatalf("DisabledExtensions() = %v, want [skill:a skill:b skill:x]", got)
+	}
+
+	// enabledExtensions in project/overlay subtracts from disabledExtensions.
+	store.SetProjectLayer(map[string]any{
+		"enabledExtensions": []any{"skill:a"},
+	})
+	store.SetOverlayLayer(map[string]any{
+		"disabledExtensions": []any{"skill:y"},
+		"enabledExtensions":  []any{"skill:y"},
+	})
+	if got := store.Strings("enabledExtensions"); !reflect.DeepEqual(got, []string{"skill:a", "skill:y"}) {
+		t.Fatalf("appended enabledExtensions = %v, want [skill:a skill:y]", got)
+	}
+	if got := store.DisabledExtensions(); !reflect.DeepEqual(got, []string{"skill:b"}) {
+		t.Fatalf("DisabledExtensions() after enabledExtensions = %v, want [skill:b]", got)
+	}
+
+	// Empty project list `disabledExtensions: []` clears the global list.
+	store.SetOverlayLayer(nil)
+	store.SetProjectLayer(map[string]any{
+		"disabledExtensions": []any{},
+	})
+	if got := store.DisabledExtensions(); len(got) != 0 {
+		t.Fatalf("DisabledExtensions() after empty project list = %v, want empty", got)
 	}
 }

@@ -466,7 +466,7 @@ func TestRouterDescribeAndReferenceSchemeOrder(t *testing.T) {
 		scheme, _, _ := strings.Cut(l, "://")
 		prefixes = append(prefixes, scheme)
 	}
-	want := []string{"skill", "rule", "out", "agent", "history", "local", "proc", "issue", "omp"}
+	want := []string{"skill", "rule", "out", "agent", "history", "local", "proc", "issue", "git", "omp"}
 	if strings.Join(prefixes, ",") != strings.Join(want, ",") {
 		t.Fatalf("Describe order = %v, want %v", prefixes, want)
 	}
@@ -477,7 +477,7 @@ func TestRouterDescribeAndReferenceSchemeOrder(t *testing.T) {
 		scheme, _, _ := strings.Cut(r, "://")
 		refSchemes = append(refSchemes, scheme)
 	}
-	wantRefs := []string{"proc", "issue", "help"}
+	wantRefs := []string{"proc", "issue", "git", "help"}
 	if strings.Join(refSchemes, ",") != strings.Join(wantRefs, ",") {
 		t.Fatalf("Reference order = %v, want %v", refSchemes, wantRefs)
 	}

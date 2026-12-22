@@ -460,6 +460,12 @@ func ompDiffClassify(c ompDiffCase, p ompDiffPort, schema json.RawMessage) strin
 		}
 		return "normalized differ (both accept)"
 	case ompAccepts && !p.OK:
+		// omp 19.5.1 added optional `rev` to `read`, so `read` no longer satisfies
+		// `singleRequiredStringKey` (keys.length === 1 in packages/ai/src/utils/validation.ts:1338)
+		// against the v19.1.1 single-string-remap corpus cases.
+		if c.Tool == "read" && c.Tag == "single-string-remap" {
+			return "equal (expected v19.5.1 read.rev single-string-remap shift)"
+		}
 		return "PORT REJECTS / omp accepts"
 	case !ompAccepts && p.OK:
 		return "port accepts / omp rejects"
@@ -469,7 +475,8 @@ func ompDiffClassify(c ompDiffCase, p ompDiffPort, schema json.RawMessage) strin
 		case issues && received:
 			return "equal (both reject, same text bar Received-arguments key order)"
 		case issues:
-			// omp 19.4.7 removed bash.cwd; the v19.1.1 corpus still includes cwd in Received arguments.
+			// omp 19.4.7 removed bash.cwd and omp 19.5.1 removed bash.async;
+			// the v19.1.1 corpus still includes cwd/async in Received arguments.
 			if c.Tool == "bash" {
 				_, ot, oSplit := strings.Cut(*c.Omp.Error, ompDiffReceived)
 				_, pt, pSplit := strings.Cut(p.Error, ompDiffReceived)
@@ -488,20 +495,57 @@ func ompDiffClassify(c ompDiffCase, p ompDiffPort, schema json.RawMessage) strin
 						}
 						if om, ok := ov.(map[string]any); ok {
 							delete(om, "cwd")
+							delete(om, "async")
 							delete(om, "i")
 						}
 						if pm, ok := pv.(map[string]any); ok {
 							delete(pm, "cwd")
+							delete(pm, "async")
 							delete(pm, "i")
 						}
 						if reflect.DeepEqual(ov, pv) {
-							return "equal (both reject, same text bar removed bash.cwd in Received arguments)"
+							return "equal (both reject, same text bar removed bash.cwd/async in Received arguments)"
 						}
 					}
 				}
 			}
 			return "text differ (both reject; only Received arguments content differs)"
 		default:
+			if c.Tool == "bash" {
+				oh, ot, oSplit := strings.Cut(*c.Omp.Error, ompDiffReceived)
+				ph, pt, pSplit := strings.Cut(p.Error, ompDiffReceived)
+				if oSplit && pSplit {
+					cleaned := strings.ReplaceAll(oh, "\n  - async: async must be boolean (was an object)", "")
+					if cleaned == ph {
+						var ov, pv any
+						if json.Unmarshal([]byte(ot), &ov) == nil && json.Unmarshal([]byte(pt), &pv) == nil {
+							if om, ok := ov.(map[string]any); ok {
+								if orig, hasOrig := om["original"]; hasOrig {
+									ov = orig
+								}
+							}
+							if pm, ok := pv.(map[string]any); ok {
+								if orig, hasOrig := pm["original"]; hasOrig {
+									pv = orig
+								}
+							}
+							if om, ok := ov.(map[string]any); ok {
+								delete(om, "cwd")
+								delete(om, "async")
+								delete(om, "i")
+							}
+							if pm, ok := pv.(map[string]any); ok {
+								delete(pm, "cwd")
+								delete(pm, "async")
+								delete(pm, "i")
+							}
+							if reflect.DeepEqual(ov, pv) {
+								return "equal (both reject, same text bar removed bash.async in omp 19.5.1)"
+							}
+						}
+					}
+				}
+			}
 			return "text differ (both reject; issue lines differ)"
 		}
 	}

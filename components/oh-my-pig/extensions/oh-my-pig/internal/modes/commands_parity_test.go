@@ -131,7 +131,7 @@ func TestSearchSkillRegistryClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("searchSkillRegistry error: %v", err)
 	}
-	if !strings.Contains(got, "@omp/git-review@1.2.0") || !strings.Contains(got, "Code review helper") {
+	if !strings.Contains(got, "@omp/git-review 1.2.0") || !strings.Contains(got, "Code review helper") {
 		t.Fatalf("searchSkillRegistry output = %q", got)
 	}
 }

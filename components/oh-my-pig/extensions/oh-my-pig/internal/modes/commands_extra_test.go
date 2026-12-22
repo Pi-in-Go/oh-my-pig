@@ -207,8 +207,11 @@ func TestHubMCPAndSkillsCommands(t *testing.T) {
 	}
 
 	// /skills learned & forget
-	learnedPath := filepath.Join(agentDir, "learned-skills", "my-skill")
+	learnedPath := filepath.Join(agentDir, "managed-skills", "my-skill")
 	if err := os.MkdirAll(learnedPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(learnedPath, "SKILL.md"), []byte("---\nname: my-skill\ndescription: My learned skill\n---\n# My Skill\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, _ = h.callCommand("skills", "learned")
@@ -216,7 +219,7 @@ func TestHubMCPAndSkillsCommands(t *testing.T) {
 		t.Fatalf("/skills learned = %q", got)
 	}
 	_, _ = h.callCommand("skills", "forget my-skill")
-	if got := h.lastNotify(); !strings.Contains(got, "Deleted learned skill my-skill") {
+	if got := h.lastNotify(); !strings.Contains(got, `Forgot learned skill "my-skill".`) {
 		t.Fatalf("/skills forget = %q", got)
 	}
 }

@@ -1348,7 +1348,7 @@ func TestFindDeadlineInterruptsStalledJudgeAndRejectsPartialTextReplies(t *testi
 		t.Fatalf("deadline did not interrupt stalled judge: took %v", elapsed)
 	}
 	res := resAny.(sdk.ToolResult)
-	if !strings.Contains(res.Content, "before any passage was verified") || !strings.Contains(res.Content, "unranked literal keyword matches") {
+	if (!strings.Contains(res.Content, "before any passage was verified") && !strings.Contains(res.Content, "0 of 1 passages verified")) || !strings.Contains(res.Content, "unranked literal keyword matches") {
 		t.Fatalf("unexpected early-deadline output:\n%s", res.Content)
 	}
 
@@ -2322,5 +2322,228 @@ func TestSearchToolsStandardizeMacOSPaths(t *testing.T) {
 	findDet, _ := findRes.Details.(map[string]any)
 	if got, _ := findDet["cwd"].(string); got != wantDir {
 		t.Fatalf("find details.cwd = %q, want %q", got, wantDir)
+	}
+}
+
+// upstream: crates/builtins/src/rg.rs:2489-2520
+func TestValidateRgArgsRefusesGrepRecursion(t *testing.T) {
+	cases := []struct {
+		argv        []string
+		wantWord    string
+		wantReplace string
+	}{
+		{[]string{"rg", "-rn", "hit", "-"}, "-rn", `"n"`},
+		{[]string{"rg", "-ril", "hit", "-"}, "-ril", `"il"`},
+		{[]string{"rg", "-nr", "hit", "-"}, "-nr", `"hit"`},
+		{[]string{"rg", "-in", "-rn", "hit"}, "-rn", `"n"`},
+	}
+	for _, tc := range cases {
+		err := ValidateRgArgs(tc.argv)
+		if err == nil {
+			t.Fatalf("ValidateRgArgs(%v) expected error, got nil", tc.argv)
+		}
+		msg := err.Error()
+		wantPrefix := "rg: " + tc.wantWord + ": -r is --replace"
+		if !strings.HasPrefix(msg, wantPrefix) || !strings.Contains(msg, tc.wantReplace) {
+			t.Fatalf("ValidateRgArgs(%v) = %q, want prefix %q and %s", tc.argv, msg, wantPrefix, tc.wantReplace)
+		}
+		if !strings.Contains(msg, "Drop the r, or give a replacement as a word of its own: -r TEXT or --replace=TEXT.") {
+			t.Fatalf("ValidateRgArgs(%v) missing guidance: %q", tc.argv, msg)
+		}
+	}
+}
+
+// upstream: crates/builtins/src/rg.rs:2507-2520
+func TestValidateRgArgsKeepsRipgrepReplace(t *testing.T) {
+	allowed := [][]string{
+		{"rg", "-r", "n", "hit", "-"},
+		{"rg", "-nr", "$1", "h(i)t", "-"},
+		{"rg", "-r$1", "h(i)t", "-"},
+		{"rg", "-e", "-rn", "-"},
+		{"rg", "--regexp", "-rn", "-"},
+		{"rg", "--regexp=-rn", "-"},
+		{"rg", "-F", "--", "-rn", "-"},
+		{"rg", "--replace", "n", "hit", "-"},
+		{"rg", "-i", "hit", "src"},
+	}
+	for _, argv := range allowed {
+		if err := ValidateRgArgs(argv); err != nil {
+			t.Fatalf("ValidateRgArgs(%v) unexpected error: %v", argv, err)
+		}
+	}
+}
+
+// upstream: jfind.test.ts (#22613): strongest-first verify queue, unanswered sketches at cutoff, wave budgets.
+func TestFind22613StrongestFirstAndUnansweredCutoff(t *testing.T) {
+	// 1. Strongest-first verification queue across files when verifyJudge interrupts after 1st job.
+	dir1 := t.TempDir()
+	pad := strings.Repeat("x", 4096) + "\n"
+	writeFile(t, filepath.Join(dir1, "a_large.ts"), strings.Repeat(pad, 20)+"best"+pad)
+	for i := range 5 {
+		writeFile(t, filepath.Join(dir1, fmt.Sprintf("f%02d.ts", i)), "strong\n")
+	}
+
+	var firstVerifiedRel string
+	var verifyMu sync.Mutex
+	parentCtx, cancelParent := context.WithCancel(context.Background())
+	defer cancelParent()
+
+	judge1 := funcFindJudge{fn: func(_ context.Context, req judgeRequest) (judgeResponse, error) {
+		ans := make(map[string]float64, len(req.QuestionKeys))
+		if _, isTree := req.State["tree"].(string); isTree {
+			for _, k := range req.QuestionKeys {
+				ans[k] = 0.5
+			}
+		} else if _, isSketch := req.State["files"]; isSketch {
+			passages := req.State["passages"].(map[string]any)
+			for _, k := range req.QuestionKeys {
+				card := passages[k].([]string)
+				switch {
+				case strings.Contains(card[1], "strong"):
+					ans[k] = 0.99
+				case strings.Contains(card[1], "best"):
+					ans[k] = 0.70
+				default:
+					ans[k] = 0.45
+				}
+			}
+		}
+		return judgeResponse{Answers: ans}, nil
+	}}
+	verify1 := funcFindJudge{fn: func(_ context.Context, req judgeRequest) (judgeResponse, error) {
+		rel, _ := req.State["file"].(string)
+		verifyMu.Lock()
+		if firstVerifiedRel == "" {
+			firstVerifiedRel = rel
+		}
+		verifyMu.Unlock()
+		ans := make(map[string]float64, len(req.QuestionKeys))
+		for _, k := range req.QuestionKeys {
+			ans[k] = 0.95
+		}
+		return judgeResponse{Answers: ans}, nil
+	}}
+	urlfs1 := newSearchURLFS(urls.Context{Cwd: dir1})
+	root1, rErr1 := resolveFindSearchRoot(urlfs1, "", dir1)
+	if rErr1 != nil {
+		t.Fatalf("resolveFindSearchRoot(dir1): %v", rErr1)
+	}
+	res1, err := runFindCascade(parentCtx, findCascadeOptions{
+		root:        root1,
+		urlfs:       urlfs1,
+		query:       "strong match",
+		judge:       judge1,
+		verifyJudge: verify1,
+		threshold:   findDefaultThreshold,
+		deadline:    5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("cascade1 failed: %v", err)
+	}
+	if firstVerifiedRel == "a_large.ts" || firstVerifiedRel == "" {
+		t.Fatalf("expected strong sketch file verified before weaker a_large.ts batch, got firstVerifiedRel=%q", firstVerifiedRel)
+	}
+	if len(res1.hits) == 0 {
+		t.Fatalf("expected verified hits, got none")
+	}
+
+	// 2. Unanswered/failed sketch batches receive findSketchCutoff (0.45) rather than 1.0,
+	// so scored strong sketches (0.95) queue ahead of 17 unanswered files (> findParallel=16).
+	dir2 := t.TempDir()
+	for i := range 17 {
+		writeFile(t, filepath.Join(dir2, fmt.Sprintf("a_unanswered_%02d.ts", i)), "alpha\n")
+	}
+	writeFile(t, filepath.Join(dir2, "z_strong.ts"), "omega\n")
+	judge2 := funcFindJudge{fn: func(_ context.Context, req judgeRequest) (judgeResponse, error) {
+		ans := make(map[string]float64, len(req.QuestionKeys))
+		if _, isTree := req.State["tree"].(string); isTree {
+			for _, k := range req.QuestionKeys {
+				ans[k] = 0.5
+			}
+		} else if filesMap, isSketch := req.State["files"].(map[string]any); isSketch {
+			passages := req.State["passages"].(map[string]any)
+			for _, k := range req.QuestionKeys {
+				card := passages[k].([]string)
+				if name, _ := filesMap[card[0]].(string); strings.HasPrefix(name, "a_unanswered_") {
+					// Omit answer -> stats.Unanswered++, score must be findSketchCutoff (0.45)
+					continue
+				}
+				ans[k] = 0.95
+			}
+		}
+		return judgeResponse{Answers: ans}, nil
+	}}
+	verify2 := funcFindJudge{fn: func(_ context.Context, req judgeRequest) (judgeResponse, error) {
+		rel, _ := req.State["file"].(string)
+		if rel != "z_strong.ts" {
+			time.Sleep(180 * time.Millisecond)
+			return judgeResponse{}, context.DeadlineExceeded
+		}
+		ans := make(map[string]float64, len(req.QuestionKeys))
+		for _, k := range req.QuestionKeys {
+			ans[k] = 0.9
+		}
+		return judgeResponse{Answers: ans}, nil
+	}}
+	urlfs2 := newSearchURLFS(urls.Context{Cwd: dir2})
+	root2, rErr2 := resolveFindSearchRoot(urlfs2, "", dir2)
+	if rErr2 != nil {
+		t.Fatalf("resolveFindSearchRoot(dir2): %v", rErr2)
+	}
+	res2, err2 := runFindCascade(context.Background(), findCascadeOptions{
+		root:        root2,
+		urlfs:       urlfs2,
+		query:       "omega",
+		judge:       judge2,
+		verifyJudge: verify2,
+		threshold:   findDefaultThreshold,
+		deadline:    120 * time.Millisecond,
+	})
+	if err2 != nil {
+		t.Fatalf("cascade2 failed: %v", err2)
+	}
+	if res2.stats.Unanswered == 0 {
+		t.Fatalf("expected unanswered sketch count > 0")
+	}
+	if len(res2.hits) != 1 || res2.hits[0].Rel != "z_strong.ts" {
+		t.Fatalf("expected z_strong.ts verified ahead of unanswered files, hits=%+v", res2.hits)
+	}
+
+	// 3. Filename ranking budget expiration does not veto Wave 3 verification.
+	dir3 := t.TempDir()
+	writeFile(t, filepath.Join(dir3, "token.ts"), "export const token = 1;\n")
+	judge3 := funcFindJudge{fn: func(ctx context.Context, req judgeRequest) (judgeResponse, error) {
+		if _, isTree := req.State["tree"].(string); isTree {
+			// Stall until Wave 1 phase budget (1/3 of 120ms = 40ms) expires.
+			<-ctx.Done()
+			return judgeResponse{}, ctx.Err()
+		}
+		ans := make(map[string]float64, len(req.QuestionKeys))
+		for _, k := range req.QuestionKeys {
+			ans[k] = 0.9
+		}
+		return judgeResponse{Answers: ans}, nil
+	}}
+	urlfs3 := newSearchURLFS(urls.Context{Cwd: dir3})
+	root3, rErr3 := resolveFindSearchRoot(urlfs3, "", dir3)
+	if rErr3 != nil {
+		t.Fatalf("resolveFindSearchRoot(dir3): %v", rErr3)
+	}
+	res3, err := runFindCascade(context.Background(), findCascadeOptions{
+		root:      root3,
+		urlfs:     urlfs3,
+		query:     "token",
+		judge:     judge3,
+		threshold: findDefaultThreshold,
+		deadline:  150 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("cascade3 failed: %v", err)
+	}
+	if len(res3.hits) != 1 || res3.hits[0].Rel != "token.ts" {
+		t.Fatalf("expected token.ts hit despite Wave 1 budget timeout, got %+v", res3.hits)
+	}
+	if res3.coverage != "partial" || res3.stats.Failed == 0 {
+		t.Fatalf("expected partial coverage with failed=1, got coverage=%q failed=%d", res3.coverage, res3.stats.Failed)
 	}
 }

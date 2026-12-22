@@ -19,8 +19,9 @@ var Setting func(ctx sdk.Context, key string) any
 
 // JudgeTitleDrift evaluates whether the current session title still fits recent user prompts,
 // returning a score in [0, 1] (values < TitleDriftThreshold trigger auto-regeneration).
-// Wired optionally or overridden in tests.
-var JudgeTitleDrift func(ctx sdk.Context, title string, recentPrompts []string) (float64, bool)
+// Defaults to ClassifyTitleDrift (native Jev classifier with chat fallback) and may be
+// overridden in tests.
+var JudgeTitleDrift = ClassifyTitleDrift
 
 // RegenerateTitle generates a fresh title for the session from recent user prompts.
 var RegenerateTitle func(ctx sdk.Context, recentPrompts []string) (string, bool)
@@ -300,18 +301,9 @@ func (m *runtimeManager) onTurnEnd(ctx sdk.Context, data map[string]any) (any, e
 	if sid == "" {
 		return nil, nil
 	}
-	interval := 5
-	if Setting != nil {
-		switch v := Setting(ctx, "title.driftInterval").(type) {
-		case int:
-			if v > 0 {
-				interval = v
-			}
-		case float64:
-			if int(v) > 0 {
-				interval = int(v)
-			}
-		}
+	interval := resolveTitleDriftInterval(ctx)
+	if interval <= 0 {
+		return nil, nil
 	}
 
 	m.mu.Lock()

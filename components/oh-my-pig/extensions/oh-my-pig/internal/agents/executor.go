@@ -1513,10 +1513,28 @@ func RunSubagent(ctx context.Context, reg *Registry, req RunRequest) SingleResul
 				shouldEmit = true
 			}
 
+		case "message_start":
+			if msg, _ := event["message"].(map[string]any); msg != nil {
+				if yieldTerminal && len(req.WorkPoolItems) == 0 && SupersedesYield(msg) {
+					yieldTerminal = false
+					yieldItems = nil
+					if progress.ExtractedToolData != nil {
+						delete(progress.ExtractedToolData, "yield")
+					}
+				}
+			}
+
 		case "message_end":
 			msg, _ := event["message"].(map[string]any)
 			if msg != nil {
 				transcriptMsgs = append(transcriptMsgs, msg)
+				if yieldTerminal && len(req.WorkPoolItems) == 0 && SupersedesYield(msg) {
+					yieldTerminal = false
+					yieldItems = nil
+					if progress.ExtractedToolData != nil {
+						delete(progress.ExtractedToolData, "yield")
+					}
+				}
 				role, _ := msg["role"].(string)
 				if role == "assistant" {
 					progress.Streaming = nil
@@ -2288,6 +2306,13 @@ func truncateTailOutput(s string, maxBytes, maxLines int) (string, bool) {
 		}
 	}
 	return out, true
+}
+
+// FilterHoldingJobs returns running background jobs for sessionID that hold the
+// run open (excluding passive observe-only jobs with `HoldsRun() == false`).
+// upstream: packages/coding-agent/src/task/executor.ts (#22457)
+func FilterHoldingJobs(sessionID string) []jobs.Job {
+	return jobs.HoldingJobs(sessionID)
 }
 
 // makeMonitoredWakeHandler builds the OnWake callback for an idle keep-alive

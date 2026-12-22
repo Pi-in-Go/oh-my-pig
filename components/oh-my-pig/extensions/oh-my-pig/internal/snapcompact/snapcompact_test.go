@@ -475,7 +475,7 @@ func (h *fakeHost) emit(event string, payload map[string]any) map[string]any {
 			switch env.Call.Method {
 			case "getSessionID":
 				res = map[string]any{"sessionId": "sess-snap-1"}
-			case "getModelInfo":
+			case "getModelInfo", "getModel":
 				res = h.model
 			case "getModelRegistryState":
 				res = map[string]any{

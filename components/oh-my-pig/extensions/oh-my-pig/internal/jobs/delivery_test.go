@@ -1017,3 +1017,60 @@ func TestAddRemovedReplacedClearedJobDeliversNothing(t *testing.T) {
 		t.Fatalf("expected exactly 1 delivery (fresh-new), got %d: %v", len(delivered), delivered)
 	}
 }
+
+type fakePassiveJob struct {
+	*fakeJob
+	holdsRun bool
+}
+
+func (p *fakePassiveJob) HoldsRun() bool { return p.holdsRun }
+
+func TestPassiveJobHoldsRunFalse(t *testing.T) {
+	ResetForTests()
+	ResetDeliveryForTests()
+	t.Cleanup(func() {
+		ResetForTests()
+		ResetDeliveryForTests()
+	})
+
+	const sid = "sess-passive-job"
+	holding := &fakePassiveJob{fakeJob: newFakeJob("bg_hold", KindBash, "build", "echo build"), holdsRun: true}
+	passive := &fakePassiveJob{fakeJob: newFakeJob("bg_obs", KindBash, "observe", "tail -f"), holdsRun: false}
+	Add(sid, holding)
+	Add(sid, passive)
+
+	held := HoldingJobs(sid)
+	if len(held) != 1 || held[0].ID() != "bg_hold" {
+		t.Fatalf("HoldingJobs = %v, want [bg_hold]", held)
+	}
+
+	var gotRows []map[string]any
+	SetDeliverySink(func(_, customType, _ string, _ bool, opts sdk.SendMessageOptions) error {
+		if customType != AsyncResultMessageType {
+			return nil
+		}
+		det, _ := opts.Details.(map[string]any)
+		rows, _ := det["jobs"].([]map[string]any)
+		gotRows = rows
+		return nil
+	})
+
+	passive.finish("observed line")
+	if err := DeliverJob(sid, passive); err != nil {
+		t.Fatalf("DeliverJob(passive) error = %v", err)
+	}
+	if len(gotRows) != 1 {
+		t.Fatalf("got %d job detail rows, want 1", len(gotRows))
+	}
+	if hr, has := gotRows[0]["holdsRun"].(bool); !has || hr {
+		t.Fatalf("expected passive job details holdsRun=false, got %+v", gotRows[0])
+	}
+
+	holding.finish("build ok")
+	if err := DeliverJob(sid, holding); err != nil {
+		t.Fatalf("DeliverJob(holding) error = %v", err)
+	}
+	if _, has := gotRows[0]["holdsRun"]; has {
+		t.Fatalf("expected holding job details to omit holdsRun, got %+v", gotRows[0])
+	}
+}

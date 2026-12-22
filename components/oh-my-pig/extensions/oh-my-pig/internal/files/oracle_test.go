@@ -210,7 +210,7 @@ func TestOracleExactCases(t *testing.T) {
 	}
 
 	// 6. edit naming #0AC9 after external/unrecoverable change (simulate unrecoverable by modifying line 30 in a separate write or testing mismatch formatting directly)
-	// First verify that an unrecoverable stale tag produces * on target line and space on context lines.
+	// First verify that an unrecoverable stale tag reports Changed since and unmarked nearest row (v19.5.1).
 	if err := os.WriteFile(samplePath, []byte(strings.Replace(func() string {
 		b, _ := os.ReadFile(samplePath)
 		return string(b)
@@ -225,7 +225,8 @@ func TestOracleExactCases(t *testing.T) {
 		t.Fatalf("expected stale tag rejection when target block changed")
 	}
 	if !strings.Contains(res6.Content, "Edit rejected for sample.go: file changed between read and edit.") ||
-		!strings.Contains(res6.Content, "\n 28:\n 29:\n*30:func main() { // changed\n 31:") {
+		!strings.Contains(res6.Content, "Changed since #0AC9: line 30 (nearest current row 30).") ||
+		!strings.Contains(res6.Content, "\n 28:\n 29:\n 30:func main() { // changed\n 31:") {
 		t.Fatalf("unexpected stale tag rejection:\n%v", res6.Content)
 	}
 	// Restore #DA7A on disk for case 7.

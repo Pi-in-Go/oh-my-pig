@@ -109,9 +109,13 @@ func executeEditDispatch(ctx sdk.Context, store *hashline.Store, cwd string, par
 		return executeEditApplyPatch(ctx, store, cwd, input)
 	}
 	if mode == "sloppy" || mode == "magic" {
+		if isRetiredOrSloppyV1951Payload(input) {
+			return executeSloppyV1951(ctx, store, cwd, input)
+		}
 		if res, handled, err := tryExecuteSloppyOrMagic(ctx, store, cwd, input); handled {
 			return res, err
 		}
+		return executeSloppyV1951(ctx, store, cwd, input)
 	}
 	return executeEdit(ctx, store, cwd, input)
 }
@@ -296,6 +300,9 @@ func executeEditApplyPatch(ctx sdk.Context, store *hashline.Store, cwd, input st
 		case strings.HasPrefix(line, "*** Move to: ") && cur != nil:
 			cur.moveTo = strings.TrimSpace(strings.TrimPrefix(line, "*** Move to: "))
 		default:
+			if isRetiredSloppyDirective(line) {
+				return editErrorResult("invalid", fmt.Sprintf("retired patch directive %q is not supported", strings.TrimSpace(line))), nil
+			}
 			if cur != nil {
 				cur.body = append(cur.body, line)
 			}

@@ -129,6 +129,7 @@ type ResultEntry struct {
 	Meta           map[string]any
 	ShowAgentURL   bool
 	ShowHistoryURL bool
+	Passive        bool // observe-only job (`holdsRun: false`)
 }
 
 // NotifyReport describes one job or service's matching lines for async-notify.
@@ -599,6 +600,9 @@ func DeliverResults(sessionID string, entries []ResultEntry) error {
 		if len(e.Meta) > 0 {
 			row["meta"] = e.Meta
 		}
+		if e.Passive {
+			row["holdsRun"] = false
+		}
 		jobDetails = append(jobDetails, row)
 	}
 	details := map[string]any{
@@ -686,11 +690,12 @@ func sendSessionMessage(sessionID, customType, content string, display bool, opt
 
 func entryFromJob(j Job) ResultEntry {
 	entry := ResultEntry{
-		JobID:  j.ID(),
-		Kind:   j.Kind(),
-		Status: j.Status(),
-		Label:  j.Label(),
-		Result: j.Result(),
+		JobID:   j.ID(),
+		Kind:    j.Kind(),
+		Status:  j.Status(),
+		Label:   j.Label(),
+		Result:  j.Result(),
+		Passive: !JobHoldsRun(j),
 	}
 	if d, ok := j.(JobDetailer); ok {
 		entry.Command = d.Command()

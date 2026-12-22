@@ -454,6 +454,13 @@ const helperBundle = {
 // Host HTTP loopback bridge call
 // ---------------------------------------------------------------------------
 
+function abortReason(signal) {
+	if (signal && signal.reason !== undefined) {
+		return signal.reason;
+	}
+	return new Error("Tool invocation aborted");
+}
+
 function bridgePost(bridge, runId, name, args, signal) {
 	return new Promise((resolve, reject) => {
 		if (!bridge || !bridge.url || !bridge.token || !bridge.session) {
@@ -461,7 +468,7 @@ function bridgePost(bridge, runId, name, args, signal) {
 			return;
 		}
 		if (signal && signal.aborted) {
-			reject(signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason || "Tool invocation aborted")));
+			reject(abortReason(signal));
 			return;
 		}
 		const target = new URL("/v1/tool", bridge.url);
@@ -487,6 +494,7 @@ function bridgePost(bridge, runId, name, args, signal) {
 				port: target.port,
 				path: target.pathname,
 				method: "POST",
+				agent: false,
 				headers: {
 					"Content-Type": "application/json",
 					"Content-Length": payload.byteLength,
@@ -514,12 +522,9 @@ function bridgePost(bridge, runId, name, args, signal) {
 			},
 		);
 		const onAbort = () => {
-			const err =
-				signal && signal.reason instanceof Error
-					? signal.reason
-					: new Error(String((signal && signal.reason) || "Tool invocation aborted"));
-			req.destroy(err);
-			finish(reject, err);
+			const reason = abortReason(signal);
+			finish(reject, reason);
+			req.destroy();
 		};
 		if (signal) signal.addEventListener("abort", onAbort, { once: true });
 		req.on("error", err => finish(reject, err));
@@ -990,10 +995,31 @@ function initRuntime(msg) {
 			run.callOccurrences.set(siteId, occurrence + 1);
 			return callSiteAls.run({ siteId, occurrence }, action);
 		},
-		__omp_call_tool__: async (name, args) => {
+		__omp_call_tool__: async (name, args, options) => {
 			const run = activeRun();
 			if (!run) throw new Error(`bridge call ${JSON.stringify(name)} ran outside an executing cell`);
-			const val = await bridgePost(run.bridge || runtimeState.bridge, run.runId, name, args, run.signal);
+			const callSignal =
+				options && typeof options === "object" && typeof AbortSignal !== "undefined" && options.signal instanceof AbortSignal
+					? options.signal
+					: undefined;
+			if (callSignal && callSignal.aborted) {
+				if (typeof callSignal.throwIfAborted === "function") callSignal.throwIfAborted();
+				throw abortReason(callSignal);
+			}
+			let effectiveSignal = run.signal;
+			if (run.signal && callSignal) {
+				if (typeof AbortSignal.any === "function") {
+					effectiveSignal = AbortSignal.any([run.signal, callSignal]);
+				} else {
+					const combined = new AbortController();
+					run.signal.addEventListener("abort", () => combined.abort(run.signal.reason), { once: true });
+					callSignal.addEventListener("abort", () => combined.abort(callSignal.reason), { once: true });
+					effectiveSignal = combined.signal;
+				}
+			} else if (callSignal) {
+				effectiveSignal = callSignal;
+			}
+			const val = await bridgePost(run.bridge || runtimeState.bridge, run.runId, name, args, effectiveSignal);
 			return surfaceBridgedToolImages(val, run.runId);
 		},
 		__omp_prelude__: async (name, parameters) => {

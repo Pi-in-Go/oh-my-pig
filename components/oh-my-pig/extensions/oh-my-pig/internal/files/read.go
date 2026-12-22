@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -58,6 +59,9 @@ var readMaxColumns = DefaultOutputMaxColumns
 
 // readDefaultLimit controls the bare-read default line limit (default 300; overridable in tests).
 var readDefaultLimit = DefaultReadLimit
+
+// readMaxImageBytes controls the max raster image size (default 20 MB; overridable in tests).
+var readMaxImageBytes int64 = MaxImageBytes
 
 type columnCutInfo struct {
 	maxColumn  int
@@ -349,16 +353,56 @@ func tryReadInternalURL(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 	if err != nil {
 		return sdk.ToolResult{}, true, err
 	}
+	immutable := target.Spec.Immutable
+	if res.Immutable != nil {
+		immutable = *res.Immutable
+	}
+	unbounded := target.Spec.Unbounded
+	if res.Unbounded != nil {
+		unbounded = *res.Unbounded
+	}
 	if res.Bytes != nil {
 		if !parsed.IsRaw() {
 			if mime := detectImageMIME(res.Bytes); mime != "" {
+				if int64(len(res.Bytes)) > readMaxImageBytes {
+					return sdk.ToolResult{}, true, fmt.Errorf("Image file too large: %s exceeds %s limit.",
+						formatBytes(int64(len(res.Bytes))), formatBytes(readMaxImageBytes))
+				}
 				details := copyDetails(res.Details)
+				details["fileSize"] = int64(len(res.Bytes))
 				setMetaSource(details, "internal", canonicalURL)
 				return sdk.ToolResult{
 					Content: fmt.Sprintf("Read image file [%s]", mime),
 					Images:  []sdk.ImageContent{{Data: base64.StdEncoding.EncodeToString(res.Bytes), MimeType: mime}},
 					Details: details,
 				}, true, nil
+			}
+			docExt := strings.ToLower(filepath.Ext(target.URL.Path))
+			if !markit.IsConvertiblePath("resource"+docExt) && bytes.HasPrefix(res.Bytes, []byte("%PDF-")) {
+				docExt = ".pdf"
+			}
+			if markit.IsConvertiblePath("resource" + docExt) {
+				tmpDir, terr := os.MkdirTemp("", "omp-url-doc-*")
+				if terr != nil {
+					return sdk.ToolResult{}, true, terr
+				}
+				defer os.RemoveAll(tmpDir)
+				tmpFile := filepath.Join(tmpDir, "resource"+docExt)
+				if werr := os.WriteFile(tmpFile, res.Bytes, 0o600); werr != nil {
+					return sdk.ToolResult{}, true, werr
+				}
+				readArg := tmpFile
+				if effectiveSel != "" {
+					readArg = tmpFile + ":" + effectiveSel
+				}
+				out, ferr := readFilesystemPath(ctx, store, cwd, readArg, &locatedURLOpts{url: canonicalURL, immutable: immutable})
+				if ferr != nil {
+					return sdk.ToolResult{}, true, ferr
+				}
+				details := ensureDetailsMap(&out)
+				delete(details, "resolvedPath")
+				setMetaSource(details, "internal", canonicalURL)
+				return out, true, nil
 			}
 			if isProbablyBinary(res.Bytes) {
 				details := copyDetails(res.Details)
@@ -385,15 +429,6 @@ func tryReadInternalURL(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 		return sdk.ToolResult{Content: res.Content, Details: details}, true, nil
 	}
 
-	immutable := target.Spec.Immutable
-	if res.Immutable != nil {
-		immutable = *res.Immutable
-	}
-	unbounded := target.Spec.Unbounded
-	if res.Unbounded != nil {
-		unbounded = *res.Unbounded
-	}
-
 	// upstream: read.ts:3601-3604, read-format.ts:455 — header path for resources is
 	// formatPathRelativeToCwd(resource.sourcePath, cwd), and resource.notes are not appended.
 	// Project-derived schemes (`conflict://`, `rule://`, `skill://`) inherit omp's standardized
@@ -406,7 +441,14 @@ func tryReadInternalURL(ctx sdk.Context, store *hashline.Store, cwd, rawPath str
 	if srcPath != "" {
 		resDisplayPath = formatPathRelativeToCwd(srcPath, cwd)
 	}
-	out, err := renderInMemoryText(res.Content, resDisplayPath, "resource", parsed, store, srcPath, res.SourceStartLine, unbounded, immutable)
+	entityLabel := "resource"
+	if res.IsDirectory {
+		if parsed.IsMultiRange() {
+			return sdk.ToolResult{}, true, fmt.Errorf("Multi-range line selectors are not supported for directory listings.")
+		}
+		entityLabel = "directory"
+	}
+	out, err := renderInMemoryText(res.Content, resDisplayPath, entityLabel, parsed, store, srcPath, res.SourceStartLine, unbounded, immutable)
 	if err != nil {
 		return sdk.ToolResult{}, true, err
 	}

@@ -4233,7 +4233,15 @@
     "id": "disabledExtensions",
     "type": "array",
     "hasDefault": true,
-    "default": []
+    "default": [],
+    "arrayMerge": "append"
+  },
+  {
+    "id": "enabledExtensions",
+    "type": "array",
+    "hasDefault": true,
+    "default": [],
+    "arrayMerge": "append"
   },
   {
     "id": "skills.registryUrl",

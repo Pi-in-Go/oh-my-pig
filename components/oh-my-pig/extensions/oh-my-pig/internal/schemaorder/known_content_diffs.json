@@ -1,8 +1,18 @@
 [
   {
     "tool": "bash",
+    "path": "properties.async",
+    "reason": "omp 19.5.1 removed async parameter from bash schema"
+  },
+  {
+    "tool": "bash",
     "path": "properties.cwd",
     "reason": "omp 19.4.7 removed deprecated cwd parameter from bash schema"
+  },
+  {
+    "tool": "read",
+    "path": "properties.rev",
+    "reason": "omp 19.5.1 added rev parameter to read schema"
   },
   {
     "tool": "github",

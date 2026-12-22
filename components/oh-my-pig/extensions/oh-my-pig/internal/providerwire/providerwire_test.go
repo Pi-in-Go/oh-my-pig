@@ -823,3 +823,85 @@ func TestParseRoleAliasAndCycleSafety(t *testing.T) {
 		t.Fatalf("expected cyclic smol expansion to fall back to built-in smol defaults")
 	}
 }
+
+func TestTierDevinCacheKeepaliveAndOpenAIExternalWebAccess(t *testing.T) {
+	origSetting := Setting
+	t.Cleanup(func() { Setting = origSetting })
+
+	cfg := map[string]any{}
+	Setting = func(_ sdk.Context, key string) any { return cfg[key] }
+
+	// 1. tier.devin -> service_tier: "priority" on Devin provider.
+	cfg["tier.devin"] = "priority"
+	extDevin := sdk.New("test-devin-tier")
+	registerWithManager(extDevin, newManager())
+	devinModel := map[string]any{"provider": "devin", "id": "devin-swe-2", "api": "openai-responses"}
+	hDevin, cleanupDevin := startFakeHost(t, extDevin, "sess-devin", devinModel, []map[string]any{devinModel})
+	defer cleanupDevin()
+
+	resDevin := hDevin.emit(sdk.EventBeforeProviderRequest, map[string]any{
+		"payload": map[string]any{"input": "hi", "model": "devin-swe-2"},
+	})
+	if resDevin["service_tier"] != TierPriority {
+		t.Fatalf("devin service_tier = %#v, want %q", resDevin["service_tier"], TierPriority)
+	}
+
+	// 2. providers.anthropic.cacheKeepalive -> merges cache-keepalive-2026-09-03 beta.
+	cfg = map[string]any{"providers.anthropic.cacheKeepalive": true}
+	extAnth := sdk.New("test-anth-keepalive")
+	registerWithManager(extAnth, newManager())
+	anthModel := map[string]any{"provider": "anthropic", "id": "claude-sonnet-4-5", "api": "anthropic-messages"}
+	hAnth, cleanupAnth := startFakeHost(t, extAnth, "sess-anth", anthModel, []map[string]any{anthModel})
+	defer cleanupAnth()
+
+	resAnth := hAnth.emit(sdk.EventBeforeProviderRequest, map[string]any{
+		"payload": map[string]any{"model": "claude-sonnet-4-5", "messages": []any{}},
+	})
+	betas, _ := resAnth["betas"].([]any)
+	foundBeta := false
+	for _, b := range betas {
+		if b == CacheKeepaliveBeta {
+			foundBeta = true
+		}
+	}
+	if !foundBeta {
+		t.Fatalf("expected %q in anthropic payload betas, got %#v", CacheKeepaliveBeta, resAnth["betas"])
+	}
+	resHdr := hAnth.emit(sdk.EventBeforeProviderHeaders, map[string]any{
+		"headers": map[string]any{"anthropic-beta": "prompt-caching-2024-07-31"},
+	})
+	hdrVal, _ := resHdr["anthropic-beta"].(string)
+	if !strings.Contains(hdrVal, CacheKeepaliveBeta) {
+		t.Fatalf("expected %q in anthropic-beta header, got %q", CacheKeepaliveBeta, hdrVal)
+	}
+
+	// 3. providers.openaiExternalWebAccess=false -> sets external_web_access=false on web_search tools.
+	cfg = map[string]any{"providers.openaiExternalWebAccess": false}
+	extOAI := sdk.New("test-oai-web")
+	registerWithManager(extOAI, newManager())
+	oaiModel := map[string]any{"provider": "openai", "id": "gpt-5", "api": "openai-responses"}
+	hOAI, cleanupOAI := startFakeHost(t, extOAI, "sess-oai", oaiModel, []map[string]any{oaiModel})
+	defer cleanupOAI()
+
+	resOAI := hOAI.emit(sdk.EventBeforeProviderRequest, map[string]any{
+		"payload": map[string]any{
+			"input": "search",
+			"tools": []any{
+				map[string]any{"type": "web_search"},
+				map[string]any{"type": "function", "name": "read"},
+			},
+		},
+	})
+	tools, _ := resOAI["tools"].([]any)
+	if len(tools) != 2 {
+		t.Fatalf("unexpected tools: %#v", tools)
+	}
+	ws, _ := tools[0].(map[string]any)
+	if ws["external_web_access"] != false {
+		t.Fatalf("expected external_web_access=false on web_search tool, got %#v", ws)
+	}
+	fn, _ := tools[1].(map[string]any)
+	if _, has := fn["external_web_access"]; has {
+		t.Fatalf("non-web_search tool should not gain external_web_access: %#v", fn)
+	}
+}

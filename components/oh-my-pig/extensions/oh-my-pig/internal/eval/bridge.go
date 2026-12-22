@@ -174,6 +174,7 @@ func (b *bridgeServer) handleTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 32*1024*1024))
+	_ = r.Body.Close()
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, bridgeResponse{OK: false, Error: "Failed to read request body"})
 		return
@@ -203,6 +204,13 @@ func (b *bridgeServer) handleTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Derive a per-call context cancelled if either the cell run cancels or the
+	// JS client closes the request socket via per-call AbortSignal (#22369).
+	callCtx, cancelCall := context.WithCancel(run.ctx)
+	defer cancelCall()
+	callRun := *run
+	callRun.ctx = callCtx
+
 	// Race dispatch against run cancellation so tools ignoring context don't wedge the kernel.
 	type outcome struct {
 		val any
@@ -210,7 +218,7 @@ func (b *bridgeServer) handleTool(w http.ResponseWriter, r *http.Request) {
 	}
 	ch := make(chan outcome, 1)
 	go func() {
-		v, callErr := dispatchBridgeCall(run, req.Name, req.Args)
+		v, callErr := dispatchBridgeCall(&callRun, req.Name, req.Args)
 		ch <- outcome{val: v, err: callErr}
 	}()
 
@@ -222,11 +230,13 @@ func (b *bridgeServer) handleTool(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, bridgeResponse{OK: true, Value: res.val})
 	case <-run.ctx.Done():
+		cancelCall()
 		writeJSON(w, http.StatusOK, bridgeResponse{
 			OK:    false,
 			Error: fmt.Sprintf("bridge call %q aborted: eval cell was interrupted", req.Name),
 		})
 	case <-r.Context().Done():
+		cancelCall()
 		return
 	}
 }

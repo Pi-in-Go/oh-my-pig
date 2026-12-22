@@ -1172,6 +1172,19 @@ func readSettingBool(ctx sdk.Context, key string, fallback bool) bool {
 	return fallback
 }
 
+// shouldReapBackground reports whether `&`-backgrounded descendants spawned by
+// bash should be tracked and reaped at session end (`bash.reapBackground`,
+// default true in interactive TUI sessions, off in non-interactive print/RPC/ACP
+// runs).
+func shouldReapBackground(ctx sdk.Context, hasHostCtx bool) bool {
+	if hasHostCtx {
+		if mode := strings.ToLower(strings.TrimSpace(ctx.Mode())); mode != "" && mode != "tui" {
+			return false
+		}
+	}
+	return readSettingBool(ctx, "bash.reapBackground", true)
+}
+
 func readSettingInt(ctx sdk.Context, key string, fallback int) int {
 	switch v := readSetting(ctx, key).(type) {
 	case int:

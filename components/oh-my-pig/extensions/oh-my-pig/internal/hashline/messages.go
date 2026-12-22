@@ -88,11 +88,18 @@ func AnchoredContextLines(anchorLines []uint32, lineCount int) []uint32 {
 // upstream: crates/edit/src/modes/hashline/messages.rs:66
 func FormatAnchoredContext(anchorLines []uint32, fileLines []string) []string {
 	displayLines := AnchoredContextLines(anchorLines, len(fileLines))
+	return FormatContextRows(displayLines, anchorLines, fileLines)
+}
+
+// FormatContextRows renders numbered LINE:TEXT rows for displayLines, *-marking marked lines,
+// with ... between non-adjacent runs.
+// upstream: crates/edit/src/modes/hashline/messages.rs:76
+func FormatContextRows(displayLines, marked []uint32, fileLines []string) []string {
 	if len(displayLines) == 0 {
 		return nil
 	}
-	anchorSet := make(map[uint32]struct{}, len(anchorLines))
-	for _, a := range anchorLines {
+	anchorSet := make(map[uint32]struct{}, len(marked))
+	for _, a := range marked {
 		anchorSet[a] = struct{}{}
 	}
 	var rows []string

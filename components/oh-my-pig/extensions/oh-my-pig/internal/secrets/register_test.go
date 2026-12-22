@@ -118,3 +118,69 @@ func TestWiredSecretsEventHandlersAndCommand(t *testing.T) {
 		t.Fatalf("secrets.enabled=off must not transform input, got %#v, err=%v", offRes, err)
 	}
 }
+
+func TestSecretsSlashCommandRename(t *testing.T) {
+	dir := t.TempDir()
+	origAgentDir := AgentDir
+	origSetting := Setting
+	origNotify := notifyHook
+	var notifications []string
+	t.Cleanup(func() {
+		AgentDir = origAgentDir
+		Setting = origSetting
+		notifyHook = origNotify
+	})
+	notifyHook = func(msg, level string) {
+		notifications = append(notifications, level+":"+msg)
+	}
+	AgentDir = func() string { return dir }
+	Setting = func(_ sdk.Context, key string) any {
+		if key == "secrets.enabled" {
+			return "auto"
+		}
+		return nil
+	}
+
+	m := newManager()
+	var ctx sdk.Context
+	st := m.ensureSession(ctx)
+	if _, err := st.vault.Set("old-key", "super-secret-token-value"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.vault.Set("existing-key", "other-value-123456"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.obf.RegisterNamedSecret("old-key", "super-secret-token-value", false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Collision must leave old-key intact.
+	if err := m.handleSecretsCommand(ctx, "rename old-key existing-key"); err != nil {
+		t.Fatal(err)
+	}
+	if !st.vault.Has("old-key") {
+		t.Fatal("collision rename should not remove old-key")
+	}
+
+	// Successful rename updates vault + obfuscator.
+	if err := m.handleSecretsCommand(ctx, "rename old-key new-key"); err != nil {
+		t.Fatal(err)
+	}
+	if st.vault.Has("old-key") || !st.vault.Has("new-key") {
+		t.Fatalf("vault state after rename: old=%v new=%v", st.vault.Has("old-key"), st.vault.Has("new-key"))
+	}
+	if got, ok := st.vault.Get("new-key"); !ok || got != "super-secret-token-value" {
+		t.Fatalf("renamed value = (%q, %v)", got, ok)
+	}
+	if _, ok := st.obf.PlaceholderForNamedSecret("old-key"); ok {
+		t.Fatal("old-key should be removed from obfuscator")
+	}
+	if _, ok := st.obf.PlaceholderForNamedSecret("new-key"); !ok {
+		t.Fatal("new-key should be registered in obfuscator")
+	}
+	if len(notifications) != 2 ||
+		!strings.Contains(notifications[0], "already exists") ||
+		notifications[1] != "info:Renamed @s:old-key to @s:new-key" {
+		t.Fatalf("unexpected notifications: %#v", notifications)
+	}
+}

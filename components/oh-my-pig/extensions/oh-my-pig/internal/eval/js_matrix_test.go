@@ -48,6 +48,16 @@ func availableJSRuntimes(t *testing.T) []jsRuntimeInfo {
 	return out
 }
 
+// requireJSRuntimes returns available JS runtimes or skips the test when neither bun nor node 22+ is installed.
+func requireJSRuntimes(t *testing.T, msg string) []jsRuntimeInfo {
+	t.Helper()
+	runtimes := availableJSRuntimes(t)
+	if len(runtimes) == 0 {
+		t.Skip(msg)
+	}
+	return runtimes
+}
+
 type jsCellCase struct {
 	name      string
 	code      string
@@ -69,10 +79,7 @@ type jsCellCase struct {
 //
 // Run under BOTH bun and node 22+ when installed.
 func TestJSStatementSplitterAndRewriterMatrix(t *testing.T) {
-	runtimes := availableJSRuntimes(t)
-	if len(runtimes) == 0 {
-		t.Skip("neither bun nor node 22+ found on PATH; skipping JS rewriter matrix")
-	}
+	runtimes := requireJSRuntimes(t, "neither bun nor node 22+ found on PATH; skipping JS rewriter matrix")
 
 	cases := []jsCellCase{
 		// --- The 7 cells from pass-2 review finding 1 ---

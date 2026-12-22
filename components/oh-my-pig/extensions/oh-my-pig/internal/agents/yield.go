@@ -3,7 +3,12 @@ package agents
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"reflect"
+	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -83,18 +88,19 @@ func isIncrementalYieldType(t any) ([]string, bool) {
 }
 
 // AssembleYieldResult folds terminal and incremental yield calls into one payload.
+// A terminal yield carrying `data` is a complete result: it replaces every yield
+// before it, and incremental sections sent after it replace it in turn.
 // sectionShapes maps top-level field names to "array" or "scalar".
-// upstream: packages/tui/src/tools/task-yield-assembly.ts:66
+// upstream: packages/coding-agent/src/task/yield-sections.ts (#22458)
 func AssembleYieldResult(yieldItems []YieldItem, sectionShapes map[string]string) *AssembledYieldResult {
 	if len(yieldItems) == 0 {
 		return nil
 	}
 
-	var terminal *YieldItem
+	completeIdx := -1
 	for i := len(yieldItems) - 1; i >= 0; i-- {
-		if _, inc := isIncrementalYieldType(yieldItems[i].Type); !inc {
-			cp := yieldItems[i]
-			terminal = &cp
+		if _, inc := isIncrementalYieldType(yieldItems[i].Type); !inc && yieldItems[i].HasData {
+			completeIdx = i
 			break
 		}
 	}
@@ -106,7 +112,7 @@ func AssembleYieldResult(yieldItems []YieldItem, sectionShapes map[string]string
 	missingData := false
 	hasSections := false
 
-	for _, item := range yieldItems {
+	for _, item := range yieldItems[completeIdx+1:] {
 		if item.Status == "aborted" {
 			continue
 		}
@@ -155,14 +161,6 @@ func AssembleYieldResult(yieldItems []YieldItem, sectionShapes map[string]string
 		}
 	}
 
-	if terminal != nil && terminal.HasData {
-		return &AssembledYieldResult{
-			Data:             terminal.Data,
-			SchemaOverridden: terminal.SchemaOverridden,
-			MissingData:      terminal.Data == nil,
-		}
-	}
-
 	if hasSections {
 		return &AssembledYieldResult{
 			Data:             sections,
@@ -171,94 +169,1739 @@ func AssembleYieldResult(yieldItems []YieldItem, sectionShapes map[string]string
 		}
 	}
 
-	if terminal == nil {
-		return nil
+	if completeIdx >= 0 {
+		complete := yieldItems[completeIdx]
+		return &AssembledYieldResult{
+			Data:             complete.Data,
+			SchemaOverridden: complete.SchemaOverridden,
+			MissingData:      complete.Data == nil,
+		}
 	}
-	return &AssembledYieldResult{
-		Data:             terminal.Data,
-		SchemaOverridden: terminal.SchemaOverridden,
-		MissingData:      true,
+
+	// Only data-less terminal yields exist.
+	for i := len(yieldItems) - 1; i >= 0; i-- {
+		if _, inc := isIncrementalYieldType(yieldItems[i].Type); !inc {
+			return &AssembledYieldResult{
+				Data:             yieldItems[i].Data,
+				SchemaOverridden: yieldItems[i].SchemaOverridden,
+				MissingData:      true,
+			}
+		}
+	}
+	return nil
+}
+
+// normalizeYieldSchema parses JSON-string schemas matching omp's `normalizeSchema`
+// (`tools/jtd-to-json-schema.ts:196-204`).
+func normalizeYieldSchema(schema any) (any, error) {
+	if schema == nil {
+		return nil, nil
+	}
+	s, ok := schema.(string)
+	if !ok {
+		return schema, nil
+	}
+	var parsed any
+	if err := json.Unmarshal([]byte(s), &parsed); err != nil {
+		return nil, err
+	}
+	return parsed, nil
+}
+
+func isArrayTypedYieldSchema(v any, depth int) bool {
+	if depth > 32 {
+		return false
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	if t, ok := m["type"].(string); ok && t == "array" {
+		return true
+	}
+	switch tv := m["type"].(type) {
+	case []any:
+		for _, item := range tv {
+			if s, ok := item.(string); ok && s == "array" {
+				return true
+			}
+		}
+	case []string:
+		if slices.Contains(tv, "array") {
+			return true
+		}
+	}
+	for _, key := range []string{"anyOf", "oneOf", "allOf"} {
+		if arr, ok := m[key].([]any); ok {
+			for _, branch := range arr {
+				if isArrayTypedYieldSchema(branch, depth+1) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func collectYieldPropertyShapes(m map[string]any, shapes map[string]string, depth int) {
+	if m == nil || depth > 32 {
+		return
+	}
+	if props, ok := m["properties"].(map[string]any); ok {
+		for k, v := range props {
+			shape := "scalar"
+			if isArrayTypedYieldSchema(v, 0) {
+				shape = "array"
+			}
+			existing, seen := shapes[k]
+			if !seen || existing == shape {
+				shapes[k] = shape
+			} else {
+				shapes[k] = "mixed"
+			}
+		}
+	}
+	for _, key := range []string{"allOf", "oneOf", "anyOf"} {
+		if arr, ok := m[key].([]any); ok {
+			for _, branch := range arr {
+				if bm, ok := branch.(map[string]any); ok {
+					collectYieldPropertyShapes(bm, shapes, depth+1)
+				}
+			}
+		}
 	}
 }
 
 // ExtractSectionShapes inspects a JSON Schema or JTD output schema and reports
-// which top-level properties are arrays vs scalars.
+// which top-level properties are arrays vs scalars, traversing `$ref`, JTD
+// conversions, and `allOf`/`oneOf`/`anyOf` branches.
+// upstream: packages/coding-agent/src/task/yield-assembly.ts
 func ExtractSectionShapes(schema any) map[string]string {
-	m, ok := schema.(map[string]any)
+	res := buildYieldOutputValidator(schema)
+	if res.jsonSchema == nil {
+		return nil
+	}
+	jm, ok := res.jsonSchema.(map[string]any)
 	if !ok {
 		return nil
 	}
+	labelSchema := dereferenceYieldSchema(jm)
+	collected := map[string]string{}
+	collectYieldPropertyShapes(labelSchema, collected, 0)
 	out := map[string]string{}
-	scanProps := func(raw any) {
-		props, ok := raw.(map[string]any)
-		if !ok {
-			return
-		}
-		for k, v := range props {
-			pm, ok := v.(map[string]any)
-			if !ok {
-				continue
-			}
-			if _, hasElements := pm["elements"]; hasElements {
-				out[k] = "array"
-			} else if t, _ := pm["type"].(string); t == "array" {
-				out[k] = "array"
-			} else {
-				out[k] = "scalar"
-			}
+	for k, shape := range collected {
+		if shape != "mixed" {
+			out[k] = shape
 		}
 	}
-	scanProps(m["properties"])
-	scanProps(m["optionalProperties"])
 	if len(out) == 0 {
 		return nil
 	}
 	return out
 }
 
-// ValidateOutputAgainstSchema validates value against simple JTD / JSON Schema
-// object required-fields and top-level type constraints.
-func ValidateOutputAgainstSchema(schema any, value any) (missing []string, errMsg string) {
-	m, ok := schema.(map[string]any)
-	if !ok {
-		return nil, ""
+var validJSONSchemaTypes = map[string]bool{
+	"object":  true,
+	"array":   true,
+	"string":  true,
+	"number":  true,
+	"integer": true,
+	"boolean": true,
+	"null":    true,
+}
+
+var constrainingJSONSchemaKeys = []string{
+	"type", "enum", "const", "properties", "required", "additionalProperties",
+	"items", "prefixItems", "contains", "patternProperties", "propertyNames",
+	"dependentRequired", "dependentSchemas", "if", "unevaluatedProperties", "unevaluatedItems",
+	"minLength", "maxLength", "pattern",
+	"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+	"minItems", "maxItems", "uniqueItems", "minProperties", "maxProperties",
+	"anyOf", "oneOf", "allOf", "not", "$ref",
+}
+
+// ValidateOutputSchemaDecl validates a JTD or JSON Schema declaration for
+// `--output-schema`, rejecting invalid schemas and unconstrained schemas (`true`, `{}`).
+// upstream: packages/coding-agent/src/cli/output-schema.ts + tools/output-schema-validator.ts (#22397)
+func ValidateOutputSchemaDecl(schema any) (errMsg string, unconstrained bool) {
+	normalized, parseErr := normalizeYieldSchema(schema)
+	if parseErr != nil {
+		return parseErr.Error(), false
 	}
-	// JTD form: `properties` keys are required; `optionalProperties` keys are optional.
-	// JSON Schema form: `required` array lists required keys when `type: "object"`.
-	requiredKeys := map[string]bool{}
-	if reqList, ok := m["required"].([]any); ok {
-		for _, item := range reqList {
-			if s, ok := item.(string); ok {
-				requiredKeys[s] = true
+	if normalized == nil {
+		return "", true
+	}
+	if b, ok := normalized.(bool); ok {
+		if b {
+			return "", true
+		}
+		return "boolean false schema rejects all outputs", false
+	}
+	m, ok := normalized.(map[string]any)
+	if !ok {
+		return "invalid JSON schema", false
+	}
+	converted := convertYieldJTDToJSONSchema(m)
+	if b, ok := converted.(bool); ok {
+		if b {
+			return "", true
+		}
+		return "boolean false schema rejects all outputs", false
+	}
+	cm, ok := converted.(map[string]any)
+	if !ok {
+		return "invalid JSON schema", false
+	}
+	if len(cm) == 0 {
+		return "", true
+	}
+	if err := validateSchemaNodeSyntax(cm, map[uintptr]bool{}); err != nil {
+		return err.Error(), false
+	}
+	derefed := dereferenceYieldSchema(cm)
+	hasConstraint := false
+	for _, k := range constrainingJSONSchemaKeys {
+		if _, ok := derefed[k]; ok {
+			hasConstraint = true
+			break
+		}
+	}
+	if !hasConstraint {
+		return "", true
+	}
+	return "", false
+}
+
+func isNonNegativeIntValue(v any) bool {
+	f, ok := jsonNumberFloat(v)
+	return ok && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 && math.Trunc(f) == f
+}
+
+func hasUniqueJSONValues(vals []any) bool {
+	for i := 0; i < len(vals); i++ {
+		for j := i + 1; j < len(vals); j++ {
+			if jsonValuesEqual(vals[i], vals[j]) {
+				return false
 			}
 		}
-	} else if reqList, ok := m["required"].([]string); ok {
-		for _, s := range reqList {
-			requiredKeys[s] = true
+	}
+	return true
+}
+
+func validateSubschemaSyntax(v any, seen map[uintptr]bool) error {
+	if _, ok := v.(bool); ok {
+		return nil
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return fmt.Errorf("invalid JSON schema")
+	}
+	return validateSchemaNodeSyntax(m, seen)
+}
+
+func validateSchemaNodeSyntax(m map[string]any, seen map[uintptr]bool) error {
+	if m == nil {
+		return fmt.Errorf("invalid JSON schema")
+	}
+	ptr := reflect.ValueOf(m).Pointer()
+	if ptr != 0 {
+		if seen[ptr] {
+			return nil
 		}
-	} else if _, hasOpt := m["optionalProperties"]; hasOpt || m["type"] == nil {
-		if props, ok := m["properties"].(map[string]any); ok {
-			for k := range props {
-				requiredKeys[k] = true
+		seen[ptr] = true
+	}
+
+	if rawT, hasT := m["type"]; hasT {
+		switch tv := rawT.(type) {
+		case string:
+			if !validJSONSchemaTypes[tv] {
+				return fmt.Errorf("invalid JSON schema type %q", tv)
+			}
+		case []any:
+			if len(tv) == 0 {
+				return fmt.Errorf("invalid JSON schema type array")
+			}
+			used := make(map[string]bool, len(tv))
+			for _, item := range tv {
+				s, ok := item.(string)
+				if !ok || !validJSONSchemaTypes[s] || used[s] {
+					return fmt.Errorf("invalid JSON schema type %v", item)
+				}
+				used[s] = true
+			}
+		case []string:
+			if len(tv) == 0 {
+				return fmt.Errorf("invalid JSON schema type array")
+			}
+			used := make(map[string]bool, len(tv))
+			for _, s := range tv {
+				if !validJSONSchemaTypes[s] || used[s] {
+					return fmt.Errorf("invalid JSON schema type %q", s)
+				}
+				used[s] = true
+			}
+		default:
+			return fmt.Errorf("invalid JSON schema type")
+		}
+	}
+
+	for _, comb := range []string{"anyOf", "oneOf", "allOf", "prefixItems"} {
+		if raw, has := m[comb]; has {
+			arr, ok := raw.([]any)
+			if !ok {
+				return fmt.Errorf("invalid JSON schema %s", comb)
+			}
+			for _, item := range arr {
+				if err := validateSubschemaSyntax(item, seen); err != nil {
+					return err
+				}
 			}
 		}
 	}
 
-	if len(requiredKeys) > 0 || m["type"] == "object" {
-		obj, ok := value.(map[string]any)
-		if !ok {
-			return nil, fmt.Sprintf("expected object, got %T", value)
+	for _, key := range []string{"not", "if", "then", "else", "propertyNames", "contains"} {
+		if raw, has := m[key]; has {
+			if err := validateSubschemaSyntax(raw, seen); err != nil {
+				return err
+			}
 		}
-		for k := range requiredKeys {
-			if _, present := obj[k]; !present {
+	}
+
+	for _, key := range []string{"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"} {
+		if raw, has := m[key]; has {
+			subMap, ok := raw.(map[string]any)
+			if !ok {
+				return fmt.Errorf("invalid JSON schema %s", key)
+			}
+			for _, v := range subMap {
+				if err := validateSubschemaSyntax(v, seen); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	if rawReq, hasReq := m["required"]; hasReq {
+		switch rv := rawReq.(type) {
+		case []any:
+			used := make(map[string]bool, len(rv))
+			for _, entry := range rv {
+				s, ok := entry.(string)
+				if !ok || used[s] {
+					return fmt.Errorf("invalid JSON schema required")
+				}
+				used[s] = true
+			}
+		case []string:
+			used := make(map[string]bool, len(rv))
+			for _, s := range rv {
+				if used[s] {
+					return fmt.Errorf("invalid JSON schema required")
+				}
+				used[s] = true
+			}
+		default:
+			return fmt.Errorf("invalid JSON schema required")
+		}
+	}
+
+	if rawItems, hasItems := m["items"]; hasItems {
+		if _, isArr := rawItems.([]any); isArr {
+			return fmt.Errorf("invalid JSON schema items")
+		}
+		if err := validateSubschemaSyntax(rawItems, seen); err != nil {
+			return err
+		}
+	}
+
+	if _, has := m["additionalItems"]; has {
+		return fmt.Errorf("invalid JSON schema: additionalItems is not valid in draft 2020-12")
+	}
+	if _, has := m["dependencies"]; has {
+		return fmt.Errorf("invalid JSON schema: dependencies is not valid in draft 2020-12")
+	}
+
+	for _, key := range []string{"additionalProperties", "unevaluatedProperties", "unevaluatedItems"} {
+		if raw, has := m[key]; has {
+			if _, isBool := raw.(bool); !isBool {
+				if err := validateSubschemaSyntax(raw, seen); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	if rawDR, has := m["dependentRequired"]; has {
+		drMap, ok := rawDR.(map[string]any)
+		if !ok {
+			return fmt.Errorf("invalid JSON schema dependentRequired")
+		}
+		for _, v := range drMap {
+			switch rv := v.(type) {
+			case []any:
+				for _, entry := range rv {
+					if _, ok := entry.(string); !ok {
+						return fmt.Errorf("invalid JSON schema dependentRequired")
+					}
+				}
+			case []string:
+			default:
+				return fmt.Errorf("invalid JSON schema dependentRequired")
+			}
+		}
+	}
+
+	if rawEnum, has := m["enum"]; has {
+		switch ev := rawEnum.(type) {
+		case []any:
+			if len(ev) == 0 || !hasUniqueJSONValues(ev) {
+				return fmt.Errorf("invalid JSON schema enum")
+			}
+		case []string:
+			if len(ev) == 0 {
+				return fmt.Errorf("invalid JSON schema enum")
+			}
+			used := make(map[string]bool, len(ev))
+			for _, s := range ev {
+				if used[s] {
+					return fmt.Errorf("invalid JSON schema enum")
+				}
+				used[s] = true
+			}
+		default:
+			return fmt.Errorf("invalid JSON schema enum")
+		}
+	}
+
+	for _, key := range []string{"minimum", "maximum", "multipleOf"} {
+		if raw, has := m[key]; has {
+			f, ok := jsonNumberFloat(raw)
+			if !ok || math.IsNaN(f) || math.IsInf(f, 0) {
+				return fmt.Errorf("invalid JSON schema %s", key)
+			}
+			if key == "multipleOf" && f <= 0 {
+				return fmt.Errorf("invalid JSON schema multipleOf")
+			}
+		}
+	}
+	for _, key := range []string{"exclusiveMinimum", "exclusiveMaximum"} {
+		if raw, has := m[key]; has {
+			if _, isBool := raw.(bool); !isBool {
+				f, ok := jsonNumberFloat(raw)
+				if !ok || math.IsNaN(f) || math.IsInf(f, 0) {
+					return fmt.Errorf("invalid JSON schema %s", key)
+				}
+			}
+		}
+	}
+	for _, key := range []string{"minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties", "minContains", "maxContains"} {
+		if raw, has := m[key]; has && !isNonNegativeIntValue(raw) {
+			return fmt.Errorf("invalid JSON schema %s", key)
+		}
+	}
+	for _, key := range []string{"uniqueItems", "nullable", "readOnly", "writeOnly", "deprecated"} {
+		if raw, has := m[key]; has {
+			if _, ok := raw.(bool); !ok {
+				return fmt.Errorf("invalid JSON schema %s", key)
+			}
+		}
+	}
+	if rawFmt, has := m["format"]; has {
+		if _, ok := rawFmt.(string); !ok {
+			return fmt.Errorf("invalid JSON schema format")
+		}
+	}
+	if rawPat, has := m["pattern"]; has {
+		pat, ok := rawPat.(string)
+		if !ok {
+			return fmt.Errorf("invalid JSON schema pattern")
+		}
+		if _, err := regexp.Compile(pat); err != nil {
+			return fmt.Errorf("invalid JSON schema pattern %q: %w", pat, err)
+		}
+	}
+	return nil
+}
+
+type validationIssue struct {
+	Path            []any
+	Message         string
+	ExpectedTypes   []string
+	Keyword         string
+	FromUnionBranch bool
+}
+
+type jsonSchemaValidationCtx struct {
+	root      any
+	seenPairs map[string]bool
+	refDepth  int
+}
+
+const maxYieldRefDepth = 64
+
+type yieldOutputValidator struct {
+	jsonSchema            any
+	labelSchema           map[string]any
+	requiredFields        []string
+	sectionSchemas        map[string]any
+	rejectUnknownSections bool
+	knownSectionLabels    []string
+	closedConjuncts       []map[string]any
+	closedUnions          [][][]map[string]any
+}
+
+type yieldOutputValidatorResult struct {
+	validator     *yieldOutputValidator
+	jsonSchema    any
+	normalized    any
+	errMsg        string
+	unconstrained bool
+}
+
+func buildYieldOutputValidator(schema any) yieldOutputValidatorResult {
+	normalized, parseErr := normalizeYieldSchema(schema)
+	if parseErr != nil {
+		return yieldOutputValidatorResult{errMsg: parseErr.Error()}
+	}
+	if normalized == nil {
+		return yieldOutputValidatorResult{unconstrained: true}
+	}
+	if b, ok := normalized.(bool); ok {
+		if b {
+			return yieldOutputValidatorResult{normalized: true, unconstrained: true}
+		}
+		return yieldOutputValidatorResult{normalized: false, errMsg: "boolean false schema rejects all outputs"}
+	}
+	m, ok := normalized.(map[string]any)
+	if !ok {
+		return yieldOutputValidatorResult{normalized: normalized, errMsg: "invalid JSON schema"}
+	}
+	jsonSchema := convertYieldJTDToJSONSchema(m)
+	if b, ok := jsonSchema.(bool); ok {
+		if b {
+			return yieldOutputValidatorResult{normalized: normalized, unconstrained: true}
+		}
+		return yieldOutputValidatorResult{normalized: normalized, errMsg: "boolean false schema rejects all outputs"}
+	}
+	jm, ok := jsonSchema.(map[string]any)
+	if !ok {
+		return yieldOutputValidatorResult{normalized: normalized, errMsg: "invalid JSON schema"}
+	}
+	if err := validateSchemaNodeSyntax(jm, map[uintptr]bool{}); err != nil {
+		return yieldOutputValidatorResult{normalized: normalized, errMsg: err.Error()}
+	}
+	derefed := dereferenceYieldSchema(jm)
+	if len(jm) == 0 {
+		return yieldOutputValidatorResult{normalized: normalized, jsonSchema: jm, unconstrained: true}
+	}
+	hasConstraint := false
+	for _, k := range constrainingJSONSchemaKeys {
+		if _, ok := derefed[k]; ok {
+			hasConstraint = true
+			break
+		}
+	}
+	if !hasConstraint {
+		return yieldOutputValidatorResult{normalized: normalized, jsonSchema: jm, unconstrained: true}
+	}
+
+	sectionSchemas := map[string]any{}
+	if props, ok := derefed["properties"].(map[string]any); ok {
+		for label, raw := range props {
+			sectionSchema := raw
+			if rm, ok := raw.(map[string]any); ok {
+				if t, _ := rm["type"].(string); t == "array" && rm["items"] != nil {
+					sectionSchema = rm["items"]
+				}
+			}
+			sectionSchemas[label] = sectionSchema
+		}
+	}
+
+	closedConjuncts := collectClosedTopLevelSchemas(derefed)
+	closedUnions := collectClosedTopLevelUnions(derefed)
+	closed := len(closedConjuncts) > 0 || len(closedUnions) > 0
+
+	labelSet := map[string]bool{}
+	var labels []string
+	addLabel := func(l string) {
+		if !labelSet[l] {
+			labelSet[l] = true
+			labels = append(labels, l)
+		}
+	}
+	for _, c := range closedConjuncts {
+		if props, ok := c["properties"].(map[string]any); ok {
+			keys := make([]string, 0, len(props))
+			for k := range props {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				addLabel(k)
+			}
+		}
+	}
+	for _, union := range closedUnions {
+		for _, variant := range union {
+			for _, c := range variant {
+				if props, ok := c["properties"].(map[string]any); ok {
+					keys := make([]string, 0, len(props))
+					for k := range props {
+						keys = append(keys, k)
+					}
+					sort.Strings(keys)
+					for _, k := range keys {
+						addLabel(k)
+					}
+				}
+			}
+		}
+	}
+
+	return yieldOutputValidatorResult{
+		validator: &yieldOutputValidator{
+			jsonSchema:            jm,
+			labelSchema:           derefed,
+			requiredFields:        extractRequiredKeys(derefed),
+			sectionSchemas:        sectionSchemas,
+			rejectUnknownSections: closed,
+			knownSectionLabels:    labels,
+			closedConjuncts:       closedConjuncts,
+			closedUnions:          closedUnions,
+		},
+		jsonSchema: jm,
+		normalized: normalized,
+	}
+}
+
+func (v *yieldOutputValidator) validate(value any) []validationIssue {
+	return validateJSONSchema(v.jsonSchema, value, v.jsonSchema)
+}
+
+func (v *yieldOutputValidator) validateSection(labels []string, value any) ([]validationIssue, bool) {
+	if len(v.sectionSchemas) == 0 && !v.hasPatternProperties() {
+		return nil, false
+	}
+	var patProps map[string]any
+	if v.labelSchema != nil {
+		patProps, _ = v.labelSchema["patternProperties"].(map[string]any)
+	}
+	for _, label := range labels {
+		if sub, ok := v.sectionSchemas[label]; ok {
+			issues := validateJSONSchema(sub, value, v.jsonSchema)
+			if len(issues) > 0 {
+				return issues, true
+			}
+			continue
+		}
+		for pat, patSchema := range patProps {
+			re, err := regexp.Compile(pat)
+			if err != nil || !re.MatchString(label) {
+				continue
+			}
+			target := patSchema
+			if pm, ok := patSchema.(map[string]any); ok {
+				if t, _ := pm["type"].(string); t == "array" && pm["items"] != nil {
+					target = pm["items"]
+				}
+			}
+			issues := validateJSONSchema(target, value, v.jsonSchema)
+			if len(issues) > 0 {
+				return issues, true
+			}
+		}
+	}
+	return nil, true
+}
+
+func (v *yieldOutputValidator) hasPatternProperties() bool {
+	if v.labelSchema == nil {
+		return false
+	}
+	pp, ok := v.labelSchema["patternProperties"].(map[string]any)
+	return ok && len(pp) > 0
+}
+
+func (v *yieldOutputValidator) isKnownSection(label string) bool {
+	if !v.rejectUnknownSections {
+		return true
+	}
+	acceptedByAll := func(conjuncts []map[string]any) bool {
+		for _, c := range conjuncts {
+			if !schemaAcceptsSectionLabel(c, label) {
+				return false
+			}
+		}
+		return true
+	}
+	if !acceptedByAll(v.closedConjuncts) {
+		return false
+	}
+	for _, variants := range v.closedUnions {
+		anyVariant := false
+		for _, conjuncts := range variants {
+			if acceptedByAll(conjuncts) {
+				anyVariant = true
+				break
+			}
+		}
+		if !anyVariant {
+			return false
+		}
+	}
+	return true
+}
+
+func (v *yieldOutputValidator) normalize(value any) any {
+	return normalizeStrictOutputValue(value, v.labelSchema, v.jsonSchema)
+}
+
+func (v *yieldOutputValidator) normalizeSection(label string, value any) any {
+	sub, ok := v.sectionSchemas[label]
+	if !ok {
+		return value
+	}
+	return normalizeStrictOutputValue(value, sub, v.jsonSchema)
+}
+
+func collectClosedTopLevelSchemas(m map[string]any) []map[string]any {
+	if m == nil {
+		return nil
+	}
+	var out []map[string]any
+	if ap, ok := m["additionalProperties"].(bool); ok && !ap {
+		out = append(out, m)
+	}
+	if allOf, ok := m["allOf"].([]any); ok {
+		for _, raw := range allOf {
+			if bm, ok := raw.(map[string]any); ok {
+				out = append(out, collectClosedTopLevelSchemas(bm)...)
+			}
+		}
+	}
+	return out
+}
+
+func collectClosedTopLevelUnions(m map[string]any) [][][]map[string]any {
+	if m == nil {
+		return nil
+	}
+	var unions [][][]map[string]any
+	for _, key := range []string{"oneOf", "anyOf"} {
+		rawVariants, ok := m[key].([]any)
+		if !ok || len(rawVariants) == 0 {
+			continue
+		}
+		variants := make([][]map[string]any, 0, len(rawVariants))
+		allClosed := true
+		for _, raw := range rawVariants {
+			bm, ok := raw.(map[string]any)
+			if !ok {
+				allClosed = false
+				break
+			}
+			conjuncts := collectClosedTopLevelSchemas(bm)
+			if len(conjuncts) == 0 {
+				allClosed = false
+				break
+			}
+			variants = append(variants, conjuncts)
+		}
+		if allClosed {
+			unions = append(unions, variants)
+		}
+	}
+	if allOf, ok := m["allOf"].([]any); ok {
+		for _, raw := range allOf {
+			if bm, ok := raw.(map[string]any); ok {
+				unions = append(unions, collectClosedTopLevelUnions(bm)...)
+			}
+		}
+	}
+	return unions
+}
+
+func schemaAcceptsSectionLabel(m map[string]any, label string) bool {
+	if props, ok := m["properties"].(map[string]any); ok {
+		if _, has := props[label]; has {
+			return true
+		}
+	}
+	if patProps, ok := m["patternProperties"].(map[string]any); ok {
+		for pat := range patProps {
+			if re, err := regexp.Compile(pat); err == nil && re.MatchString(label) {
+				return true
+			}
+		}
+	}
+	ap, has := m["additionalProperties"].(bool)
+	return !has || ap
+}
+
+func normalizeStrictOutputValue(value any, schema any, root any) any {
+	m, ok := schema.(map[string]any)
+	if !ok || m == nil {
+		return value
+	}
+	if anyOf, ok := m["anyOf"].([]any); ok && len(anyOf) == 2 {
+		if m0, ok := anyOf[0].(map[string]any); ok && m0["type"] == "null" {
+			return normalizeStrictOutputValue(value, anyOf[1], root)
+		}
+		if m1, ok := anyOf[1].(map[string]any); ok && m1["type"] == "null" {
+			return normalizeStrictOutputValue(value, anyOf[0], root)
+		}
+	}
+	if allOf, ok := m["allOf"].([]any); ok {
+		for _, branch := range allOf {
+			value = normalizeStrictOutputValue(value, branch, root)
+		}
+	}
+	for _, keyword := range []string{"oneOf", "anyOf"} {
+		branches, ok := m[keyword].([]any)
+		if !ok {
+			continue
+		}
+		if len(validateJSONSchema(m, value, root)) == 0 {
+			return value
+		}
+		for _, branch := range branches {
+			candidate := normalizeStrictOutputValue(value, branch, root)
+			if !reflect.DeepEqual(candidate, value) && len(validateJSONSchema(m, candidate, root)) == 0 {
+				return candidate
+			}
+		}
+	}
+	prefixItems, hasPrefix := m["prefixItems"].([]any)
+	if arr, ok := value.([]any); ok && (hasPrefix || m["items"] != nil) {
+		var normalized []any
+		for idx := 0; idx < len(arr); idx++ {
+			itemSchema := m["items"]
+			if hasPrefix && idx < len(prefixItems) {
+				itemSchema = prefixItems[idx]
+			}
+			item := normalizeStrictOutputValue(arr[idx], itemSchema, root)
+			if reflect.DeepEqual(item, arr[idx]) {
+				continue
+			}
+			if normalized == nil {
+				normalized = slices.Clone(arr)
+			}
+			normalized[idx] = item
+		}
+		if normalized != nil {
+			return normalized
+		}
+		return value
+	}
+	obj, isObj := value.(map[string]any)
+	props, hasProps := m["properties"].(map[string]any)
+	if !isObj || !hasProps {
+		return value
+	}
+	reqKeys := extractRequiredKeys(m)
+	var normalized map[string]any
+	for key, propSchema := range props {
+		val, exists := obj[key]
+		if !exists {
+			continue
+		}
+		if val == nil && !slices.Contains(reqKeys, key) && len(validateJSONSchema(propSchema, nil, root)) > 0 {
+			if normalized == nil {
+				normalized = make(map[string]any, len(obj))
+				for okk, okv := range obj {
+					normalized[okk] = okv
+				}
+			}
+			delete(normalized, key)
+			continue
+		}
+		prop := normalizeStrictOutputValue(val, propSchema, root)
+		if reflect.DeepEqual(prop, val) {
+			continue
+		}
+		if normalized == nil {
+			normalized = make(map[string]any, len(obj))
+			for okk, okv := range obj {
+				normalized[okk] = okv
+			}
+		}
+		normalized[key] = prop
+	}
+	if normalized != nil {
+		return normalized
+	}
+	return value
+}
+
+func hasUnrepresentableStrictObjectMap(schema map[string]any, seen map[uintptr]bool) bool {
+	if schema == nil {
+		return false
+	}
+	ptr := reflect.ValueOf(schema).Pointer()
+	if ptr != 0 {
+		if seen[ptr] {
+			return false
+		}
+		seen[ptr] = true
+	}
+	if pp, ok := schema["patternProperties"].(map[string]any); ok && len(pp) > 0 {
+		return true
+	}
+	if ap, has := schema["additionalProperties"]; has {
+		if b, ok := ap.(bool); ok && b {
+			return true
+		}
+		if _, ok := ap.(map[string]any); ok {
+			return true
+		}
+	}
+	// Bare open object without properties
+	if t, _ := schema["type"].(string); t == "object" {
+		if _, hasProps := schema["properties"]; !hasProps {
+			return true
+		}
+	}
+	checkChild := func(v any) bool {
+		if b, ok := v.(bool); ok && !b {
+			return true
+		}
+		if b, ok := v.(bool); ok && b {
+			return true
+		}
+		cm, ok := v.(map[string]any)
+		if !ok {
+			return false
+		}
+		if len(cm) == 0 {
+			return true
+		}
+		return hasUnrepresentableStrictObjectMap(cm, seen)
+	}
+	if props, ok := schema["properties"].(map[string]any); ok {
+		for _, pv := range props {
+			if checkChild(pv) {
+				return true
+			}
+		}
+	}
+	if items, has := schema["items"]; has && checkChild(items) {
+		return true
+	}
+	for _, key := range []string{"prefixItems", "anyOf", "oneOf", "allOf"} {
+		if arr, ok := schema[key].([]any); ok {
+			for _, item := range arr {
+				if checkChild(item) {
+					return true
+				}
+			}
+		}
+	}
+	for _, defsKey := range []string{"$defs", "definitions"} {
+		if defs, ok := schema[defsKey].(map[string]any); ok {
+			for _, dv := range defs {
+				if dm, ok := dv.(map[string]any); ok && hasUnrepresentableStrictObjectMap(dm, seen) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isStrictCompatibleSchema(schema map[string]any) bool {
+	if schema == nil || len(schema) == 0 {
+		return false
+	}
+	return !hasUnrepresentableStrictObjectMap(schema, map[uintptr]bool{})
+}
+
+func formatAllValidationIssues(issues []validationIssue) string {
+	if len(issues) == 0 {
+		return "Unknown schema validation error."
+	}
+	parts := make([]string, 0, len(issues))
+	for _, iss := range issues {
+		if len(iss.Path) == 0 {
+			parts = append(parts, iss.Message)
+			continue
+		}
+		segs := make([]string, len(iss.Path))
+		for i, p := range iss.Path {
+			segs[i] = fmt.Sprint(p)
+		}
+		parts = append(parts, strings.Join(segs, "/")+": "+iss.Message)
+	}
+	return strings.Join(parts, "; ")
+}
+
+func formatValidationIssueHeadline(issues []validationIssue) string {
+	if len(issues) == 0 {
+		return ""
+	}
+	iss := issues[0]
+	if len(iss.Path) == 0 {
+		return "(root): " + iss.Message
+	}
+	segs := make([]string, len(iss.Path))
+	for i, p := range iss.Path {
+		segs[i] = fmt.Sprint(p)
+	}
+	return strings.Join(segs, ".") + ": " + iss.Message
+}
+
+func computeMissingRequired(required []string, value any) []string {
+	if len(required) == 0 {
+		return nil
+	}
+	if value == nil {
+		return slices.Clone(required)
+	}
+	obj, ok := value.(map[string]any)
+	if !ok {
+		return nil
+	}
+	var missing []string
+	for _, k := range required {
+		if val, exists := obj[k]; !exists || val == nil {
+			// Check presence: key not in obj
+			if !exists {
 				missing = append(missing, k)
 			}
 		}
-		if len(missing) > 0 {
-			return missing, "missing required fields: " + strings.Join(missing, ", ")
+	}
+	return missing
+}
+
+// ValidateOutputAgainstSchema validates value against a JTD or JSON Schema
+// declaration and returns missing required fields (at root) and any violation text.
+func ValidateOutputAgainstSchema(schema any, value any) (missing []string, errMsg string) {
+	res := buildYieldOutputValidator(schema)
+	if res.errMsg != "" {
+		if res.normalized == false {
+			return nil, res.errMsg
+		}
+		return nil, res.errMsg
+	}
+	if res.validator == nil {
+		return nil, ""
+	}
+	issues := res.validator.validate(value)
+	if len(issues) == 0 {
+		return nil, ""
+	}
+	return computeMissingRequired(res.validator.requiredFields, value), formatAllValidationIssues(issues)
+}
+
+func validateJSONSchema(schema any, value any, root any) []validationIssue {
+	var issues []validationIssue
+	ctx := &jsonSchemaValidationCtx{
+		root:      root,
+		seenPairs: map[string]bool{},
+	}
+	validateJSONSchemaNode(schema, value, nil, ctx, &issues)
+	return issues
+}
+
+func resolveYieldLocalRef(root any, ref string) (any, bool) {
+	if ref == "#" {
+		return root, true
+	}
+	if !strings.HasPrefix(ref, "#/") {
+		return nil, false
+	}
+	parts := strings.Split(ref[2:], "/")
+	cur := root
+	for _, raw := range parts {
+		token := strings.ReplaceAll(strings.ReplaceAll(raw, "~1", "/"), "~0", "~")
+		switch cv := cur.(type) {
+		case map[string]any:
+			next, ok := cv[token]
+			if !ok {
+				return nil, false
+			}
+			cur = next
+		case []any:
+			idx, err := strconv.Atoi(token)
+			if err != nil || idx < 0 || idx >= len(cv) {
+				return nil, false
+			}
+			cur = cv[idx]
+		default:
+			return nil, false
 		}
 	}
-	return nil, ""
+	return cur, true
+}
+
+func appendIssue(issues *[]validationIssue, path []any, msg, keyword string, expectedTypes ...string) {
+	pathCopy := slices.Clone(path)
+	*issues = append(*issues, validationIssue{
+		Path:          pathCopy,
+		Message:       msg,
+		ExpectedTypes: expectedTypes,
+		Keyword:       keyword,
+	})
+}
+
+func isTagSelectedUnionBranch(branch any, value any) bool {
+	bm, ok := branch.(map[string]any)
+	if !ok {
+		return false
+	}
+	obj, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	props, ok := bm["properties"].(map[string]any)
+	if !ok {
+		return false
+	}
+	matched := false
+	for key, rawProp := range props {
+		pm, ok := rawProp.(map[string]any)
+		if !ok {
+			continue
+		}
+		constVal, hasConst := pm["const"]
+		rawEnum, hasEnum := pm["enum"]
+		if !hasConst && !hasEnum {
+			continue
+		}
+		cand, exists := obj[key]
+		if !exists {
+			return false
+		}
+		if hasConst {
+			if !jsonValuesEqual(cand, constVal) {
+				return false
+			}
+		} else if !matchesEnum(rawEnum, cand) {
+			return false
+		}
+		matched = true
+	}
+	return matched
+}
+
+func getTagSelectedUnionBranch(branches []any, value any) any {
+	var selected any
+	for _, branch := range branches {
+		if !isTagSelectedUnionBranch(branch, value) {
+			continue
+		}
+		if selected != nil {
+			return nil
+		}
+		selected = branch
+	}
+	return selected
+}
+
+func schemaTypeList(schema map[string]any) []string {
+	var types []string
+	switch tv := schema["type"].(type) {
+	case string:
+		types = []string{tv}
+	case []any:
+		for _, item := range tv {
+			if s, ok := item.(string); ok {
+				types = append(types, s)
+			}
+		}
+	case []string:
+		types = append(types, tv...)
+	}
+	if nullable, ok := schema["nullable"].(bool); ok && nullable && !slices.Contains(types, "null") {
+		types = append(types, "null")
+	}
+	return types
+}
+
+func validateJSONSchemaNode(schemaAny any, value any, path []any, ctx *jsonSchemaValidationCtx, issues *[]validationIssue) bool {
+	if b, ok := schemaAny.(bool); ok {
+		if b {
+			return true
+		}
+		appendIssue(issues, path, "must not match false schema", "false")
+		return false
+	}
+	schema, ok := schemaAny.(map[string]any)
+	if !ok || schema == nil {
+		appendIssue(issues, path, "schema must be an object or boolean", "schema")
+		return false
+	}
+	if len(schema) == 0 {
+		return true
+	}
+
+	if ref, ok := schema["$ref"].(string); ok {
+		resolved, found := resolveYieldLocalRef(ctx.root, ref)
+		if !found {
+			appendIssue(issues, path, "unresolved reference "+ref, "$ref")
+			return false
+		}
+		var pairKey string
+		usedPair := false
+		switch v := value.(type) {
+		case map[string]any:
+			pairKey = fmt.Sprintf("%s:m:%x", ref, reflect.ValueOf(v).Pointer())
+			usedPair = true
+		case []any:
+			if len(v) > 0 {
+				pairKey = fmt.Sprintf("%s:s:%x", ref, reflect.ValueOf(v).Pointer())
+				usedPair = true
+			}
+		}
+		if usedPair {
+			if ctx.seenPairs[pairKey] {
+				return true
+			}
+			ctx.seenPairs[pairKey] = true
+			defer delete(ctx.seenPairs, pairKey)
+		} else {
+			if ctx.refDepth >= maxYieldRefDepth {
+				appendIssue(issues, path, "reference depth exceeded", "$ref")
+				return false
+			}
+			ctx.refDepth++
+			defer func() { ctx.refDepth-- }()
+		}
+		return validateJSONSchemaNode(resolved, value, path, ctx, issues)
+	}
+
+	if value == nil {
+		if nullable, ok := schema["nullable"].(bool); ok && nullable {
+			return true
+		}
+	}
+
+	valid := true
+	types := schemaTypeList(schema)
+	if len(types) > 0 && !matchesJSONSchemaType(types, value) {
+		appendIssue(
+			issues,
+			path,
+			fmt.Sprintf("expected %s, received %s", strings.Join(types, " or "), jsonTypeLabel(value)),
+			"type",
+			types...,
+		)
+		return false
+	}
+
+	if rawConst, hasConst := schema["const"]; hasConst {
+		if !jsonValuesEqual(rawConst, value) {
+			appendIssue(issues, path, "must equal const value", "const")
+			valid = false
+		}
+	}
+	if rawEnum, hasEnum := schema["enum"]; hasEnum {
+		if !matchesEnum(rawEnum, value) {
+			appendIssue(issues, path, "must be one of the allowed enum values", "enum")
+			valid = false
+		}
+	}
+
+	if allOf, ok := schema["allOf"].([]any); ok {
+		for _, branch := range allOf {
+			if !validateJSONSchemaNode(branch, value, path, ctx, issues) {
+				valid = false
+			}
+		}
+	}
+
+	for _, keyword := range []string{"anyOf", "oneOf"} {
+		branches, ok := schema[keyword].([]any)
+		if !ok {
+			continue
+		}
+		matches := 0
+		var firstIssues []validationIssue
+		var selectedIssues []validationIssue
+		selectedBranch := getTagSelectedUnionBranch(branches, value)
+		for _, branch := range branches {
+			var branchIssues []validationIssue
+			if validateJSONSchemaNode(branch, value, path, ctx, &branchIssues) {
+				matches++
+				continue
+			}
+			if firstIssues == nil {
+				firstIssues = branchIssues
+			}
+			if selectedBranch != nil && reflect.DeepEqual(branch, selectedBranch) {
+				selectedIssues = branchIssues
+			}
+		}
+		branchValid := (keyword == "anyOf" && matches > 0) || (keyword == "oneOf" && matches == 1)
+		if !branchValid {
+			if matches == 0 && len(selectedIssues) > 0 {
+				*issues = append(*issues, selectedIssues...)
+			} else if matches == 0 && len(firstIssues) > 0 {
+				for _, bi := range firstIssues {
+					bi.FromUnionBranch = true
+					*issues = append(*issues, bi)
+				}
+			} else {
+				msg := "must match at least one schema"
+				if keyword == "oneOf" {
+					msg = "must match exactly one schema"
+				}
+				appendIssue(issues, path, msg, keyword)
+			}
+			valid = false
+		}
+	}
+
+	if notSchema, hasNot := schema["not"]; hasNot {
+		var notIssues []validationIssue
+		if validateJSONSchemaNode(notSchema, value, path, ctx, &notIssues) {
+			appendIssue(issues, path, "must not match excluded schema", "not")
+			valid = false
+		}
+	}
+
+	if ifSchema, hasIf := schema["if"]; hasIf {
+		var ifIssues []validationIssue
+		ifOk := validateJSONSchemaNode(ifSchema, value, path, ctx, &ifIssues)
+		branchKey := "else"
+		if ifOk {
+			branchKey = "then"
+		}
+		if branch, hasBranch := schema[branchKey]; hasBranch {
+			if !validateJSONSchemaNode(branch, value, path, ctx, issues) {
+				valid = false
+			}
+		}
+	}
+
+	if obj, ok := value.(map[string]any); ok {
+		if !validateObjectKeywords(schema, obj, path, ctx, issues) {
+			valid = false
+		}
+	}
+	if arr, ok := value.([]any); ok {
+		if !validateArrayKeywords(schema, arr, path, ctx, issues) {
+			valid = false
+		}
+	}
+	if s, ok := value.(string); ok {
+		if !validateStringKeywords(schema, s, path, issues) {
+			valid = false
+		}
+	}
+	if num, ok := jsonNumberFloat(value); ok && !math.IsNaN(num) && !math.IsInf(num, 0) {
+		if !validateNumberKeywords(schema, num, path, issues) {
+			valid = false
+		}
+	}
+	return valid
+}
+
+func validateObjectKeywords(schema, obj map[string]any, path []any, ctx *jsonSchemaValidationCtx, issues *[]validationIssue) bool {
+	valid := true
+	props, _ := schema["properties"].(map[string]any)
+	for _, rk := range extractRequiredKeys(schema) {
+		if _, present := obj[rk]; !present {
+			appendIssue(issues, append(slices.Clone(path), rk), "is required", "required")
+			valid = false
+		}
+	}
+	if props != nil {
+		propKeys := make([]string, 0, len(props))
+		for k := range props {
+			propKeys = append(propKeys, k)
+		}
+		sort.Strings(propKeys)
+		for _, k := range propKeys {
+			val, present := obj[k]
+			if !present {
+				continue
+			}
+			if !validateJSONSchemaNode(props[k], val, append(slices.Clone(path), k), ctx, issues) {
+				valid = false
+			}
+		}
+	}
+	if propNamesSchema, hasPN := schema["propertyNames"]; hasPN {
+		objKeys := make([]string, 0, len(obj))
+		for k := range obj {
+			objKeys = append(objKeys, k)
+		}
+		sort.Strings(objKeys)
+		for _, k := range objKeys {
+			if !validateJSONSchemaNode(propNamesSchema, k, append(slices.Clone(path), k), ctx, issues) {
+				valid = false
+			}
+		}
+	}
+	known := make(map[string]bool, len(props))
+	for k := range props {
+		known[k] = true
+	}
+	if patProps, ok := schema["patternProperties"].(map[string]any); ok {
+		patKeys := make([]string, 0, len(patProps))
+		for p := range patProps {
+			patKeys = append(patKeys, p)
+		}
+		sort.Strings(patKeys)
+		for _, pat := range patKeys {
+			re, err := regexp.Compile(pat)
+			if err != nil {
+				appendIssue(issues, path, "invalid patternProperties regex "+pat, "patternProperties")
+				valid = false
+				continue
+			}
+			objKeys := make([]string, 0, len(obj))
+			for k := range obj {
+				objKeys = append(objKeys, k)
+			}
+			sort.Strings(objKeys)
+			for _, k := range objKeys {
+				if !re.MatchString(k) {
+					continue
+				}
+				known[k] = true
+				if !validateJSONSchemaNode(patProps[pat], obj[k], append(slices.Clone(path), k), ctx, issues) {
+					valid = false
+				}
+			}
+		}
+	}
+	if depReq, ok := schema["dependentRequired"].(map[string]any); ok {
+		for key, rawDeps := range depReq {
+			if _, present := obj[key]; !present {
+				continue
+			}
+			var deps []string
+			switch dv := rawDeps.(type) {
+			case []any:
+				for _, item := range dv {
+					if s, ok := item.(string); ok {
+						deps = append(deps, s)
+					}
+				}
+			case []string:
+				deps = dv
+			}
+			for _, dep := range deps {
+				if _, present := obj[dep]; !present {
+					appendIssue(issues, append(slices.Clone(path), dep), fmt.Sprintf("is required when %q is present", key), "dependentRequired")
+					valid = false
+				}
+			}
+		}
+	}
+	if depSchemas, ok := schema["dependentSchemas"].(map[string]any); ok {
+		for key, depSchema := range depSchemas {
+			if _, present := obj[key]; !present {
+				continue
+			}
+			if !validateJSONSchemaNode(depSchema, obj, path, ctx, issues) {
+				valid = false
+			}
+		}
+	}
+	if addProp, hasAdd := schema["additionalProperties"]; hasAdd {
+		objKeys := make([]string, 0, len(obj))
+		for k := range obj {
+			if !known[k] {
+				objKeys = append(objKeys, k)
+			}
+		}
+		sort.Strings(objKeys)
+		if apBool, ok := addProp.(bool); ok {
+			if !apBool {
+				for _, k := range objKeys {
+					appendIssue(issues, append(slices.Clone(path), k), "must not be present", "additionalProperties")
+					valid = false
+				}
+			}
+		} else {
+			for _, k := range objKeys {
+				if !validateJSONSchemaNode(addProp, obj[k], append(slices.Clone(path), k), ctx, issues) {
+					valid = false
+				}
+			}
+		}
+	}
+	if minP, ok := schemaFloat(schema["minProperties"]); ok && float64(len(obj)) < minP {
+		appendIssue(issues, path, fmt.Sprintf("must have at least %v properties", minP), "minProperties")
+		valid = false
+	}
+	if maxP, ok := schemaFloat(schema["maxProperties"]); ok && float64(len(obj)) > maxP {
+		appendIssue(issues, path, fmt.Sprintf("must have at most %v properties", maxP), "maxProperties")
+		valid = false
+	}
+	return valid
+}
+
+func validateArrayKeywords(schema map[string]any, arr []any, path []any, ctx *jsonSchemaValidationCtx, issues *[]validationIssue) bool {
+	valid := true
+	if minI, ok := schemaFloat(schema["minItems"]); ok && float64(len(arr)) < minI {
+		appendIssue(issues, path, fmt.Sprintf("must have at least %v items", minI), "minItems")
+		valid = false
+	}
+	if maxI, ok := schemaFloat(schema["maxItems"]); ok && float64(len(arr)) > maxI {
+		appendIssue(issues, path, fmt.Sprintf("must have at most %v items", maxI), "maxItems")
+		valid = false
+	}
+	if unique, ok := schema["uniqueItems"].(bool); ok && unique {
+		for i := 0; i < len(arr); i++ {
+			for j := i + 1; j < len(arr); j++ {
+				if jsonValuesEqual(arr[i], arr[j]) {
+					appendIssue(issues, append(slices.Clone(path), j), "must be unique", "uniqueItems")
+					valid = false
+				}
+			}
+		}
+	}
+	prefixItems, hasPrefix := schema["prefixItems"].([]any)
+	items, hasItems := schema["items"]
+	if hasItems {
+		if _, isArr := items.([]any); isArr {
+			appendIssue(issues, path, "array-valued items is not valid in JSON Schema 2020-12; use prefixItems", "items")
+			return false
+		}
+	}
+	if hasPrefix {
+		for idx, elem := range arr {
+			childPath := append(slices.Clone(path), idx)
+			if idx < len(prefixItems) {
+				if !validateJSONSchemaNode(prefixItems[idx], elem, childPath, ctx, issues) {
+					valid = false
+				}
+			} else if hasItems {
+				if !validateJSONSchemaNode(items, elem, childPath, ctx, issues) {
+					valid = false
+				}
+			}
+		}
+	} else if hasItems {
+		for idx, elem := range arr {
+			childPath := append(slices.Clone(path), idx)
+			if !validateJSONSchemaNode(items, elem, childPath, ctx, issues) {
+				valid = false
+			}
+		}
+	}
+	if containsSchema, hasContains := schema["contains"]; hasContains {
+		minContains := 1.0
+		if mc, ok := schemaFloat(schema["minContains"]); ok {
+			minContains = mc
+		}
+		maxContains := math.Inf(1)
+		if xc, ok := schemaFloat(schema["maxContains"]); ok {
+			maxContains = xc
+		}
+		count := 0.0
+		for idx, elem := range arr {
+			var cIssues []validationIssue
+			if validateJSONSchemaNode(containsSchema, elem, append(slices.Clone(path), idx), ctx, &cIssues) {
+				count++
+			}
+		}
+		if count < minContains {
+			appendIssue(issues, path, fmt.Sprintf("must contain at least %v matching item(s)", minContains), "contains")
+			valid = false
+		}
+		if count > maxContains {
+			appendIssue(issues, path, fmt.Sprintf("must contain at most %v matching item(s)", maxContains), "maxContains")
+			valid = false
+		}
+	}
+	return valid
+}
+
+func validateStringKeywords(schema map[string]any, s string, path []any, issues *[]validationIssue) bool {
+	valid := true
+	runeLen := len([]rune(s))
+	if minL, ok := schemaFloat(schema["minLength"]); ok && float64(runeLen) < minL {
+		appendIssue(issues, path, fmt.Sprintf("must be at least %v characters", minL), "minLength")
+		valid = false
+	}
+	if maxL, ok := schemaFloat(schema["maxLength"]); ok && float64(runeLen) > maxL {
+		appendIssue(issues, path, fmt.Sprintf("must be at most %v characters", maxL), "maxLength")
+		valid = false
+	}
+	if pat, ok := schema["pattern"].(string); ok {
+		re, err := regexp.Compile(pat)
+		if err != nil {
+			appendIssue(issues, path, "schema pattern is invalid", "pattern")
+			valid = false
+		} else if !re.MatchString(s) {
+			appendIssue(issues, path, "must match pattern", "pattern")
+			valid = false
+		}
+	}
+	return valid
+}
+
+func validateNumberKeywords(schema map[string]any, num float64, path []any, issues *[]validationIssue) bool {
+	valid := true
+	if minV, ok := schemaFloat(schema["minimum"]); ok && num < minV {
+		appendIssue(issues, path, fmt.Sprintf("must be >= %v", minV), "minimum")
+		valid = false
+	}
+	if maxV, ok := schemaFloat(schema["maximum"]); ok && num > maxV {
+		appendIssue(issues, path, fmt.Sprintf("must be <= %v", maxV), "maximum")
+		valid = false
+	}
+	if exMin, ok := schemaFloat(schema["exclusiveMinimum"]); ok && num <= exMin {
+		appendIssue(issues, path, fmt.Sprintf("must be > %v", exMin), "exclusiveMinimum")
+		valid = false
+	} else if exBool, ok := schema["exclusiveMinimum"].(bool); ok && exBool {
+		if minV, ok := schemaFloat(schema["minimum"]); ok && num <= minV {
+			appendIssue(issues, path, fmt.Sprintf("must be > %v", minV), "exclusiveMinimum")
+			valid = false
+		}
+	}
+	if exMax, ok := schemaFloat(schema["exclusiveMaximum"]); ok && num >= exMax {
+		appendIssue(issues, path, fmt.Sprintf("must be < %v", exMax), "exclusiveMaximum")
+		valid = false
+	} else if exBool, ok := schema["exclusiveMaximum"].(bool); ok && exBool {
+		if maxV, ok := schemaFloat(schema["maximum"]); ok && num >= maxV {
+			appendIssue(issues, path, fmt.Sprintf("must be < %v", maxV), "exclusiveMaximum")
+			valid = false
+		}
+	}
+	if mult, ok := schemaFloat(schema["multipleOf"]); ok && mult > 0 {
+		quotient := num / mult
+		if math.Abs(quotient-math.Round(quotient)) > 1e-9 {
+			appendIssue(issues, path, fmt.Sprintf("must be a multiple of %v", mult), "multipleOf")
+			valid = false
+		}
+	}
+	return valid
+}
+
+func extractRequiredKeys(m map[string]any) []string {
+	var out []string
+	switch req := m["required"].(type) {
+	case []any:
+		for _, item := range req {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+	case []string:
+		out = append(out, req...)
+	}
+	return out
+}
+
+func matchesEnum(rawEnum, value any) bool {
+	switch ev := rawEnum.(type) {
+	case []any:
+		for _, item := range ev {
+			if jsonValuesEqual(item, value) {
+				return true
+			}
+		}
+	case []string:
+		if s, ok := value.(string); ok {
+			for _, item := range ev {
+				if item == s {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func jsonValuesEqual(a, b any) bool {
+	ba, ea := json.Marshal(a)
+	bb, eb := json.Marshal(b)
+	return ea == nil && eb == nil && string(ba) == string(bb)
+}
+
+func matchesJSONSchemaType(rawType, value any) bool {
+	checkOne := func(t string) bool {
+		switch t {
+		case "null":
+			return value == nil
+		case "boolean":
+			_, ok := value.(bool)
+			return ok
+		case "string":
+			_, ok := value.(string)
+			return ok
+		case "number":
+			f, ok := jsonNumberFloat(value)
+			return ok && !math.IsNaN(f) && !math.IsInf(f, 0)
+		case "integer":
+			f, ok := jsonNumberFloat(value)
+			return ok && !math.IsNaN(f) && !math.IsInf(f, 0) && math.Trunc(f) == f
+		case "array":
+			_, ok := value.([]any)
+			return ok
+		case "object":
+			_, ok := value.(map[string]any)
+			return ok
+		default:
+			return false
+		}
+	}
+	switch tv := rawType.(type) {
+	case string:
+		return checkOne(tv)
+	case []string:
+		for _, s := range tv {
+			if checkOne(s) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range tv {
+			if s, ok := item.(string); ok && checkOne(s) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func jsonTypeLabel(value any) string {
+	if value == nil {
+		return "null"
+	}
+	switch v := value.(type) {
+	case bool:
+		return "boolean"
+	case string:
+		return "string"
+	case int, int64, float64, json.Number:
+		if f, ok := jsonNumberFloat(v); ok && math.Trunc(f) == f && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return "integer"
+		}
+		return "number"
+	case []any:
+		return "array"
+	case map[string]any:
+		return "object"
+	default:
+		return fmt.Sprintf("%T", value)
+	}
+}
+
+func jsonNumberFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case float64:
+		return n, true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func schemaFloat(v any) (float64, bool) {
+	return jsonNumberFloat(v)
 }
 
 // yieldToolDescription renders prompts/tools/yield.md for either normal or workpool mode.
@@ -400,6 +2043,26 @@ func isYieldJTDDocument(v any) bool {
 			return false
 		}
 	}
+	if rawNullable, hasN := m["nullable"]; hasN {
+		if _, ok := rawNullable.(bool); !ok {
+			return false
+		}
+	}
+	if rawAP, hasAP := m["additionalProperties"]; hasAP {
+		if _, ok := rawAP.(bool); !ok {
+			return false
+		}
+	}
+	if rawRef, hasRef := m["ref"]; hasRef {
+		if _, ok := rawRef.(string); !ok {
+			return false
+		}
+	}
+	if rawDisc, hasDisc := m["discriminator"]; hasDisc {
+		if _, ok := rawDisc.(string); !ok {
+			return false
+		}
+	}
 	if rawEnum, hasE := m["enum"]; hasE {
 		switch ev := rawEnum.(type) {
 		case []any:
@@ -458,17 +2121,165 @@ func isYieldJTDSchema(v any) bool {
 	return false
 }
 
+func isUnambiguousYieldJTDSchema(m map[string]any) bool {
+	for _, k := range []string{"elements", "values", "optionalProperties"} {
+		if _, ok := m[k].(map[string]any); ok {
+			return true
+		}
+	}
+	if _, ok := m["ref"].(string); ok {
+		return true
+	}
+	if t, ok := m["type"].(string); ok && yieldJTDOnlyPrimitiveTypes[t] {
+		return true
+	}
+	disc, hasDisc := m["discriminator"].(string)
+	mapping, hasMapping := m["mapping"].(map[string]any)
+	if !hasDisc || disc == "" || !hasMapping {
+		return false
+	}
+	for _, variant := range mapping {
+		vm, ok := variant.(map[string]any)
+		if !ok {
+			return false
+		}
+		hasForm := false
+		for _, fk := range []string{"properties", "optionalProperties"} {
+			if raw, has := vm[fk]; has {
+				if _, isMap := raw.(map[string]any); !isMap {
+					return false
+				}
+				hasForm = true
+			}
+		}
+		if !hasForm {
+			return false
+		}
+	}
+	return true
+}
+
+var jtdSubschemaKeywords = map[string]bool{
+	"not": true, "if": true, "then": true, "else": true,
+	"items": true, "contains": true, "propertyNames": true,
+	"additionalProperties": true, "unevaluatedProperties": true,
+	"unevaluatedItems": true, "contentSchema": true,
+}
+
+var jtdSubschemaListKeywords = map[string]bool{
+	"allOf": true, "anyOf": true, "oneOf": true, "prefixItems": true,
+}
+
+var jtdSubschemaMapKeywords = map[string]bool{
+	"properties": true, "patternProperties": true, "$defs": true,
+	"definitions": true, "dependentSchemas": true,
+}
+
+func normalizeYieldJSONSchemaNode(schema any, seen map[uintptr]bool) any {
+	m, ok := schema.(map[string]any)
+	if !ok || m == nil {
+		return schema
+	}
+	ptr := reflect.ValueOf(m).Pointer()
+	if ptr != 0 {
+		if seen[ptr] {
+			return schema
+		}
+		seen[ptr] = true
+	}
+	if isUnambiguousYieldJTDSchema(m) {
+		return convertYieldJTDNode(m)
+	}
+	var copied map[string]any
+	ensureCopy := func() map[string]any {
+		if copied == nil {
+			copied = make(map[string]any, len(m))
+			for k, v := range m {
+				copied[k] = v
+			}
+		}
+		return copied
+	}
+	for k, val := range m {
+		switch {
+		case jtdSubschemaKeywords[k]:
+			mapped := normalizeYieldJSONSchemaNode(val, seen)
+			if !sameAnyRef(mapped, val) {
+				ensureCopy()[k] = mapped
+			}
+		case jtdSubschemaListKeywords[k]:
+			if arr, ok := val.([]any); ok {
+				var arrCopy []any
+				for i, item := range arr {
+					mapped := normalizeYieldJSONSchemaNode(item, seen)
+					if !sameAnyRef(mapped, item) {
+						if arrCopy == nil {
+							arrCopy = slices.Clone(arr)
+						}
+						arrCopy[i] = mapped
+					}
+				}
+				if arrCopy != nil {
+					ensureCopy()[k] = arrCopy
+				}
+			}
+		case jtdSubschemaMapKeywords[k]:
+			if subMap, ok := val.(map[string]any); ok {
+				var mapCopy map[string]any
+				for sk, sv := range subMap {
+					mapped := normalizeYieldJSONSchemaNode(sv, seen)
+					if !sameAnyRef(mapped, sv) {
+						if mapCopy == nil {
+							mapCopy = make(map[string]any, len(subMap))
+							for okk, okv := range subMap {
+								mapCopy[okk] = okv
+							}
+						}
+						mapCopy[sk] = mapped
+					}
+				}
+				if mapCopy != nil {
+					ensureCopy()[k] = mapCopy
+				}
+			}
+		}
+	}
+	if copied != nil {
+		return copied
+	}
+	return m
+}
+
+func sameAnyRef(a, b any) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	if va.Type() != vb.Type() {
+		return false
+	}
+	switch va.Kind() {
+	case reflect.Map, reflect.Slice, reflect.Pointer:
+		return va.Pointer() == vb.Pointer()
+	default:
+		return reflect.DeepEqual(a, b)
+	}
+}
+
 // convertYieldJTDToJSONSchema converts a JTD schema to JSON Schema, matching
-// omp's `jtdToJsonSchema` (`tools/jtd-to-json-schema.ts:37-138,365-371`).
+// omp's `jtdToJsonSchema` (`tools/jtd-to-json-schema.ts:37-193`).
 func convertYieldJTDToJSONSchema(schema any) any {
 	m, ok := schema.(map[string]any)
 	if !ok {
 		return schema
 	}
-	if !isYieldJTDSchema(m) {
-		return m
+	if isYieldJTDSchema(m) {
+		return convertYieldJTDNode(m)
 	}
-	return convertYieldJTDNode(m)
+	return normalizeYieldJSONSchemaNode(m, map[uintptr]bool{})
 }
 
 func convertYieldJTDNode(schema any) map[string]any {
@@ -518,6 +2329,38 @@ func convertYieldJTDNode(schema any) map[string]any {
 		if len(req) > 0 {
 			converted["required"] = req
 		}
+	case m["discriminator"] != nil && m["mapping"] != nil:
+		if disc, ok := m["discriminator"].(string); ok {
+			if mapping, ok := m["mapping"].(map[string]any); ok {
+				tags := make([]string, 0, len(mapping))
+				for tag := range mapping {
+					tags = append(tags, tag)
+				}
+				sort.Strings(tags)
+				variants := make([]any, 0, len(tags))
+				for _, tag := range tags {
+					vc := convertYieldJTDNode(mapping[tag])
+					props := map[string]any{}
+					if existing, ok := vc["properties"].(map[string]any); ok {
+						for pk, pv := range existing {
+							props[pk] = pv
+						}
+					}
+					props[disc] = map[string]any{"const": tag}
+					req := extractRequiredKeys(vc)
+					if !slices.Contains(req, disc) {
+						req = append(req, disc)
+					}
+					vc["properties"] = props
+					vc["required"] = req
+					variants = append(variants, vc)
+				}
+				converted = map[string]any{"oneOf": variants}
+			}
+		}
+		if converted == nil {
+			converted = map[string]any{}
+		}
 	case m["ref"] != nil:
 		if r, ok := m["ref"].(string); ok {
 			converted = map[string]any{"$ref": "#/$defs/" + r}
@@ -528,7 +2371,14 @@ func convertYieldJTDNode(schema any) map[string]any {
 		converted = map[string]any{}
 	}
 	if b, ok := m["nullable"].(bool); ok && b {
-		return map[string]any{"anyOf": []any{converted, map[string]any{"type": "null"}}}
+		converted = map[string]any{"anyOf": []any{converted, map[string]any{"type": "null"}}}
+	}
+	if defs, ok := m["definitions"].(map[string]any); ok && len(defs) > 0 {
+		jdefs := make(map[string]any, len(defs))
+		for dk, dv := range defs {
+			jdefs[dk] = convertYieldJTDNode(dv)
+		}
+		converted["$defs"] = jdefs
 	}
 	return converted
 }
@@ -538,10 +2388,25 @@ func convertYieldJTDNode(schema any) map[string]any {
 // (`type`, `properties`, `items`, `required`, `additionalProperties`, `anyOf`, ...)
 // rather than Go's alphabetical map sort.
 func yieldOrderedHintObject(v any) any {
+	return yieldOrderedHintObjectSeen(v, map[uintptr]bool{}, 0)
+}
+
+func yieldOrderedHintObjectSeen(v any, seen map[uintptr]bool, depth int) any {
+	if depth > 128 {
+		return map[string]any{}
+	}
 	switch tv := v.(type) {
 	case map[string]any:
 		if len(tv) == 0 {
 			return sdk.NewOrderedObject()
+		}
+		ptr := reflect.ValueOf(tv).Pointer()
+		if ptr != 0 {
+			if seen[ptr] {
+				return sdk.NewOrderedObject()
+			}
+			seen[ptr] = true
+			defer delete(seen, ptr)
 		}
 		preferred := []string{"type", "description", "properties", "items", "required", "additionalProperties", "enum", "anyOf", "oneOf", "allOf"}
 		used := make(map[string]bool, len(tv))
@@ -551,11 +2416,11 @@ func yieldOrderedHintObject(v any) any {
 				used[k] = true
 				if k == "properties" {
 					if pm, ok := val.(map[string]any); ok {
-						pairs = append(pairs, k, yieldOrderedPropsMap(pm))
+						pairs = append(pairs, k, yieldOrderedPropsMapSeen(pm, seen, depth+1))
 						continue
 					}
 				}
-				pairs = append(pairs, k, yieldOrderedHintObject(val))
+				pairs = append(pairs, k, yieldOrderedHintObjectSeen(val, seen, depth+1))
 			}
 		}
 		rest := make([]string, 0, len(tv))
@@ -566,13 +2431,13 @@ func yieldOrderedHintObject(v any) any {
 		}
 		sort.Strings(rest)
 		for _, k := range rest {
-			pairs = append(pairs, k, yieldOrderedHintObject(tv[k]))
+			pairs = append(pairs, k, yieldOrderedHintObjectSeen(tv[k], seen, depth+1))
 		}
 		return sdk.NewOrderedObject(pairs...)
 	case []any:
 		out := make([]any, len(tv))
 		for i, item := range tv {
-			out[i] = yieldOrderedHintObject(item)
+			out[i] = yieldOrderedHintObjectSeen(item, seen, depth+1)
 		}
 		return out
 	default:
@@ -580,7 +2445,7 @@ func yieldOrderedHintObject(v any) any {
 	}
 }
 
-func yieldOrderedPropsMap(pm map[string]any) *sdk.OrderedObject {
+func yieldOrderedPropsMapSeen(pm map[string]any, seen map[uintptr]bool, depth int) *sdk.OrderedObject {
 	keys := make([]string, 0, len(pm))
 	for k := range pm {
 		keys = append(keys, k)
@@ -588,7 +2453,7 @@ func yieldOrderedPropsMap(pm map[string]any) *sdk.OrderedObject {
 	sort.Strings(keys)
 	pairs := make([]any, 0, len(keys)*2)
 	for _, k := range keys {
-		pairs = append(pairs, k, yieldOrderedHintObject(pm[k]))
+		pairs = append(pairs, k, yieldOrderedHintObjectSeen(pm[k], seen, depth+1))
 	}
 	return sdk.NewOrderedObject(pairs...)
 }
@@ -613,10 +2478,76 @@ func formatYieldSchema(schema any) string {
 }
 
 // sanitizeYieldSchemaForStrictMode mirrors omp's `sanitizeSchemaForStrictMode`
-// (`packages/ai/src/utils/schema/normalize.ts:2157-2394`) for `yield`'s `data`
+// (`packages/ai/src/utils/schema/normalize.ts:1649-1890`) for `yield`'s `data`
 // schema: strips non-structural keys and `additionalProperties`, recurses into
-// `properties`/`items`/`anyOf`/`oneOf`/`allOf`, and writes `type` last.
+// `properties`/`items`/`anyOf`/`oneOf`/`allOf`, handles `type` arrays, and writes `type` last.
 func sanitizeYieldSchemaForStrictMode(schema map[string]any) *sdk.OrderedObject {
+	return sanitizeYieldSchemaWithSeen(schema, map[uintptr]bool{})
+}
+
+func sanitizeYieldSchemaWithSeen(schema map[string]any, seen map[uintptr]bool) *sdk.OrderedObject {
+	if schema == nil {
+		return sdk.NewOrderedObject()
+	}
+	ptr := reflect.ValueOf(schema).Pointer()
+	if ptr != 0 {
+		if seen[ptr] {
+			return sdk.NewOrderedObject()
+		}
+		seen[ptr] = true
+		defer delete(seen, ptr)
+	}
+	var typeArray []string
+	switch tv := schema["type"].(type) {
+	case []any:
+		for _, item := range tv {
+			if s, ok := item.(string); ok {
+				typeArray = append(typeArray, s)
+			}
+		}
+	case []string:
+		typeArray = append(typeArray, tv...)
+	}
+	if len(typeArray) > 0 {
+		base := make(map[string]any, len(schema))
+		for k, v := range schema {
+			if k == "type" {
+				continue
+			}
+			base[k] = v
+		}
+		desc, hasDesc := base["description"].(string)
+		delete(base, "description")
+		variants := make([]any, 0, len(typeArray))
+		for _, vt := range typeArray {
+			variant := make(map[string]any, len(base)+1)
+			for k, v := range base {
+				if vt != "object" && (k == "properties" || k == "required" || k == "additionalProperties") {
+					continue
+				}
+				if vt != "array" && k == "items" {
+					continue
+				}
+				variant[k] = v
+			}
+			variant["type"] = vt
+			variants = append(variants, sanitizeYieldSchemaWithSeen(variant, seen))
+		}
+		if len(variants) == 1 {
+			if so, ok := variants[0].(*sdk.OrderedObject); ok {
+				if hasDesc {
+					return cloneOrderedWithDescription(so, desc)
+				}
+				return so
+			}
+		}
+		pairs := []any{"anyOf", variants}
+		if hasDesc {
+			pairs = append(pairs, "description", desc)
+		}
+		return sdk.NewOrderedObject(pairs...)
+	}
+
 	pairs := make([]any, 0, len(schema)*2)
 	keys := make([]string, 0, len(schema))
 	for k := range schema {
@@ -645,7 +2576,7 @@ func sanitizeYieldSchemaForStrictMode(schema map[string]any) *sdk.OrderedObject 
 				ppairs := make([]any, 0, len(pkeys)*2)
 				for _, pk := range pkeys {
 					if child, ok := pm[pk].(map[string]any); ok {
-						ppairs = append(ppairs, pk, sanitizeYieldSchemaForStrictMode(child))
+						ppairs = append(ppairs, pk, sanitizeYieldSchemaWithSeen(child, seen))
 					} else {
 						ppairs = append(ppairs, pk, pm[pk])
 					}
@@ -655,15 +2586,15 @@ func sanitizeYieldSchemaForStrictMode(schema map[string]any) *sdk.OrderedObject 
 			}
 		case "items":
 			if child, ok := v.(map[string]any); ok {
-				pairs = append(pairs, "items", sanitizeYieldSchemaForStrictMode(child))
+				pairs = append(pairs, "items", sanitizeYieldSchemaWithSeen(child, seen))
 				continue
 			}
-		case "anyOf", "oneOf", "allOf":
+		case "prefixItems", "anyOf", "oneOf", "allOf":
 			if arr, ok := v.([]any); ok {
 				out := make([]any, len(arr))
 				for i, entry := range arr {
 					if child, ok := entry.(map[string]any); ok {
-						out[i] = sanitizeYieldSchemaForStrictMode(child)
+						out[i] = sanitizeYieldSchemaWithSeen(child, seen)
 					} else {
 						out[i] = entry
 					}
@@ -679,6 +2610,8 @@ func sanitizeYieldSchemaForStrictMode(schema map[string]any) *sdk.OrderedObject 
 	} else if _, hasProps := schema["properties"].(map[string]any); hasProps {
 		pairs = append(pairs, "type", "object")
 	} else if _, hasItems := schema["items"]; hasItems {
+		pairs = append(pairs, "type", "array")
+	} else if _, hasPrefix := schema["prefixItems"]; hasPrefix {
 		pairs = append(pairs, "type", "array")
 	}
 	return sdk.NewOrderedObject(pairs...)
@@ -749,16 +2682,64 @@ func cloneOrderedWithDescription(obj *sdk.OrderedObject, description string) *sd
 	return sdk.NewOrderedObject(pairs...)
 }
 
+var derefSchemaMapKeys = map[string]bool{
+	"properties": true, "patternProperties": true, "dependencies": true, "dependentSchemas": true,
+}
+
+var derefSchemaArrayKeys = map[string]bool{
+	"anyOf": true, "oneOf": true, "allOf": true, "prefixItems": true,
+}
+
+var derefSchemaValueKeys = map[string]bool{
+	"items": true, "additionalItems": true, "contains": true, "contentSchema": true,
+	"propertyNames": true, "if": true, "then": true, "else": true, "not": true,
+	"additionalProperties": true, "unevaluatedItems": true, "unevaluatedProperties": true,
+}
+
 // dereferenceYieldSchema inlines local `#/$defs/<Name>` and `#/definitions/<Name>`
 // pointers and strips `$defs`/`definitions` from the root, matching omp's
-// `dereferenceJsonSchema` (`packages/ai/src/utils/schema/dereference.ts:123-131`).
+// `dereferenceJsonSchema` (`packages/ai/src/utils/schema/dereference.ts:14-131`).
+// Literal JSON keywords (`const`, `enum`, `default`, `examples`) are left opaque.
 func dereferenceYieldSchema(schema map[string]any) map[string]any {
 	_, hasDefs := schema["$defs"]
 	_, hasDefinitions := schema["definitions"]
 	if !hasDefs && !hasDefinitions {
 		return schema
 	}
+	seenPtrs := map[uintptr]bool{}
 	var walk func(v any, visiting map[string]bool) any
+	walkKeyword := func(key string, val any, visiting map[string]bool) any {
+		switch {
+		case derefSchemaMapKeys[key]:
+			if sm, ok := val.(map[string]any); ok {
+				out := make(map[string]any, len(sm))
+				for k, v := range sm {
+					out[k] = walk(v, visiting)
+				}
+				return out
+			}
+		case derefSchemaArrayKeys[key]:
+			if arr, ok := val.([]any); ok {
+				out := make([]any, len(arr))
+				for i, item := range arr {
+					out[i] = walk(item, visiting)
+				}
+				return out
+			}
+		case key == "items":
+			if arr, ok := val.([]any); ok {
+				out := make([]any, len(arr))
+				for i, item := range arr {
+					out[i] = walk(item, visiting)
+				}
+				return out
+			}
+			return walk(val, visiting)
+		case derefSchemaValueKeys[key]:
+			return walk(val, visiting)
+		}
+		return val
+	}
 	resolveRef := func(ref string) map[string]any {
 		var defsKey, name string
 		if strings.HasPrefix(ref, "#/$defs/") {
@@ -773,6 +2754,7 @@ func dereferenceYieldSchema(schema map[string]any) map[string]any {
 		if strings.Contains(name, "/") {
 			return nil
 		}
+		name = strings.ReplaceAll(strings.ReplaceAll(name, "~1", "/"), "~0", "~")
 		defs, _ := schema[defsKey].(map[string]any)
 		if defs == nil {
 			return nil
@@ -781,51 +2763,62 @@ func dereferenceYieldSchema(schema map[string]any) map[string]any {
 		return target
 	}
 	walk = func(v any, visiting map[string]bool) any {
-		switch tv := v.(type) {
-		case map[string]any:
-			if ref, ok := tv["$ref"].(string); ok {
-				if visiting[ref] {
-					return map[string]any{}
-				}
-				target := resolveRef(ref)
-				if target == nil {
-					return tv
-				}
-				visiting[ref] = true
-				inlined, _ := walk(target, visiting).(map[string]any)
-				delete(visiting, ref)
-				if inlined == nil {
-					return map[string]any{}
-				}
-				merged := make(map[string]any, len(inlined)+len(tv))
-				for k, val := range inlined {
-					merged[k] = val
-				}
-				for k, val := range tv {
-					if k == "$ref" || k == "$defs" || k == "definitions" {
-						continue
-					}
-					merged[k] = walk(val, visiting)
-				}
-				return merged
-			}
-			out := make(map[string]any, len(tv))
-			for k, val := range tv {
-				if k == "$defs" || k == "definitions" {
-					continue
-				}
-				out[k] = walk(val, visiting)
-			}
-			return out
-		case []any:
-			out := make([]any, len(tv))
-			for i, item := range tv {
-				out[i] = walk(item, visiting)
-			}
-			return out
-		default:
+		tv, ok := v.(map[string]any)
+		if !ok || tv == nil {
 			return v
 		}
+		ptr := reflect.ValueOf(tv).Pointer()
+		if ptr != 0 {
+			if seenPtrs[ptr] {
+				return map[string]any{}
+			}
+			seenPtrs[ptr] = true
+			defer delete(seenPtrs, ptr)
+		}
+		if ref, ok := tv["$ref"].(string); ok {
+			if visiting[ref] {
+				return map[string]any{}
+			}
+			target := resolveRef(ref)
+			if target == nil {
+				return tv
+			}
+			visiting[ref] = true
+			inlined, _ := walk(target, visiting).(map[string]any)
+			delete(visiting, ref)
+			if inlined == nil {
+				return map[string]any{}
+			}
+			hasSiblings := false
+			for k := range tv {
+				if k != "$ref" && k != "$defs" && k != "definitions" {
+					hasSiblings = true
+					break
+				}
+			}
+			if !hasSiblings {
+				return inlined
+			}
+			merged := make(map[string]any, len(inlined)+len(tv))
+			for k, val := range inlined {
+				merged[k] = val
+			}
+			for k, val := range tv {
+				if k == "$ref" || k == "$defs" || k == "definitions" {
+					continue
+				}
+				merged[k] = walkKeyword(k, val, visiting)
+			}
+			return merged
+		}
+		out := make(map[string]any, len(tv))
+		for k, val := range tv {
+			if k == "$defs" || k == "definitions" {
+				continue
+			}
+			out[k] = walkKeyword(k, val, visiting)
+		}
+		return out
 	}
 	res, _ := walk(schema, map[string]bool{}).(map[string]any)
 	if res == nil {
@@ -834,47 +2827,73 @@ func dereferenceYieldSchema(schema map[string]any) map[string]any {
 	return res
 }
 
+func hasUnresolvedYieldRefs(v any) bool {
+	switch tv := v.(type) {
+	case []any:
+		for _, item := range tv {
+			if hasUnresolvedYieldRefs(item) {
+				return true
+			}
+		}
+		return false
+	case map[string]any:
+		if _, ok := tv["$ref"].(string); ok {
+			return true
+		}
+		for k, val := range tv {
+			if k == "const" || k == "default" || k == "enum" || k == "examples" {
+				continue
+			}
+			if hasUnresolvedYieldRefs(val) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func looseYieldRecordSchema(description string) map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": true,
+		"description":          description,
+	}
+}
+
 // buildYieldDataSchema builds the `data` property schema for `yield`, matching
-// omp's `YieldTool` constructor (`tools/yield.ts:363-415`):
+// omp's `YieldTool` constructor (`tools/yield.ts:382-458`):
 //   - `nil` (no schema): loose object with "Structured JSON output (no schema specified)"
-//   - `false`: loose object with invalid-schema description
+//   - `false` / invalid schema: loose object with invalid-schema description
 //   - `true` (unconstrained): `{ description: "Structured output matching the schema:\ntrue" }`
 //   - object/JTD/JSON-string schema: converts JTD to JSON Schema, dereferences
 //     local `$ref`, sanitizes for strict mode, and adds `withSectionVariants`
 //     (`anyOf: [fullObject, ...propertySchemas]`) alongside the formatted hint.
 func buildYieldDataSchema(outputSchema any) any {
 	if outputSchema == nil {
-		return map[string]any{
-			"type":                 "object",
-			"additionalProperties": true,
-			"description":          "Structured JSON output (no schema specified)",
-		}
+		return looseYieldRecordSchema("Structured JSON output (no schema specified)")
 	}
-	normalized := outputSchema
-	if s, ok := outputSchema.(string); ok {
-		var parsed any
-		if err := json.Unmarshal([]byte(s), &parsed); err != nil {
-			return map[string]any{
-				"type":                 "object",
-				"additionalProperties": true,
-				"description":          "Structured JSON output (output schema invalid; accepting unconstrained object): " + err.Error(),
-			}
-		}
-		normalized = parsed
+	normalized, parseErr := normalizeYieldSchema(outputSchema)
+	if parseErr != nil {
+		return looseYieldRecordSchema("Structured JSON output (output schema invalid; accepting unconstrained object): " + parseErr.Error())
 	}
 	if b, ok := normalized.(bool); ok {
 		if !b {
-			return map[string]any{
-				"type":                 "object",
-				"additionalProperties": true,
-				"description":          "Structured JSON output (output schema invalid; accepting unconstrained object): boolean false schema rejects all outputs",
-			}
+			return looseYieldRecordSchema("Structured JSON output (output schema invalid; accepting unconstrained object): boolean false schema rejects all outputs")
 		}
 		return map[string]any{
 			"description": "Structured output matching the schema:\ntrue",
 		}
 	}
-	jsonSchema := convertYieldJTDToJSONSchema(normalized)
+	valRes := buildYieldOutputValidator(normalized)
+	if valRes.errMsg != "" {
+		return looseYieldRecordSchema("Structured JSON output (output schema invalid; accepting unconstrained object): " + valRes.errMsg)
+	}
+	jsonSchema := valRes.jsonSchema
+	if jsonSchema == nil {
+		jsonSchema = convertYieldJTDToJSONSchema(normalized)
+	}
 	hint := formatYieldSchema(jsonSchema)
 	desc := "Structured output matching the schema:\n" + hint
 	schemaMap, ok := jsonSchema.(map[string]any)
@@ -884,6 +2903,14 @@ func buildYieldDataSchema(outputSchema any) any {
 		}
 	}
 	derefed := dereferenceYieldSchema(schemaMap)
+	if hasUnresolvedYieldRefs(derefed) {
+		return looseYieldRecordSchema("Structured JSON output (schema processing failed: schema contains unresolved $ref after dereferencing)")
+	}
+	if len(derefed) == 0 {
+		return map[string]any{
+			"description": desc,
+		}
+	}
 	sanitized := sanitizeYieldSchemaForStrictMode(derefed)
 	return withYieldSectionVariants(sanitized, desc)
 }
@@ -918,10 +2945,287 @@ func assertSupportedYieldRootFields(params sdk.Schema, args map[string]any) stri
 	)
 }
 
+// YieldToolOptions configures BuildYieldToolDefinitionWithOptions.
+type YieldToolOptions struct {
+	OutputSchema   any
+	WorkPoolItems  []WorkPoolYieldItem
+	SchemaMode     string // "strict" or "permissive"
+	ValidateInTool bool   // enforce output schema + 3-retry budget inside Execute
+	GetForcedFinal func() bool
+	OnYield        func(item YieldItem, terminal bool)
+	RegisterReset  func(reset func())
+}
+
 // BuildYieldToolDefinition constructs the `yield` CustomTool passed into a structured
 // child session or workpool worker.
 // upstream: packages/coding-agent/src/tools/yield.ts:232-295,353-439
 func BuildYieldToolDefinition(outputSchema any, workPoolItems []WorkPoolYieldItem, onYield func(item YieldItem, terminal bool)) sdk.ToolDefinition {
+	return BuildYieldToolDefinitionWithOptions(YieldToolOptions{
+		OutputSchema:  outputSchema,
+		WorkPoolItems: workPoolItems,
+		OnYield:       onYield,
+	})
+}
+
+func formatYieldLabels(labels []string) string {
+	if len(labels) == 0 {
+		return `""`
+	}
+	quoted := make([]string, len(labels))
+	for i, l := range labels {
+		quoted[i] = fmt.Sprintf("%q", l)
+	}
+	return strings.Join(quoted, ", ")
+}
+
+func parseYieldTypeArg(raw any) (typeVal any, labels []string, isIncremental bool, errMsg string) {
+	if raw == nil {
+		return nil, nil, false, ""
+	}
+	switch tv := raw.(type) {
+	case string:
+		trimmed := strings.TrimSpace(tv)
+		if trimmed != "" {
+			return trimmed, nil, false, ""
+		}
+		return tv, nil, false, ""
+	case []string:
+		if len(tv) == 0 {
+			return nil, nil, false, "type must be a string or non-empty array of strings"
+		}
+		out := make([]string, 0, len(tv))
+		for _, s := range tv {
+			if trimmed := strings.TrimSpace(s); trimmed != "" {
+				out = append(out, trimmed)
+			} else {
+				out = append(out, s)
+			}
+		}
+		return out, out, true, ""
+	case []any:
+		if len(tv) == 0 {
+			return nil, nil, false, "type must be a string or non-empty array of strings"
+		}
+		out := make([]string, 0, len(tv))
+		for _, item := range tv {
+			s, ok := item.(string)
+			if !ok {
+				return nil, nil, false, "type must be a string or non-empty array of strings"
+			}
+			if trimmed := strings.TrimSpace(s); trimmed != "" {
+				out = append(out, trimmed)
+			} else {
+				out = append(out, s)
+			}
+		}
+		return out, out, true, ""
+	default:
+		return nil, nil, false, "type must be a string or non-empty array of strings"
+	}
+}
+
+func parseYieldErrorArg(raw any, hasData bool) (string, string) {
+	if raw == nil {
+		return "", ""
+	}
+	s, ok := raw.(string)
+	if !ok {
+		return "", "error must be a string"
+	}
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return "", ""
+	}
+	if hasData && placeholderYieldErrors[strings.ToLower(trimmed)] {
+		return "", ""
+	}
+	return trimmed, ""
+}
+
+func renderDataErrorConflictMessage(errStr string, typeVal any, workPoolKey int, isWorkPool bool) string {
+	errJSONBytes, _ := json.Marshal(errStr)
+	errJSON := string(errJSONBytes)
+	if isWorkPool {
+		failBytes, _ := json.Marshal(map[string]any{"key": workPoolKey, "error": errStr})
+		return fmt.Sprintf(
+			"workpool yield requires exactly one of data or error (got error %s).\n\nResubmit exactly one outcome, keeping the same `key`:\n- For success, resend `{\"key\":%d,\"data\":<your output>}`.\n- For failure, resend only `%s`.",
+			errJSON, workPoolKey, string(failBytes),
+		)
+	}
+	failBytes, _ := json.Marshal(map[string]any{"error": errStr})
+	resend := "`{\"data\":<your output>}`"
+	if typeVal != nil {
+		tb, _ := json.Marshal(typeVal)
+		resend = fmt.Sprintf("`{\"type\":%s,\"data\":<your output>}`", string(tb))
+	}
+	return fmt.Sprintf(
+		"yield cannot contain both data and error (got error %s).\n\nResubmit exactly one outcome:\n- For success, resend the same payload without `error`, keeping the same `type` if you sent one: %s.\n- For failure, resend only `%s`.",
+		errJSON, resend, string(failBytes),
+	)
+}
+
+func jsonContainerEnd(s string, start int) int {
+	if start < 0 || start >= len(s) {
+		return -1
+	}
+	open := s[start]
+	var closeCh byte
+	if open == '{' {
+		closeCh = '}'
+	} else if open == '[' {
+		closeCh = ']'
+	} else {
+		return -1
+	}
+	depth := 0
+	inString := false
+	escaped := false
+	for i := start; i < len(s); i++ {
+		c := s[i]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+			continue
+		}
+		if c == open {
+			depth++
+		} else if c == closeCh {
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return -1
+}
+
+func renderMalformedJSONHint(value string, parseErr error, expectedTypes []string) string {
+	start := -1
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case ' ', '\t', '\n', '\r':
+		default:
+			start = i
+		}
+		if start != -1 {
+			break
+		}
+	}
+	if start == -1 {
+		return ""
+	}
+	first := value[start]
+	if first != '{' && first != '[' {
+		return ""
+	}
+	shape := "object"
+	if first == '[' {
+		shape = "array"
+	}
+	expectedShape := "object or array"
+	if len(expectedTypes) > 0 {
+		if slices.Contains(expectedTypes, shape) {
+			expectedShape = shape
+		} else if shape == "object" {
+			expectedShape = "array"
+		} else {
+			expectedShape = "object"
+		}
+	}
+
+	end := jsonContainerEnd(value, start)
+	if end != -1 && end < len(value) {
+		var prefix any
+		if json.Unmarshal([]byte(value[:end]), &prefix) == nil && prefix != nil {
+			previewEnd := end + 32
+			ellipsis := ""
+			if previewEnd < len(value) {
+				ellipsis = "…"
+			} else {
+				previewEnd = len(value)
+			}
+			pb, _ := json.Marshal(value[end:previewEnd])
+			return fmt.Sprintf(
+				" `data` is a string of malformed JSON: the value is complete after %d characters, but more follow: %s%s. Send `data` as the %s itself, not a JSON string.",
+				end, string(pb), ellipsis, expectedShape,
+			)
+		}
+	}
+	errText := "invalid JSON"
+	if parseErr != nil {
+		errText = parseErr.Error()
+	}
+	return fmt.Sprintf(
+		" `data` is a string of malformed JSON: %s. Send `data` as the %s itself, not a JSON string.",
+		errText, expectedShape,
+	)
+}
+
+func renderYieldSchemaRetryHint(remaining int, strict bool) string {
+	remText := "this is the final retry"
+	if remaining > 0 {
+		remText = fmt.Sprintf("%d retry attempt(s) remain", remaining)
+	}
+	consequence := "the schema constraint is dropped"
+	if strict {
+		consequence = "the run is set to fail with a schema violation"
+	}
+	return fmt.Sprintf(" Call yield again with the corrected shape — %s before %s.", remText, consequence)
+}
+
+func renderYieldSchemaOverriddenReply(strict bool, failureCount int, replaceable bool) string {
+	if !strict {
+		return fmt.Sprintf("Result submitted (schema validation overridden after %d failed attempt(s)).", failureCount)
+	}
+	rep := ""
+	if replaceable {
+		rep = "unless a later `yield` replaces it (the whole result in `data`, or, for a single-value field, the corrected section), "
+	}
+	return fmt.Sprintf("Result recorded after %d failed attempt(s), but it fails the schema: %sthe run fails with a schema violation.", failureCount, rep)
+}
+
+func parseStringifiedJSONValue(value any) any {
+	s, ok := value.(string)
+	if !ok {
+		return value
+	}
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" || (!strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[")) {
+		return value
+	}
+	var parsed any
+	if err := json.Unmarshal([]byte(trimmed), &parsed); err != nil {
+		return value
+	}
+	return parsed
+}
+
+func recoverYieldSubmittedData(value any, validator *yieldOutputValidator) any {
+	if validator != nil && len(validator.validate(value)) == 0 {
+		return value
+	}
+	return parseStringifiedJSONValue(value)
+}
+
+// BuildYieldToolDefinitionWithOptions constructs the `yield` CustomTool with
+// optional in-tool schema enforcement and retry budget.
+func BuildYieldToolDefinitionWithOptions(opts YieldToolOptions) sdk.ToolDefinition {
+	outputSchema := opts.OutputSchema
+	workPoolItems := opts.WorkPoolItems
+	onYield := opts.OnYield
 	isWorkPool := len(workPoolItems) > 0
 	var params sdk.Schema
 	if isWorkPool {
@@ -966,6 +3270,34 @@ func BuildYieldToolDefinition(outputSchema any, workPoolItems []WorkPoolYieldIte
 	var mu sync.Mutex
 	submittedKeys := map[int]bool{}
 	hasSections := false
+	schemaValidationFailures := 0
+	emptyResultFailures := 0
+	const maxSchemaRetries = 3
+	const maxEmptyResultRetries = 3
+	strictMode := strings.EqualFold(opts.SchemaMode, "strict")
+	valRes := buildYieldOutputValidator(outputSchema)
+	validateInTool := opts.ValidateInTool && valRes.validator != nil && valRes.errMsg == ""
+	strictCompatible := false
+	if valRes.validator != nil && valRes.errMsg == "" {
+		if jm, ok := valRes.jsonSchema.(map[string]any); ok {
+			derefed := dereferenceYieldSchema(jm)
+			if hasUnresolvedYieldRefs(derefed) {
+				validateInTool = false
+			} else {
+				strictCompatible = isStrictCompatibleSchema(jm)
+			}
+		}
+	}
+
+	if opts.RegisterReset != nil {
+		opts.RegisterReset(func() {
+			mu.Lock()
+			hasSections = false
+			schemaValidationFailures = 0
+			emptyResultFailures = 0
+			mu.Unlock()
+		})
+	}
 
 	return sdk.ToolDefinition{
 		Name:        "yield",
@@ -988,6 +3320,9 @@ func BuildYieldToolDefinition(outputSchema any, workPoolItems []WorkPoolYieldIte
 				var key int
 				switch k := rawKey.(type) {
 				case float64:
+					if math.Trunc(k) != k {
+						return sdk.ToolResult{Content: "yield `key` must be a 1-based integer.", IsError: true}, nil
+					}
 					key = int(k)
 				case int:
 					key = k
@@ -1008,18 +3343,24 @@ func BuildYieldToolDefinition(outputSchema any, workPoolItems []WorkPoolYieldIte
 					return sdk.ToolResult{Content: fmt.Sprintf("key %d already submitted.", key), IsError: true}, nil
 				}
 				dataVal, hasData := args["data"]
-				errStr, _ := args["error"].(string)
-				errStr = strings.TrimSpace(errStr)
-				if hasData && dataVal != nil && errStr != "" && placeholderYieldErrors[strings.ToLower(errStr)] {
-					errStr = ""
+				if dataVal == nil {
+					hasData = false
 				}
-				if hasData && dataVal != nil && errStr != "" {
-					return sdk.ToolResult{Content: "Cannot submit both `data` and `error` for the same key.", IsError: true}, nil
+				errStr, errTypeErr := parseYieldErrorArg(args["error"], hasData)
+				if errTypeErr != "" {
+					return sdk.ToolResult{Content: errTypeErr, IsError: true}, nil
 				}
-				if (!hasData || dataVal == nil) && errStr == "" {
-					return sdk.ToolResult{Content: "Submit either `{ key, data }` or `{ key, error }`.", IsError: true}, nil
+				if hasData && errStr != "" {
+					return sdk.ToolResult{
+						Content: renderDataErrorConflictMessage(errStr, nil, matched.Index, true),
+						IsError: true,
+					}, nil
+				}
+				if !hasData && errStr == "" {
+					return sdk.ToolResult{Content: "workpool yield requires exactly one of data or error", IsError: true}, nil
 				}
 				submittedKeys[key] = true
+				emptyResultFailures = 0
 				var remaining []string
 				for _, it := range workPoolItems {
 					if !submittedKeys[it.Index] {
@@ -1029,7 +3370,7 @@ func BuildYieldToolDefinition(outputSchema any, workPoolItems []WorkPoolYieldIte
 				complete := len(remaining) == 0
 				item := YieldItem{
 					Data:     dataVal,
-					HasData:  hasData && dataVal != nil,
+					HasData:  hasData,
 					Status:   "success",
 					Error:    errStr,
 					Type:     []string{matched.ID},
@@ -1042,11 +3383,9 @@ func BuildYieldToolDefinition(outputSchema any, workPoolItems []WorkPoolYieldIte
 				if onYield != nil {
 					onYield(item, complete)
 				}
-				msg := fmt.Sprintf("Recorded item %d (%s).", key, matched.ID)
+				msg := fmt.Sprintf("Item %d submitted. Remaining item(s): %s.", key, strings.Join(remaining, ", "))
 				if complete {
-					msg += " All items complete."
-				} else {
-					msg += " Remaining keys: " + strings.Join(remaining, ", ")
+					msg = fmt.Sprintf("Item %d submitted. All workpool items are complete; ending this turn.", key)
 				}
 				return sdk.ToolResult{
 					Content: msg,
@@ -1060,78 +3399,267 @@ func BuildYieldToolDefinition(outputSchema any, workPoolItems []WorkPoolYieldIte
 				}, nil
 			}
 
-			// Normal subagent yield.
+			// Normal subagent / structured yield.
 			dataVal, hasData := args["data"]
-			errStr, _ := args["error"].(string)
-			errStr = strings.TrimSpace(errStr)
-			if hasData && dataVal != nil && errStr != "" && placeholderYieldErrors[strings.ToLower(errStr)] {
-				errStr = ""
+			if dataVal == nil {
+				hasData = false
 			}
-			if hasData && dataVal != nil && errStr != "" {
+			errStr, errTypeErr := parseYieldErrorArg(args["error"], hasData)
+			if errTypeErr != "" {
+				return sdk.ToolResult{Content: errTypeErr, IsError: true}, nil
+			}
+			typeVal, labels, isIncremental, typeErr := parseYieldTypeArg(args["type"])
+			if typeErr != "" {
+				return sdk.ToolResult{Content: typeErr, IsError: true}, nil
+			}
+			// `["result"]` means the finalize marker unless the schema has a `result` field.
+			if isIncremental && len(labels) == 1 && labels[0] == "result" &&
+				(valRes.validator == nil || !slices.Contains(valRes.validator.knownSectionLabels, "result")) {
+				isIncremental = false
+				labels = nil
+				typeVal = "result"
+			}
+
+			if errStr != "" && hasData {
 				return sdk.ToolResult{
-					Content: `Submit success as {"data":<your output>} or failure as {"error":"message"}, never both.`,
+					Content: renderDataErrorConflictMessage(errStr, typeVal, 0, false),
 					IsError: true,
 				}, nil
 			}
-			rawType := args["type"]
-			labels, isIncremental := isIncrementalYieldType(rawType)
-			var typeVal any
-			if isIncremental {
-				typeVal = labels
-			} else if s, ok := rawType.(string); ok && strings.TrimSpace(s) != "" {
-				typeVal = strings.TrimSpace(s)
+
+			finalizesSections := errStr == "" && !hasData && typeVal != nil && !isIncremental && hasSections
+			if errStr == "" && !hasData && !finalizesSections {
+				if emptyResultFailures >= maxEmptyResultRetries {
+					attemptCount := emptyResultFailures + 1
+					emptyResultFailures = 0
+					abortErr := fmt.Sprintf(
+						"yield result stayed empty after %d consecutive attempt(s); aborting child instead of retrying forever. Submit success as {\"data\":<your output>} or failure as {\"error\":\"message\"}.",
+						attemptCount,
+					)
+					item := YieldItem{Data: nil, HasData: false, Status: "aborted", Error: abortErr, Type: typeVal}
+					if onYield != nil {
+						onYield(item, true)
+					}
+					return sdk.ToolResult{
+						Content: "Task aborted: " + abortErr,
+						Details: map[string]any{
+							"data":   nil,
+							"status": "aborted",
+							"error":  abortErr,
+							"type":   typeVal,
+						},
+					}, nil
+				}
+				emptyResultFailures++
+				remaining := maxEmptyResultRetries - emptyResultFailures
+				var reason string
+				if isIncremental {
+					reason = fmt.Sprintf("Section %s carries no `data`.", formatYieldLabels(labels))
+				} else if typeVal != nil {
+					reason = "A data-less `type` only finalizes sections submitted since the last complete result (if any), and there are none. Send the result in `data`."
+				} else {
+					reason = "yield must contain either `data` or `error`."
+				}
+				return sdk.ToolResult{
+					Content: fmt.Sprintf(
+						"%s Submit success as {\"data\":<your output>} or failure as {\"error\":\"message\"}. Empty result retries remaining before abort: %d.",
+						reason, remaining,
+					),
+					IsError: true,
+				}, nil
 			}
 
 			if errStr != "" {
+				emptyResultFailures = 0
 				item := YieldItem{Status: "aborted", Error: errStr, Type: typeVal}
 				if onYield != nil {
 					onYield(item, true)
 				}
 				return sdk.ToolResult{
-					Content: "Aborted result recorded.",
+					Content: "Task aborted: " + errStr,
 					Details: map[string]any{"status": "aborted", "error": errStr, "type": typeVal},
 				}, nil
 			}
 
-			if isIncremental {
-				if !hasData {
-					return sdk.ToolResult{Content: "Incremental yield requires `data`.", IsError: true}, nil
+			if isIncremental && valRes.validator != nil && valRes.validator.rejectUnknownSections {
+				var unknown []string
+				for _, l := range labels {
+					if !valRes.validator.isKnownSection(l) {
+						unknown = append(unknown, l)
+					}
 				}
+				if len(unknown) > 0 {
+					validLabels := "none"
+					if len(valRes.validator.knownSectionLabels) > 0 {
+						validLabels = formatYieldLabels(valRes.validator.knownSectionLabels)
+					}
+					return sdk.ToolResult{
+						Content: fmt.Sprintf(
+							"Section %s uses unknown incremental yield label(s): %s. Resubmit with one of the schema's labels: %s.",
+							formatYieldLabels(labels), formatYieldLabels(unknown), validLabels,
+						),
+						IsError: true,
+					}, nil
+				}
+			}
+
+			normalizeVal := func(val any) any {
+				if !strictCompatible || valRes.validator == nil {
+					return val
+				}
+				if isIncremental && len(labels) == 1 {
+					return valRes.validator.normalizeSection(labels[0], val)
+				}
+				if !isIncremental {
+					return valRes.validator.normalize(val)
+				}
+				return val
+			}
+			if hasData {
+				dataVal = normalizeVal(dataVal)
+			}
+
+			overridden := false
+			schemaFailureCount := 0
+			if !finalizesSections && validateInTool {
+				validateVal := func(val any) ([]validationIssue, bool) {
+					if isIncremental {
+						return valRes.validator.validateSection(labels, val)
+					}
+					return valRes.validator.validate(val), true
+				}
+				issues, ran := validateVal(dataVal)
+				jsonStringHint := ""
+				var jsonParseErr error
+				if ran && len(issues) > 0 {
+					if s, ok := dataVal.(string); ok {
+						var decoded any
+						if err := json.Unmarshal([]byte(s), &decoded); err != nil {
+							jsonParseErr = err
+						} else if decoded != nil {
+							normDecoded := normalizeVal(decoded)
+							reIssues, reRan := validateVal(normDecoded)
+							if !reRan || len(reIssues) == 0 {
+								dataVal = normDecoded
+								issues = nil
+							} else {
+								hasRootTypeIssue := false
+								for _, iss := range issues {
+									if len(iss.Path) == 0 && iss.Keyword == "type" {
+										hasRootTypeIssue = true
+										break
+									}
+								}
+								if hasRootTypeIssue {
+									issues = reIssues
+									jsonStringHint = " Send `data` as the decoded value, not a JSON string."
+								}
+							}
+						}
+					}
+				}
+				if ran && len(issues) > 0 {
+					if schemaValidationFailures < maxSchemaRetries {
+						schemaValidationFailures++
+						remaining := maxSchemaRetries - schemaValidationFailures
+						retryHint := renderYieldSchemaRetryHint(remaining, strictMode)
+						scope := "Output"
+						if isIncremental {
+							scope = "Section " + formatYieldLabels(labels)
+						}
+						elementsHint := ""
+						if isIncremental {
+							if arr, ok := dataVal.([]any); ok && len(arr) > 0 {
+								allElemValid := true
+								for _, elem := range arr {
+									ei, eRan := validateVal(elem)
+									if eRan && len(ei) > 0 {
+										allElemValid = false
+										break
+									}
+								}
+								if allElemValid {
+									elementsHint = " Send one element per call."
+								}
+							}
+						}
+						if jsonParseErr != nil {
+							if s, ok := dataVal.(string); ok {
+								for _, iss := range issues {
+									if len(iss.Path) == 0 && iss.Keyword == "type" &&
+										(slices.Contains(iss.ExpectedTypes, "object") || slices.Contains(iss.ExpectedTypes, "array")) {
+										var exp []string
+										if !iss.FromUnionBranch {
+											exp = iss.ExpectedTypes
+										}
+										jsonStringHint = renderMalformedJSONHint(s, jsonParseErr, exp)
+										break
+									}
+								}
+							}
+						}
+						return sdk.ToolResult{
+							Content: fmt.Sprintf(
+								"%s does not match schema: %s.%s%s%s",
+								scope, formatAllValidationIssues(issues), jsonStringHint, elementsHint, retryHint,
+							),
+							IsError: true,
+						}, nil
+					}
+					schemaFailureCount = schemaValidationFailures + 1
+					overridden = true
+				}
+			}
+
+			emptyResultFailures = 0
+			if hasData {
+				schemaValidationFailures = 0
+			}
+			if isIncremental {
 				hasSections = true
-				item := YieldItem{Data: dataVal, HasData: true, Status: "success", Type: labels}
+				item := YieldItem{Data: dataVal, HasData: true, Status: "success", Type: labels, SchemaOverridden: overridden}
 				if onYield != nil {
 					onYield(item, false)
 				}
-				return sdk.ToolResult{
-					Content: fmt.Sprintf("Section [%s] recorded.", strings.Join(labels, ", ")),
-					Details: map[string]any{"data": dataVal, "status": "success", "type": labels},
-				}, nil
-			}
-
-			if !hasData {
-				if typeVal != nil && hasSections {
-					item := YieldItem{Status: "success", Type: typeVal}
-					if onYield != nil {
-						onYield(item, true)
-					}
-					return sdk.ToolResult{
-						Content: "Result finalized.",
-						Details: map[string]any{"status": "success", "type": typeVal},
-					}, nil
+				details := map[string]any{"data": dataVal, "status": "success", "type": labels}
+				msg := fmt.Sprintf("Section [%s] recorded.", strings.Join(labels, ", "))
+				if overridden {
+					details["schemaOverridden"] = true
+					forced := opts.GetForcedFinal != nil && opts.GetForcedFinal()
+					msg = renderYieldSchemaOverriddenReply(strictMode, schemaFailureCount, !forced)
 				}
 				return sdk.ToolResult{
-					Content: `Submit success as {"data":<your output>} or failure as {"error":"message"}.`,
-					IsError: true,
+					Content: msg,
+					Details: details,
 				}, nil
 			}
 
-			item := YieldItem{Data: dataVal, HasData: true, Status: "success", Type: typeVal}
+			if finalizesSections {
+				item := YieldItem{Status: "success", Type: typeVal}
+				if onYield != nil {
+					onYield(item, true)
+				}
+				return sdk.ToolResult{
+					Content: "Result finalized.",
+					Details: map[string]any{"status": "success", "type": typeVal},
+				}, nil
+			}
+
+			// A complete result supersedes prior incremental sections (#22458).
+			hasSections = false
+			item := YieldItem{Data: dataVal, HasData: true, Status: "success", Type: typeVal, SchemaOverridden: overridden}
 			if onYield != nil {
 				onYield(item, true)
 			}
+			details := map[string]any{"data": dataVal, "status": "success", "type": typeVal}
+			msg := "Result submitted."
+			if overridden {
+				details["schemaOverridden"] = true
+				msg = renderYieldSchemaOverriddenReply(strictMode, schemaFailureCount, false)
+			}
 			return sdk.ToolResult{
-				Content: "Result submitted.",
-				Details: map[string]any{"data": dataVal, "status": "success", "type": typeVal},
+				Content: msg,
+				Details: details,
 			}, nil
 		},
 	}
@@ -1147,6 +3675,26 @@ type FinalizeSubprocessOutputResult struct {
 	AbortedViaYield  bool
 	HasYield         bool
 	StructuredOutput *StructuredSubagentOutput
+}
+
+func buildSchemaViolationOutcome(message string, missing []string, data any) (rawOutput string, stderr string, exitCode int) {
+	headline := "schema_violation: " + message
+	if len(missing) > 0 {
+		headline = "schema_violation: missing required fields: " + strings.Join(missing, ", ")
+	}
+	payload := map[string]any{
+		"error":           "schema_violation",
+		"message":         message,
+		"missingRequired": missing,
+		"data":            data,
+	}
+	b, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		rawOutput = fmt.Sprintf(`{"error":"schema_violation","message":%q}`, headline)
+	} else {
+		rawOutput = string(b)
+	}
+	return rawOutput, headline, 1
 }
 
 // FinalizeSubprocessOutput resolves yield payloads or final assistant prose into the
@@ -1182,6 +3730,7 @@ func FinalizeSubprocessOutput(
 		Stderr:    stderr,
 		HasYield:  hasYield,
 	}
+	valRes := buildYieldOutputValidator(outputSchema)
 
 	if hasYield {
 		last := yieldItems[len(yieldItems)-1]
@@ -1213,49 +3762,80 @@ func FinalizeSubprocessOutput(
 					Error:  SubagentWarningNullYield,
 				}
 				if schemaMode == "strict" {
-					res.ExitCode = 1
-					res.Stderr = "schema_violation: " + SubagentWarningNullYield
+					var req []string
+					if valRes.validator != nil {
+						req = valRes.validator.requiredFields
+					}
+					res.RawOutput, res.Stderr, res.ExitCode = buildSchemaViolationOutcome(SubagentWarningNullYield, req, nil)
 				}
 			}
 			return res
 		}
 
-		missing, valErr := ValidateOutputAgainstSchema(outputSchema, assembled.Data)
+		submittedData := recoverYieldSubmittedData(assembled.Data, valRes.validator)
+		completeData := submittedData
+		if schemaMode == "strict" && valRes.validator != nil {
+			completeData = valRes.validator.normalize(submittedData)
+		}
+
+		var issues []validationIssue
+		if valRes.validator != nil {
+			issues = valRes.validator.validate(completeData)
+		}
+		var failureMsg string
+		var missing []string
+		if len(issues) > 0 {
+			failureMsg = formatValidationIssueHeadline(issues)
+			if valRes.validator != nil {
+				missing = computeMissingRequired(valRes.validator.requiredFields, completeData)
+			}
+		} else if assembled.SchemaOverridden {
+			failureMsg = SubagentWarningSchemaOverridden
+		} else if valRes.errMsg != "" {
+			failureMsg = "invalid output schema: " + valRes.errMsg
+		}
+
 		if includeStructured {
-			if valErr != "" {
+			switch {
+			case valRes.errMsg != "" || valRes.unconstrained:
+				var errTxt string
+				if valRes.errMsg != "" {
+					errTxt = "invalid output schema: " + valRes.errMsg
+				}
+				res.StructuredOutput = &StructuredSubagentOutput{
+					Source:  schemaSource,
+					Mode:    schemaMode,
+					Status:  "unavailable",
+					Data:    completeData,
+					HasData: true,
+					Error:   errTxt,
+				}
+			case failureMsg != "":
 				res.StructuredOutput = &StructuredSubagentOutput{
 					Source:  schemaSource,
 					Mode:    schemaMode,
 					Status:  "invalid",
-					Data:    assembled.Data,
+					Data:    completeData,
 					HasData: true,
-					Error:   valErr,
+					Error:   failureMsg,
 				}
-			} else {
+			default:
 				res.StructuredOutput = &StructuredSubagentOutput{
 					Source:  schemaSource,
 					Mode:    schemaMode,
 					Status:  "valid",
-					Data:    assembled.Data,
+					Data:    completeData,
 					HasData: true,
 				}
 			}
 		}
-		if valErr != "" && (schemaMode == "strict" || !assembled.SchemaOverridden) {
-			payload := map[string]any{
-				"error":           "schema_violation",
-				"message":         valErr,
-				"missingRequired": missing,
-				"data":            assembled.Data,
-			}
-			b, _ := json.MarshalIndent(payload, "", "  ")
-			res.RawOutput = string(b)
-			res.Stderr = "schema_violation: " + valErr
-			res.ExitCode = 1
+		mustReject := failureMsg != "" && (schemaMode == "strict" || (!assembled.SchemaOverridden && valRes.errMsg == ""))
+		if mustReject {
+			res.RawOutput, res.Stderr, res.ExitCode = buildSchemaViolationOutcome(failureMsg, missing, completeData)
 			return res
 		}
 
-		b, err := json.MarshalIndent(assembled.Data, "", "  ")
+		b, err := json.MarshalIndent(completeData, "", "  ")
 		if err != nil {
 			res.RawOutput = fmt.Sprintf(`{"error":%q}`, "Failed to serialize yield data: "+err.Error())
 		} else {
@@ -1288,25 +3868,44 @@ func FinalizeSubprocessOutput(
 	// Structured run ended without calling yield: try JSON fallback on raw output.
 	allowFallback := res.ExitCode == 0 && !doneAborted && !signalAborted
 	if allowFallback && strings.TrimSpace(res.RawOutput) != "" {
-		var parsed any
-		if err := json.Unmarshal([]byte(strings.TrimSpace(res.RawOutput)), &parsed); err == nil {
-			if m, ok := parsed.(map[string]any); ok {
-				if inner, has := m["data"]; has {
-					parsed = inner
-				}
-			}
-			_, valErr := ValidateOutputAgainstSchema(outputSchema, parsed)
-			if valErr == "" {
+		// Upstream #22397: a string result that already fits a constraining schema is kept as written
+		// (e.g. `"[]"` under a string schema stays a string rather than decoding to an array).
+		if !valRes.unconstrained && valRes.errMsg == "" && valRes.validator != nil {
+			if len(valRes.validator.validate(res.RawOutput)) == 0 {
 				if includeStructured {
 					res.StructuredOutput = &StructuredSubagentOutput{
 						Source:  schemaSource,
 						Mode:    schemaMode,
 						Status:  "valid",
-						Data:    parsed,
+						Data:    res.RawOutput,
 						HasData: true,
 					}
 				}
-				if b, err := json.MarshalIndent(parsed, "", "  "); err == nil {
+				if b, err := json.MarshalIndent(res.RawOutput, "", "  "); err == nil {
+					res.RawOutput = string(b)
+				}
+				return res
+			}
+		}
+		var parsed any
+		if valRes.errMsg == "" && json.Unmarshal([]byte(strings.TrimSpace(res.RawOutput)), &parsed) == nil {
+			if m, ok := parsed.(map[string]any); ok {
+				if inner, has := m["data"]; has {
+					parsed = inner
+				}
+			}
+			candidate := recoverYieldSubmittedData(parsed, valRes.validator)
+			if candidate != nil && (valRes.validator == nil || len(valRes.validator.validate(candidate)) == 0) {
+				if includeStructured {
+					res.StructuredOutput = &StructuredSubagentOutput{
+						Source:  schemaSource,
+						Mode:    schemaMode,
+						Status:  "valid",
+						Data:    candidate,
+						HasData: true,
+					}
+				}
+				if b, err := json.MarshalIndent(candidate, "", "  "); err == nil {
 					res.RawOutput = string(b)
 				}
 				return res
@@ -1315,6 +3914,13 @@ func FinalizeSubprocessOutput(
 	}
 
 	if allowFallback {
+		hasOutputSchema := valRes.normalized != nil && valRes.errMsg == ""
+		if !hasOutputSchema && strings.TrimSpace(res.RawOutput) != "" {
+			res.ExitCode = 0
+			res.Stderr = ""
+			return res
+		}
+		hasRaw := strings.TrimSpace(res.RawOutput) != ""
 		if res.RawOutput != "" {
 			res.RawOutput = SubagentWarningMissingYield + "\n\n" + res.RawOutput
 		} else {
@@ -1327,10 +3933,10 @@ func FinalizeSubprocessOutput(
 				Status: "invalid",
 				Error:  SubagentWarningMissingYield,
 			}
-			if schemaMode == "strict" {
-				res.ExitCode = 1
-				res.Stderr = SubagentWarningMissingYield
-			}
+		}
+		if hasOutputSchema || !hasRaw {
+			res.ExitCode = 1
+			res.Stderr = SubagentWarningMissingYield
 		}
 	}
 	return res

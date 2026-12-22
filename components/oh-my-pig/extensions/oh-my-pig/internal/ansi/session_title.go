@@ -346,10 +346,25 @@ func firstUserPromptFromBranch(ctx sdk.Context) string {
 	return ""
 }
 
+func hasInteractiveUI(ctx sdk.Context) (ok bool) {
+	var zero sdk.Context
+	if ctx == zero {
+		return false
+	}
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	return ctx.HasUI()
+}
+
 // maybeStartAutoTitle launches one background title-generation request for an
-// unnamed top-level session once its first turn runs or finishes.
+// unnamed top-level interactive session once its first turn runs or finishes.
+// Non-interactive/headless sessions (e.g. `-p --mode json`, where HasUI() is
+// false) skip background auto-titling so they never consume extra LLM turns.
 func (s *chromeState) maybeStartAutoTitle(ctx sdk.Context) {
-	if !isTopLevelSession(ctx) || os.Getenv("PI_NO_TITLE") != "" {
+	if !hasInteractiveUI(ctx) || !isTopLevelSession(ctx) || os.Getenv("PI_NO_TITLE") != "" {
 		return
 	}
 	if !settingBool(ctx, "title.enabled", true) {

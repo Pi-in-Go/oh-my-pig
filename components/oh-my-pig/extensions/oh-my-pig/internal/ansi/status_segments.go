@@ -1223,6 +1223,9 @@ func formatModeSegmentFull(syms symbolSet, d StatusLineData, now time.Time) (str
 	if d.ModeVibe {
 		return syms.iconAgents + " Vibe", "accent"
 	}
+	if d.ModePrecise {
+		return strings.TrimSpace(syms.iconPrecise + " Precise"), "accent"
+	}
 	if d.GoalState != nil && (d.GoalState.Enabled || d.GoalState.Paused) {
 		g := d.GoalState
 		status := g.Status
@@ -1326,6 +1329,8 @@ func formatModeSegmentFor(syms symbolSet, raw string) (string, string) {
 		return syms.iconPrewalk + " Prewalk", "accent"
 	case upper == "VIBE":
 		return syms.iconAgents + " Vibe", "accent"
+	case upper == "PRECISE":
+		return strings.TrimSpace(syms.iconPrecise + " Precise"), "accent"
 	case upper == "GOAL (PAUSED)":
 		return syms.iconPause + " Goal", "warning"
 	case upper == "GOAL" || strings.HasPrefix(upper, "GOAL "):

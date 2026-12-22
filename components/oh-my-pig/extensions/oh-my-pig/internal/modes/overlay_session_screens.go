@@ -927,6 +927,12 @@ func (o *agentHubOverlay) HandleInput(data string) (sdk.RemoteComponentResult, e
 		}
 	case "\x1b[A", "k":
 		o.selected = max(0, o.selected-1)
+	case "\x1b[H", "\x1b[1~", "\x1bOH":
+		o.selected = 0
+	case "\x1b[F", "\x1b[4~", "\x1bOF":
+		if len(o.snap.Agents) > 0 {
+			o.selected = len(o.snap.Agents) - 1
+		}
 	}
 	return sdk.RemoteComponentResult{}, nil
 }

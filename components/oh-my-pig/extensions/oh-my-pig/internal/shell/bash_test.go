@@ -2,7 +2,11 @@ package shell
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +17,7 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 )
 
 func newTestTool(t *testing.T, modify func(*Config)) (*BashTool, string) {
@@ -47,15 +52,26 @@ func newTestTool(t *testing.T, modify func(*Config)) (*BashTool, string) {
 }
 
 func TestBashSchemaOmitsDeprecatedCwd(t *testing.T) {
-	s := bashParametersSchema(true)
+	// Default schema (async disabled, matching v19.5.1) omits both cwd and async.
+	s := bashParametersSchema(true, false)
 	props := s["properties"].(map[string]any)
 	if _, exists := props["cwd"]; exists {
 		t.Fatalf("bash schema must omit deprecated cwd property (removed in omp 19.4.7)")
 	}
-	for _, want := range []string{"command", "timeout", "pty", "async", "notify", "name", "ready"} {
+	if _, exists := props["async"]; exists {
+		t.Fatalf("bash schema must omit async by default (v19.5.1 parity)")
+	}
+	for _, want := range []string{"command", "timeout", "pty", "notify", "name", "ready"} {
 		if _, ok := props[want]; !ok {
 			t.Fatalf("bash schema missing expected property %q", want)
 		}
+	}
+
+	// When async is enabled, schema includes async.
+	enabled := bashParametersSchema(true, true)
+	enabledProps := enabled["properties"].(map[string]any)
+	if _, ok := enabledProps["async"]; !ok {
+		t.Fatalf("bash schema with async enabled missing expected property \"async\"")
 	}
 }
 
@@ -950,5 +966,255 @@ func TestBashInterceptor(t *testing.T) {
 	_, err := runTool(t, tool, map[string]any{"command": orig})
 	if err == nil || !strings.Contains(err.Error(), "Use read instead.\n\nOriginal command: "+orig) {
 		t.Fatalf("expected interception error with original command, got %v", err)
+	}
+}
+
+func TestBashAsyncSchemaConditionalAndRuntimeToggle(t *testing.T) {
+	// Default tool definition omits `async` from advertised schema (v19.5.1 parity).
+	tool, dir := newTestTool(t, nil)
+	defaultProps := tool.Definition().Parameters["properties"].(map[string]any)
+	if _, hasAsync := defaultProps["async"]; hasAsync {
+		t.Fatalf("expected default Definition() schema to omit async, got %+v", defaultProps)
+	}
+	// Disabled AsyncEnabled rejects async: true at execution time.
+	disabledTool, dir2 := newTestTool(t, func(cfg *Config) { cfg.AsyncEnabled = false })
+	if _, err := runTool(t, disabledTool, map[string]any{
+		"command": "echo hi",
+		"cwd":     dir2,
+		"async":   true,
+	}); err == nil || !strings.Contains(err.Error(), "Async bash execution is disabled") {
+		t.Fatalf("expected async disabled error, got %v", err)
+	}
+
+	prevSetting := Setting
+	t.Cleanup(func() { Setting = prevSetting })
+
+	var asyncSetting any
+	Setting = func(_ sdk.Context, key string) any {
+		if key == "async.enabled" {
+			return asyncSetting
+		}
+		return nil
+	}
+
+	runSession := func(t *testing.T, sid string, initialAsync any) (regHasAsync, postStartHasAsync bool) {
+		t.Helper()
+		asyncSetting = initialAsync
+
+		e := sdk.New("test-bash-async-schema")
+		Register(e)
+		t.Cleanup(func() { lifecycle.End(sid) })
+
+		hostSide, extSide := net.Pipe()
+		runDone := make(chan error, 1)
+		go func() { runDone <- e.RunWithConn(extSide) }()
+		t.Cleanup(func() {
+			_ = hostSide.Close()
+			select {
+			case <-runDone:
+			case <-time.After(3 * time.Second):
+			}
+		})
+
+		readFrame := func() map[string]any {
+			t.Helper()
+			var hdr [4]byte
+			if _, err := io.ReadFull(hostSide, hdr[:]); err != nil {
+				t.Fatalf("read header: %v", err)
+			}
+			buf := make([]byte, binary.BigEndian.Uint32(hdr[:]))
+			if _, err := io.ReadFull(hostSide, buf); err != nil {
+				t.Fatalf("read frame: %v", err)
+			}
+			var out map[string]any
+			if err := json.Unmarshal(buf, &out); err != nil {
+				t.Fatalf("unmarshal frame: %v", err)
+			}
+			return out
+		}
+		var writeMu sync.Mutex
+		writeFrame := func(v any) {
+			t.Helper()
+			data, _ := json.Marshal(v)
+			var hdr [4]byte
+			binary.BigEndian.PutUint32(hdr[:], uint32(len(data)))
+			writeMu.Lock()
+			_, _ = hostSide.Write(hdr[:])
+			_, _ = hostSide.Write(data)
+			writeMu.Unlock()
+		}
+
+		var mu sync.Mutex
+		var bashParams map[string]any
+		handlers := map[string][]int{}
+
+		for {
+			f := readFrame()
+			if f["type"] == "call" {
+				writeFrame(map[string]any{
+					"type":        "call_result",
+					"id":          f["id"],
+					"call_result": map[string]any{"result": map[string]any{}},
+				})
+				continue
+			}
+			if f["type"] == "register" {
+				reg := f["register"].(map[string]any)
+				for _, rawTool := range reg["tools"].([]any) {
+					tm := rawTool.(map[string]any)
+					if tm["name"] == "bash" {
+						bashParams = tm["parameters"].(map[string]any)
+					}
+				}
+				for _, rawH := range reg["handlers"].([]any) {
+					hm := rawH.(map[string]any)
+					ev := hm["event"].(string)
+					handlers[ev] = append(handlers[ev], int(hm["handler_id"].(float64)))
+				}
+				break
+			}
+		}
+		hasAsyncProp := func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			props, _ := bashParams["properties"].(map[string]any)
+			_, ok := props["async"]
+			return ok
+		}
+		regHasAsync = hasAsyncProp()
+
+		writeFrame(map[string]any{
+			"type": "ready",
+			"ready": map[string]any{
+				"session_name": sid,
+				"cwd":          dir,
+				"mode":         "tui",
+				"width":        80,
+				"height":       24,
+				"state":        map[string]any{"hasUI": true},
+			},
+		})
+
+		pending := map[string]chan map[string]any{}
+		var pendMu sync.Mutex
+		go func() {
+			for {
+				var hdr [4]byte
+				if _, err := io.ReadFull(hostSide, hdr[:]); err != nil {
+					return
+				}
+				buf := make([]byte, binary.BigEndian.Uint32(hdr[:]))
+				if _, err := io.ReadFull(hostSide, buf); err != nil {
+					return
+				}
+				var f map[string]any
+				if err := json.Unmarshal(buf, &f); err != nil {
+					return
+				}
+				switch f["type"] {
+				case "call":
+					call := f["call"].(map[string]any)
+					method, _ := call["method"].(string)
+					args, _ := call["args"].(map[string]any)
+					var res any = map[string]any{}
+					switch method {
+					case "sessionRead":
+						if m, _ := args["method"].(string); m == "getSessionId" {
+							res = sid
+						}
+					case "getSessionID", "session_get_id", "get_session_id":
+						res = map[string]any{"sessionId": sid, "session_id": sid}
+					case "registerTool", "register_tool":
+						toolMap := args
+						if nested, ok := args["tool"].(map[string]any); ok {
+							toolMap = nested
+						}
+						if toolMap["name"] == "bash" {
+							mu.Lock()
+							bashParams, _ = toolMap["parameters"].(map[string]any)
+							mu.Unlock()
+						}
+					}
+					go writeFrame(map[string]any{
+						"type": "call_result",
+						"id":   f["id"],
+						"call_result": map[string]any{
+							"result": res,
+						},
+					})
+				case "response":
+					id, _ := f["id"].(string)
+					pendMu.Lock()
+					ch := pending[id]
+					delete(pending, id)
+					pendMu.Unlock()
+					if ch != nil {
+						ch <- f
+					}
+				}
+			}
+		}()
+
+		for i, hid := range handlers["session_start"] {
+			id := fmt.Sprintf("ev-ss-%d-%d", i, time.Now().UnixNano())
+			ch := make(chan map[string]any, 1)
+			pendMu.Lock()
+			pending[id] = ch
+			pendMu.Unlock()
+			writeFrame(map[string]any{
+				"type": "request",
+				"id":   id,
+				"request": map[string]any{
+					"method":     "event",
+					"event":      "session_start",
+					"handler_id": hid,
+					"args":       map[string]any{},
+				},
+			})
+			select {
+			case resp := <-ch:
+				if r, ok := resp["response"].(map[string]any); ok && r["error"] != nil {
+					t.Fatalf("session_start (handler %d) returned error: %v", hid, r["error"])
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("timed out waiting for session_start (handler %d)", hid)
+			}
+		}
+		return regHasAsync, hasAsyncProp()
+	}
+
+	// Default / false: registration-time and session_start schemas omit `async`.
+	regOff, startOff := runSession(t, "sess-async-schema-off", nil)
+	if regOff || startOff {
+		t.Fatalf("expected async omitted by default, got reg=%v session_start=%v", regOff, startOff)
+	}
+
+	// Even when async.enabled=true in settings (needed by task), omp 19.5.1 omits async from bash schema.
+	regOn, startOn := runSession(t, "sess-async-schema-on", true)
+	if regOn || startOn {
+		t.Fatalf("expected omp 19.5.1 bash schema to omit async even when async.enabled=true, got reg=%v session_start=%v", regOn, startOn)
+	}
+}
+
+func TestBashRejectsRgGrepRecursion(t *testing.T) {
+	tool, dir := newTestTool(t, nil)
+	for _, cmd := range []string{
+		"rg -rn needle .",
+		"rg -nr needle src",
+		"cd " + singleQuotePosix(dir) + " && rg -ril needle .",
+	} {
+		_, err := runTool(t, tool, map[string]any{"command": cmd, "cwd": dir})
+		if err == nil || !strings.Contains(err.Error(), "-r is --replace") {
+			t.Fatalf("command %q expected rg -r/--replace refusal, got %v", cmd, err)
+		}
+	}
+	for _, cmd := range []string{
+		"echo 'rg -rn needle'",
+		"# rg -rn needle\ntrue",
+		"true -- -rn",
+	} {
+		if _, err := runTool(t, tool, map[string]any{"command": cmd, "cwd": dir}); err != nil {
+			t.Fatalf("command %q unexpected error: %v", cmd, err)
+		}
 	}
 }

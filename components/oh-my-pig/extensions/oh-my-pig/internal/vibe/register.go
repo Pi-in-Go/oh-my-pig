@@ -471,6 +471,9 @@ func (c *controller) handleVibeCommand(ctx sdk.Context, args string) error {
 		case modes.ModeGoal, modes.ModeGoalPaused:
 			ctx.Notify("Exit goal mode first.", "warning")
 			return nil
+		case modes.ModePrecise:
+			ctx.Notify("Exit precise mode first.", "warning")
+			return nil
 		}
 	}
 

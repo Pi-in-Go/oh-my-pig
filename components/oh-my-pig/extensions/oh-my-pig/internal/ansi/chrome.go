@@ -833,6 +833,7 @@ type StatusLineData struct {
 	ModeLabel   string
 	ModePrewalk bool
 	ModeVibe    bool
+	ModePrecise bool
 	GoalState   *StatusGoal
 	LoopState   *StatusLoop
 

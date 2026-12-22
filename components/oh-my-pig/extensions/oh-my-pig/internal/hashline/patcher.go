@@ -521,23 +521,82 @@ func tagOriginPathsExcluding(store *Store, canonical, tag string) []string {
 func mismatchForSection(section *PatchSection, canonical, normalized, expected string, store *Store) *EditError {
 	actual := FileHash(normalized)
 	fileLines := strings.Split(normalized, "\n")
-	anchorLines, _ := section.CollectAnchorLines()
-	recordReplyProvenance(store, canonical, normalized, func() []uint32 {
-		return AnchoredContextLines(anchorLines, len(fileLines))
-	})
-	recognized := false
+	authoredAnchors, _ := section.CollectAnchorLines()
+
+	var previous *Snapshot
+	if store != nil && expected != "" {
+		if snap, ok := store.ByHash(canonical, expected); ok {
+			previous = &snap
+		}
+	}
+
+	var anchorLines []uint32
+	var movedAnchors [][2]uint32
+	var changedAnchors [][2]uint32
+	var removedAnchors [][2]uint32
+	withheld := make(map[uint32]struct{})
+
+	if previous != nil {
+		relocated := RelocateLines(previous.Text, normalized, authoredAnchors)
+		for i, oldLine := range authoredAnchors {
+			rel := relocated[i]
+			switch rel.Kind {
+			case RelocationExact:
+				anchorLines = append(anchorLines, rel.Line)
+				if rel.Line != oldLine {
+					movedAnchors = append(movedAnchors, [2]uint32{oldLine, rel.Line})
+					withheld[oldLine] = struct{}{}
+				}
+			case RelocationChanged:
+				changedAnchors = append(changedAnchors, [2]uint32{oldLine, rel.Line})
+				if rel.Line != oldLine {
+					withheld[oldLine] = struct{}{}
+				}
+			case RelocationRemoved:
+				removedAnchors = append(removedAnchors, [2]uint32{oldLine, rel.Line})
+				withheld[oldLine] = struct{}{}
+			}
+		}
+		slices.Sort(anchorLines)
+		anchorLines = slices.Compact(anchorLines)
+		for _, ln := range anchorLines {
+			delete(withheld, ln)
+		}
+	} else {
+		anchorLines = authoredAnchors
+	}
+
 	var origins []string
 	if store != nil && expected != "" {
-		recognized = store.HasHashForPath(canonical, expected)
 		origins = tagOriginPathsExcluding(store, canonical, expected)
 	}
+	recognized := previous != nil || (store != nil && expected != "" && store.HasHashForPath(canonical, expected))
+
+	recordReplyProvenance(store, canonical, normalized, func() []uint32 {
+		ctxLines := MismatchContextLines(anchorLines, changedAnchors, removedAnchors, len(fileLines))
+		if len(withheld) == 0 {
+			return ctxLines
+		}
+		filtered := make([]uint32, 0, len(ctxLines))
+		for _, ln := range ctxLines {
+			if _, drop := withheld[ln]; !drop {
+				filtered = append(filtered, ln)
+			}
+		}
+		return filtered
+	})
+
 	return MismatchError(MismatchDetails{
 		Path:             section.Path,
 		ExpectedFileHash: expected,
 		ActualFileHash:   actual,
 		FileLines:        fileLines,
 		AnchorLines:      anchorLines,
+		MovedAnchors:     movedAnchors,
+		ChangedAnchors:   changedAnchors,
+		RemovedAnchors:   removedAnchors,
 		HashRecognized:   recognized,
+		AnchorsRelocated: previous != nil,
 		TagOriginPaths:   origins,
 	})
 }

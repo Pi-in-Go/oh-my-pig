@@ -375,9 +375,15 @@ func RenderHandoffPrompt(additionalFocus string) string {
 	})
 }
 
+func newRewindOverlay(theme sdk.UITheme, items []pickerItemSpec) *selectSheetOverlay {
+	return newSelectSheetOverlay(theme, "Rewind to message", items, len(items)-1, 72, 10, "⏎ rewind · ↑/↓ select · ⎋ cancel", true)
+}
+
 // handleBranchCommand implements `/branch` and alias `/rewind` (rewind to a
-// previous user message via PiG's Select + NavigateTree).
-// upstream: packages/coding-agent/src/slash-commands/builtin-session.ts:633-641
+// previous user message via PiG's inline sheet + NavigateTree, opening at the
+// bottom with the latest item selected).
+// upstream: packages/coding-agent/src/slash-commands/builtin-session.ts:782-787
+// upstream: packages/coding-agent/src/ui/overlays/pickers/rewind-selector.tsx:446
 func (m *manager) handleBranchCommand(ctx sdk.Context, _ string) error {
 	branch, err := ctx.GetBranch()
 	if err != nil {
@@ -413,21 +419,26 @@ func (m *manager) handleBranchCommand(ctx sdk.Context, _ string) error {
 		notifyWarn(ctx, "Rewind selector requires an interactive UI.")
 		return nil
 	}
-	options := make([]string, len(points))
-	for i := range points {
-		idx := len(points) - 1 - i
-		options[i] = fmt.Sprintf("%d. %s", idx+1, points[idx].preview)
+	items := make([]pickerItemSpec, len(points))
+	for i, pt := range points {
+		items[i] = pickerItemSpec{
+			id:    pt.id,
+			label: fmt.Sprintf("%d. %s", i+1, pt.preview),
+		}
 	}
-	pickedVal, ok, err := ctx.Select("Rewind to message", options)
-	if err != nil || !ok {
+	ov := newRewindOverlay(ctx.UITheme(), items)
+	pickedVal, err := showInlineSheet(ctx, "Rewind to message", ov)
+	if err != nil {
 		return err
 	}
 	picked, _ := pickedVal.(string)
-	for i, opt := range options {
-		if opt != picked {
+	if picked == "" {
+		return nil
+	}
+	for _, pt := range points {
+		if pt.id != picked {
 			continue
 		}
-		pt := points[len(points)-1-i]
 		target := pt.parent
 		if target == "" {
 			target = pt.id

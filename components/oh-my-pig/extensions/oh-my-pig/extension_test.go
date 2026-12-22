@@ -1069,11 +1069,11 @@ func TestExtensionRealSettingsOverridesAndBashPatternAuthority(t *testing.T) {
 		t.Errorf("expected eval.py=false refusal, got err=%v raw=%s", pyErr, string(pyRaw))
 	}
 
-	// async.enabled=false stops `bash {async: true}`. Use an operator-allowed
+	// async.enabled=false stops `bash {notify: ...}` async mode. Use an operator-allowed
 	// command (`npm test`) so the approval hook lets it reach bash's async check.
 	asyncRaw, asyncErr := h.callTool("bash", "ov-bash-async", map[string]any{
 		"command": "npm test",
-		"async":   true,
+		"notify":  "ready",
 	})
 	var asyncMsg string
 	if asyncErr != nil {

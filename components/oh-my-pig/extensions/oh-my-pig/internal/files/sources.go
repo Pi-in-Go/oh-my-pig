@@ -561,15 +561,19 @@ func readZipMember(archiveAbs, memberPath string) ([]byte, error) {
 				return nil, fmt.Errorf("Archive member '%s' is too large to extract in memory (%s > %s limit)",
 					memberPath, formatBytes(int64(f.UncompressedSize64)), formatBytes(MaxArchiveMemberBytes))
 			}
-			rc, err := f.Open()
-			if err != nil {
-				return nil, err
-			}
-			defer rc.Close()
-			return readLimited(rc, memberPath, MaxArchiveMemberBytes)
+			return readZipFileEntry(f, memberPath)
 		}
 	}
 	return nil, fmt.Errorf("Archive file '%s' not found", memberPath)
+}
+
+func readZipFileEntry(f *zip.File, memberPath string) ([]byte, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return readLimited(rc, memberPath, MaxArchiveMemberBytes)
 }
 
 func listTarEntries(archiveAbs string, gzipped bool) ([]archiveEntry, error) {

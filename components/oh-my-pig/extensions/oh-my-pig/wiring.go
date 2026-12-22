@@ -118,6 +118,8 @@ func wireSettings() {
 	modes.ClearForcedToolChoice = providerwire.ClearForcedToolChoice
 	todo.SetForcedToolChoice = providerwire.SetForcedToolChoice
 	todo.ForcedToolChoice = providerwire.ForcedToolChoice
+	agents.SetForcedToolChoice = providerwire.SetForcedToolChoice
+	agents.ClearForcedToolChoice = providerwire.ClearForcedToolChoice
 	modes.SpawnDetachedTask = func(ctx sdk.Context, req modes.DetachedTaskRequest) (modes.DetachedTaskResult, error) {
 		jobID, agentID, err := agents.SpawnDetached(ctx, agents.DetachedSpawnRequest{
 			Name:             req.Name,
@@ -543,6 +545,8 @@ func wireSettings() {
 	lsp.Setting = settings.Any
 	secrets.Setting = settings.Any
 	ompsession.Setting = settings.Any
+	ompsession.ResolveRole = providerwire.ResolveRoleWithThinking
+	ompsession.JudgeTitleDrift = ompsession.ClassifyTitleDrift
 }
 
 func wireToolCommands() {
@@ -567,6 +571,7 @@ func wireToolCommands() {
 func wireLineageAndIntent() {
 	modes.ParentSession = agents.ParentSession
 	modes.VibeActive = vibe.Active
+	modes.PredictNextUserMessage = prediction.RunEphemeralSinglePrediction
 	settings.ParentSession = agents.ParentSession
 	intent.ParentSession = agents.ParentSession
 	prompt.SubagentSession = agents.IsSubagent
@@ -664,6 +669,9 @@ func wireSpillAndURLs() {
 	}
 	prompt.IncludeWorkspaceTree = func(ctx sdk.Context) bool {
 		return settings.Enabled(ctx, "includeWorkspaceTree", false)
+	}
+	prompt.ChildRepoDiscovery = func(ctx sdk.Context) bool {
+		return settings.Enabled(ctx, "git.childRepoDiscovery", true)
 	}
 	urls.SetRulesProvider(func(c urls.Context) []urls.RuleEntry {
 		return prompt.DiscoverRulesForContext(c.SDK, c.Cwd)

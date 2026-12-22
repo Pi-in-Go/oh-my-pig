@@ -1022,3 +1022,109 @@ func TestNotifyFallbackTitlesUseOhMyPig(t *testing.T) {
 		t.Fatalf("NotifyAsk = (%+v, %v), want title %q", gotAsk, okAsk, "oh-my-pig")
 	}
 }
+
+// upstream: packages/tui/test/driver-io/terminal-input.test.ts:806-824
+func TestTSPBlockerAndTernTSPOptOut(t *testing.T) {
+	cases := []struct {
+		name      string
+		env       map[string]string
+		tmuxTSP   bool
+		wantAllow bool
+		wantBlock string
+	}{
+		{name: "empty", env: nil, wantAllow: true},
+		{name: "PI_TUI_NATIVE=0", env: map[string]string{"PI_TUI_NATIVE": "0"}, wantAllow: false, wantBlock: "PI_TUI_NATIVE=0"},
+		{name: "tern with TERN_TSP=0", env: map[string]string{"TERM_PROGRAM": "tern", "TERN_TSP": "0"}, wantAllow: false, wantBlock: "TERN_TSP=0"},
+		{name: "TERN_TSP=0 beats PI_TUI_NATIVE=1", env: map[string]string{"TERN_TSP": "0", "PI_TUI_NATIVE": "1"}, wantAllow: false, wantBlock: "TERN_TSP=0"},
+		{name: "TERN_TSP=1 allowed", env: map[string]string{"TERN_TSP": "1"}, wantAllow: true},
+		{name: "screen STY blocked", env: map[string]string{"STY": "1.pts"}, wantAllow: false},
+		{name: "zellij with PI_TUI_NATIVE=1", env: map[string]string{"ZELLIJ": "0", "PI_TUI_NATIVE": "1"}, wantAllow: true},
+		{name: "devenv reload blocked", env: map[string]string{"DEVENV_RELOAD_FILE": "/tmp/r"}, wantAllow: false},
+		{name: "tern pane ignores inherited screen TERM", env: map[string]string{"TERM_PROGRAM": "tern", "TERM": "screen-256color"}, wantAllow: true},
+		{name: "tern pane blocked by HERDR_ENV", env: map[string]string{"TERM_PROGRAM": "tern", "HERDR_ENV": "1"}, wantAllow: false},
+		{name: "tmux without @tern-tsp", env: map[string]string{"TMUX": "/tmp/tmux-1000/default,1,0", "PI_TUI_NATIVE": "1"}, tmuxTSP: false, wantAllow: false},
+		{name: "tmux with @tern-tsp", env: map[string]string{"TMUX": "/tmp/tmux-1000/default,1,0"}, tmuxTSP: true, wantAllow: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := mapEnv(tc.env)
+			blocker := TSPBlocker(env, func() bool { return tc.tmuxTSP })
+			if gotAllow := blocker == ""; gotAllow != tc.wantAllow {
+				t.Fatalf("TSPBlocker = %q (allow=%v), want allow=%v", blocker, gotAllow, tc.wantAllow)
+			}
+			if tc.wantBlock != "" && blocker != tc.wantBlock {
+				t.Fatalf("TSPBlocker = %q, want %q", blocker, tc.wantBlock)
+			}
+		})
+	}
+}
+
+func TestTitleControllerTernTSPOptOut(t *testing.T) {
+	// With TERM_PROGRAM=tern and TERN_TSP=0 (even with PI_TUI_NATIVE=1),
+	// TitleController falls back to classic `π > / ⠋ / !` titles and runs spinner.
+	var mu sync.Mutex
+	var titles []string
+	ext := sdk.New("title-tern-tsp-optout")
+	tc := NewTitleController(mapEnv(map[string]string{
+		"TERM_PROGRAM":  "tern",
+		"TERN_TSP":      "0",
+		"PI_TUI_NATIVE": "1",
+	}))
+	tc.goos = "darwin"
+	tc.SetSpinnerInterval(10 * time.Millisecond)
+
+	var captured sdk.Context
+	ext.OnSessionStart(func(ctx sdk.Context, _ map[string]any) (any, error) {
+		captured = ctx
+		tc.Init(ctx)
+		tc.SetSession(ctx, "fix-bug", "/tmp/myproj")
+		return nil, nil
+	})
+
+	h := startHost(t, ext, hostOptions{
+		Mode: "tui",
+		Cwd:  "/tmp/myproj",
+		OnCall: func(method string, args map[string]any) (any, string) {
+			if method == "ui.setTitle" {
+				if title, ok := args["title"].(string); ok {
+					mu.Lock()
+					titles = append(titles, title)
+					mu.Unlock()
+				}
+			}
+			return map[string]any{"ok": true}, ""
+		},
+	})
+	defer tc.Dispose()
+
+	h.emitEvent(sdk.EventSessionStart, map[string]any{})
+
+	if got := tc.CurrentTitle(); got != "π > fix-bug" {
+		t.Fatalf("idle title with TERN_TSP=0 = %q, want %q", got, "π > fix-bug")
+	}
+	tc.SetState(captured, TitleWorking)
+	if !tc.SpinnerRunning() {
+		t.Fatalf("expected classic spinner to run when TERN_TSP=0")
+	}
+	tc.Dispose()
+	mu.Lock()
+	sawClassic := len(titles) > 0
+	mu.Unlock()
+	if !sawClassic {
+		t.Fatalf("expected ui.setTitle calls when TERN_TSP=0")
+	}
+
+	// Sanity check: without TERN_TSP=0, TERM_PROGRAM=tern emits native title without spinner.
+	tcNative := NewTitleController(mapEnv(map[string]string{"TERM_PROGRAM": "tern", "TERN_TSP": "1"}))
+	tcNative.Init(captured)
+	tcNative.SetSession(captured, "fix-bug", "/tmp/myproj")
+	if got := tcNative.CurrentTitle(); got != "fix-bug" {
+		t.Fatalf("native title with TERN_TSP=1 = %q, want %q", got, "fix-bug")
+	}
+	tcNative.SetState(captured, TitleWorking)
+	if tcNative.SpinnerRunning() {
+		t.Fatalf("native Tern title should not start spinner when TERN_TSP=1")
+	}
+	tcNative.Dispose()
+}

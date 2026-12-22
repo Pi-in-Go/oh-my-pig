@@ -98,6 +98,7 @@ type symbolSet struct {
 	iconPlan          string
 	iconPrewalk       string
 	iconGoal          string
+	iconPrecise       string
 	iconPause         string
 	iconLoop          string
 	iconFolder        string
@@ -238,6 +239,7 @@ var unicodeSymbolSet = symbolSet{
 	iconPlan:          "🗺️",
 	iconPrewalk:       "🏃",
 	iconGoal:          "🎯",
+	iconPrecise:       "⌖",
 	iconPause:         "⏸️",
 	iconLoop:          "↻",
 	iconFolder:        "📁",
@@ -376,6 +378,7 @@ var nerdSymbolSet = symbolSet{
 	iconPlan:          "\uf2d2",
 	iconPrewalk:       "\uf29d",
 	iconGoal:          "\uf140",
+	iconPrecise:       "\uf05b",
 	iconPause:         "\uf04c",
 	iconLoop:          "\uf021",
 	iconFolder:        "\uf115",
@@ -514,6 +517,7 @@ var asciiSymbolSet = symbolSet{
 	iconPlan:          "",
 	iconPrewalk:       "",
 	iconGoal:          "",
+	iconPrecise:       "",
 	iconPause:         "||",
 	iconLoop:          "loop",
 	iconFolder:        "[D]",

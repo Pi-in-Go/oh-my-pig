@@ -499,6 +499,10 @@ func (m *manager) goalCreate(ctx sdk.Context, sid, objective string, tokenBudget
 		m.mu.Unlock()
 		return Goal{}, fmt.Errorf("Exit plan mode first.")
 	}
+	if st.preciseEnabled {
+		m.mu.Unlock()
+		return Goal{}, fmt.Errorf("Exit precise mode first.")
+	}
 	if st.goalState != nil && st.goalState.Goal.Status != GoalStatusDropped && st.goalState.Goal.Status != GoalStatusComplete {
 		m.mu.Unlock()
 		return Goal{}, fmt.Errorf("cannot create a new goal because this session already has a goal")
@@ -599,6 +603,10 @@ func (m *manager) goalResume(ctx sdk.Context, sid string) (Goal, error) {
 	usage := m.readCurrentSessionUsage(ctx)
 	m.mu.Lock()
 	st := m.stateLocked(sid)
+	if st.preciseEnabled {
+		m.mu.Unlock()
+		return Goal{}, fmt.Errorf("Exit precise mode first.")
+	}
 	if st.goalState == nil {
 		m.mu.Unlock()
 		return Goal{}, fmt.Errorf("No paused goal.")
@@ -965,6 +973,11 @@ func (m *manager) handleGoalCommand(ctx sdk.Context, args string) error {
 		}
 		return nil
 	}
+	if st.preciseEnabled {
+		m.mu.Unlock()
+		notifyWarn(ctx, "Exit precise mode first.")
+		return nil
+	}
 	goalEnabled := st.goalState != nil && st.goalState.Enabled
 	goalPaused := st.goalState != nil && !st.goalState.Enabled && st.goalState.Goal.Status == GoalStatusPaused
 	hasGoal := st.goalState != nil && st.goalState.Goal.Status != GoalStatusDropped && st.goalState.Goal.Status != GoalStatusComplete
@@ -1291,6 +1304,11 @@ func (m *manager) handleGuidedGoalCommand(ctx sdk.Context, args string) error {
 		} else {
 			notifyWarn(ctx, "Exit plan mode first.")
 		}
+		return nil
+	}
+	if st.preciseEnabled {
+		m.mu.Unlock()
+		notifyWarn(ctx, "Exit precise mode first.")
 		return nil
 	}
 	if st.goalState != nil && st.goalState.Enabled {

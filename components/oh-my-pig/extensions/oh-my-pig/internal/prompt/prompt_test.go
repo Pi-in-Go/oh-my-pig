@@ -542,6 +542,21 @@ func TestActiveChildRepoContext(t *testing.T) {
 	if strings.Contains(gotTwo, "<active-repo-context>") {
 		t.Fatalf("expected active child repo context omitted when multiple child repos exist")
 	}
+
+	// Disabling git.childRepoDiscovery omits active child repo context even with a single child repo.
+	if err := os.RemoveAll(filepath.Join(parentDir, "other-project")); err != nil {
+		t.Fatal(err)
+	}
+	gotDisabled := BuildSystemPrompt(BuildOptions{
+		Cwd:                  parentDir,
+		ContextFiles:         []ContextFile{},
+		ToolNames:            []string{},
+		SetActiveRepoContext: true,
+		ActiveRepoContext:    nil,
+	})
+	if strings.Contains(gotDisabled, "<active-repo-context>") {
+		t.Fatalf("expected active child repo context omitted when git.childRepoDiscovery is false")
+	}
 }
 
 // upstream: system-prompt-personality.test.ts:

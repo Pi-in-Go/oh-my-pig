@@ -93,13 +93,15 @@ func (s *inlineState) clear() {
 
 // ReaderImagesReadResults reports whether target opts in to receiving fresh `read`
 // tool results as snapcompact frames.
-// upstream: packages/snapcompact/src/snapcompact.ts:634-636 + packages/catalog/src/rules/classes/anthropic.kdl:139-140
-// (Claude Opus >= 5.5 and < 10.0).
+// upstream: packages/snapcompact/src/snapcompact.ts:634-636 + packages/catalog/src/compat/rules/classes/anthropic.kdl + classes/gemini.kdl (#22401)
 var reOpusMajorMinor = regexp.MustCompile(`(?i)claude.*opus[-_. ]?(\d+)(?:[-_.](\d{1,2})(?:[^0-9]|$))?`)
 
 func ReaderImagesReadResults(target ModelTarget) bool {
 	if target.ID == "" {
 		return false
+	}
+	if target.ID == "gemini-4-carbon" && isGoogleAIUltraCatalogEndpoint(target) {
+		return true
 	}
 	m := reOpusMajorMinor.FindStringSubmatch(target.ID)
 	if len(m) < 2 {

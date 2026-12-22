@@ -1,0 +1,281 @@
+package files
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
+)
+
+func withSloppyEditMode(t *testing.T) {
+	t.Helper()
+	prev := Setting
+	Setting = func(_ sdk.Context, key string) any {
+		if key == "edit.mode" {
+			return "sloppy"
+		}
+		return nil
+	}
+	t.Cleanup(func() { Setting = prev })
+}
+
+func TestSloppyV1951OperationsAndFormatting(t *testing.T) {
+	withSloppyEditMode(t)
+	dir := t.TempDir()
+	var zero sdk.Context
+
+	// 1. Insert Before and Insert After preserving EOF newline conventions.
+	aPath := filepath.Join(dir, "a.ts")
+	if err := os.WriteFile(aPath, []byte("function old() {\n  old();\n}\nnew();\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	input := strings.Join([]string{
+		"@@:begin",
+		"@@:open a.ts",
+		"@@:find",
+		"  old();",
+		"@@:before",
+		"  before();",
+		"@@:find",
+		"new();",
+		"@@:after",
+		"after();",
+		"@@:end",
+	}, "\n")
+	res, err := executeEditDispatch(zero, nil, dir, map[string]any{"input": input})
+	if err != nil || res.IsError {
+		t.Fatalf("sloppy insert before/after failed: err=%v res=%+v", err, res)
+	}
+	gotA, _ := os.ReadFile(aPath)
+	wantA := "function old() {\n  before();\n  old();\n}\nnew();\nafter();\n"
+	if string(gotA) != wantA {
+		t.Fatalf("a.ts =\n%q\nwant:\n%q", string(gotA), wantA)
+	}
+
+	// 2. Insert After without trailing EOF newline preserves no-trailing-newline.
+	noEOF := filepath.Join(dir, "noeof.txt")
+	if err := os.WriteFile(noEOF, []byte("first\nsecond"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = executeEditDispatch(zero, nil, dir, map[string]any{
+		"input": "@@:open noeof.txt\n@@:find\nsecond\n@@:after\nthird",
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("sloppy noeof after failed: err=%v res=%+v", err, res)
+	}
+	gotNoEOF, _ := os.ReadFile(noEOF)
+	if string(gotNoEOF) != "first\nsecond\nthird" {
+		t.Fatalf("noeof.txt = %q", string(gotNoEOF))
+	}
+
+	// 3. @@:repn rewrites all matches, backslash-escaped headers stay literal,
+	//    repeated @@:open coalesces, and *** End Patch terminates cleanly.
+	bPath := filepath.Join(dir, "b.txt")
+	if err := os.WriteFile(bPath, []byte("tag\n@@:find\nmid\ntag\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repnInput := strings.Join([]string{
+		"@@:open b.txt",
+		"@@:find",
+		"tag",
+		"@@:repn",
+		"TAG",
+		"@@:open b.txt",
+		"@@:find",
+		`\@@:find`,
+		"@@:rep",
+		`\@@:rep`,
+		"*** End Patch",
+	}, "\n")
+	res, err = executeEditDispatch(zero, nil, dir, map[string]any{"input": repnInput})
+	if err != nil || res.IsError {
+		t.Fatalf("sloppy repn/escape failed: err=%v res=%+v", err, res)
+	}
+	gotB, _ := os.ReadFile(bPath)
+	if string(gotB) != "TAG\n@@:rep\nmid\nTAG\n" {
+		t.Fatalf("b.txt = %q", string(gotB))
+	}
+}
+
+// upstream: crates/edit/tests/sloppy_parse.rs (retired_actions_are_not_recovered_on_any_target_spelling, malformed_raw_pairs_never_commit_an_earlier_file)
+func TestSloppyV1951RetiredActionsAndAtomicity(t *testing.T) {
+	withSloppyEditMode(t)
+	dir := t.TempDir()
+	var zero sdk.Context
+
+	aPath := filepath.Join(dir, "a.ts")
+	aAllPath := filepath.Join(dir, "a.ts all")
+	origA := "function old() {\n  old();\n}\nnew();\n"
+	origAll := "old();\n"
+	if err := os.WriteFile(aPath, []byte(origA), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(aAllPath, []byte(origAll), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	headers := []string{"*** Edit File:", "*** Update File:", "@@:open"}
+	retiredOps := []string{
+		"*** Find\nold();\n*** Replace\nchanged();",
+		"*** Find all\nold();\n*** Replace\nnew();",
+		"*** Find all\nold();\n*** Insert After\nnew();",
+		"*** Find\nold();\n*** Cut\n*** Find\nnew();\n*** Paste Before",
+		"*** Find\nold();\n*** Paste After",
+		"*** Replace Block: function old(\nfunction new() {}",
+		"*** Delete Block: function old(",
+		"*** Cut Block: function old(\n*** Paste After Block: new();",
+		"*** Insert Before Block: function old(\nadded();",
+		"*** Insert After Block: function old(\nadded();",
+	}
+	for _, hdr := range headers {
+		for _, op := range retiredOps {
+			input := fmt.Sprintf("%s a.ts\n%s", hdr, op)
+			res, err := executeEditDispatch(zero, nil, dir, map[string]any{"input": input})
+			if err == nil && !res.IsError {
+				t.Fatalf("expected error for retired payload:\n%s", input)
+			}
+		}
+	}
+
+	for _, badHeader := range []string{"*** Edit File:", "*** Update File:", " @@:open", "@@:Open", "@@:opener"} {
+		input := fmt.Sprintf("%s a.ts\n@@:find\nold();\n@@:rep\nchanged();", badHeader)
+		res, err := executeEditDispatch(zero, nil, dir, map[string]any{"input": input})
+		if err == nil && !res.IsError {
+			t.Fatalf("expected error for malformed header:\n%s", input)
+		}
+	}
+
+	// Unquoted trailing "all" must be rejected without touching "a.ts" or "a.ts all".
+	res, err := executeEditDispatch(zero, nil, dir, map[string]any{
+		"input": "@@:open a.ts all\n@@:find\nold();\n@@:rep\nchanged();",
+	})
+	if err == nil && !res.IsError {
+		t.Fatalf("expected error for unquoted all suffix")
+	}
+	if b, _ := os.ReadFile(aPath); string(b) != origA {
+		t.Fatalf("a.ts modified unexpectedly: %q", string(b))
+	}
+	if b, _ := os.ReadFile(aAllPath); string(b) != origAll {
+		t.Fatalf("a.ts all modified unexpectedly: %q", string(b))
+	}
+
+	// JSON-quoted path ending in "all" succeeds and edits only "a.ts all".
+	res, err = executeEditDispatch(zero, nil, dir, map[string]any{
+		"input": "@@:open \"a.ts all\"\n@@:find\nold();\n@@:rep\nchanged();",
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("JSON-quoted open failed: err=%v res=%+v", err, res)
+	}
+	if b, _ := os.ReadFile(aAllPath); string(b) != "changed();\n" {
+		t.Fatalf("a.ts all = %q", string(b))
+	}
+	if b, _ := os.ReadFile(aPath); string(b) != origA {
+		t.Fatalf("a.ts modified unexpectedly: %q", string(b))
+	}
+
+	// Malformed second file never commits earlier file.
+	cPath := filepath.Join(dir, "c.txt")
+	dPath := filepath.Join(dir, "d.txt")
+	if err := os.WriteFile(cPath, []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dPath, []byte("context\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, badSuffix := range []string{
+		"@@:rep\n-context\n+new",
+		"@@:find\n@@:rep\nnew",
+		"@@:find\ncontext",
+		"@@:find\ncontext\n@@:find\nother\n@@:rep\nnew",
+		"@@:find\ncontext\n@@:before\n",
+	} {
+		input := fmt.Sprintf("@@:open c.txt\n@@:find\nold\n@@:rep\nnew\n@@:open d.txt\n%s", badSuffix)
+		res, err := executeEditDispatch(zero, nil, dir, map[string]any{"input": input})
+		if err == nil && !res.IsError {
+			t.Fatalf("expected malformed multi-file payload error for suffix:\n%s", badSuffix)
+		}
+		if b, _ := os.ReadFile(cPath); string(b) != "old\n" {
+			t.Fatalf("c.txt committed on malformed payload: %q", string(b))
+		}
+		if b, _ := os.ReadFile(dPath); string(b) != "context\n" {
+			t.Fatalf("d.txt changed on malformed payload: %q", string(b))
+		}
+	}
+
+	// Ambiguous match returns ambiguous errorKind and leaves file untouched.
+	dupPath := filepath.Join(dir, "dup.txt")
+	if err := os.WriteFile(dupPath, []byte("dup\nmiddle\ndup\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = executeEditDispatch(zero, nil, dir, map[string]any{
+		"input": "@@:open dup.txt\n@@:find\ndup\n@@:before\nadded",
+	})
+	if err != nil || !res.IsError {
+		t.Fatalf("expected ambiguous error result, got err=%v res=%+v", err, res)
+	}
+	if details, _ := res.Details.(map[string]any); details["errorKind"] != "ambiguous" {
+		t.Fatalf("expected errorKind=ambiguous, got %#v", res.Details)
+	}
+	if b, _ := os.ReadFile(dupPath); string(b) != "dup\nmiddle\ndup\n" {
+		t.Fatalf("dup.txt modified on ambiguous error: %q", string(b))
+	}
+
+	// Retired block directive inside *** Begin Patch apply_patch must also fail cleanly.
+	applyPatchRetired := strings.Join([]string{
+		"*** Begin Patch",
+		"*** Update File: dup.txt",
+		"*** Insert Before Block: dup",
+		"added",
+		"*** End Patch",
+	}, "\n")
+	res, err = executeEditDispatch(zero, nil, dir, map[string]any{"input": applyPatchRetired})
+	if err != nil || !res.IsError {
+		t.Fatalf("expected apply_patch retired directive error, got err=%v res=%+v", err, res)
+	}
+}
+
+func TestReadToolSchemaAndExecuteRevParameter(t *testing.T) {
+	_, repoDir := setupReadRevRepo(t)
+	sid := "sess-read-rev-schema-test"
+	t.Cleanup(func() { lifecycle.End(sid) })
+
+	ext := sdk.New("test-files-rev")
+	Register(ext)
+	host := startFilesHost(t, ext, repoDir, sid)
+
+	readTool, ok := host.tools["read"]
+	if !ok {
+		t.Fatalf("missing registered read tool")
+	}
+	props, _ := readTool.Parameters["properties"].(map[string]any)
+	revSchema, _ := props["rev"].(map[string]any)
+	if revSchema["type"] != "string" {
+		t.Fatalf("expected read.parameters.properties.rev.type=string, got %#v", props["rev"])
+	}
+
+	// Non-string rev is rejected cleanly by parameter validation.
+	res, errMsg := host.callTool("read", map[string]any{
+		"path": "feature.ts",
+		"rev":  123,
+	})
+	if errMsg == "" && !res.IsError {
+		t.Fatalf("expected non-string rev error, got res=%+v", res)
+	}
+
+	// Valid rev returns committed branch content via registered read tool.
+	res, errMsg = host.callTool("read", map[string]any{
+		"path": "feature.ts",
+		"rev":  "feat/unified-selector",
+	})
+	if errMsg != "" || res.IsError {
+		t.Fatalf("read(feature.ts, rev=feat/unified-selector) failed: err=%q res=%+v", errMsg, res)
+	}
+	if !strings.Contains(res.Content, "export const feature = 1;") {
+		t.Fatalf("expected feat/unified-selector content, got:\n%s", res.Content)
+	}
+}

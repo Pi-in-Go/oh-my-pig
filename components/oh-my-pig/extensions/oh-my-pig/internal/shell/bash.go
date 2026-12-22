@@ -162,6 +162,11 @@ func (t *BashTool) wallTimeNoticeMinMS() float64 {
 	return t.cfg.WallTimeNoticeMinMS
 }
 
+type bashSchemaFlags struct {
+	includePty   bool
+	includeAsync bool
+}
+
 // Runtime holds the process-wide registries backing `bash` and `proc://`.
 // All state inside Runtime is strictly keyed by sessionID so concurrent
 // sessions (including subagents and /new, /resume, /fork, /reload) stay
@@ -171,18 +176,34 @@ type Runtime struct {
 	Services  *ServiceManager
 	Artifacts *ArtifactStore
 
-	mu       sync.Mutex
-	sessions map[string]*sessionState
+	mu                sync.Mutex
+	sessions          map[string]*sessionState
+	advertisedSchemas map[string]bashSchemaFlags
 }
 
 // NewRuntime constructs an isolated Runtime (used by Register and tests).
 func NewRuntime(artifactDir string) *Runtime {
 	return &Runtime{
-		Jobs:      NewJobManager(JobManagerOptions{}),
-		Services:  NewServiceManager(),
-		Artifacts: NewArtifactStore(artifactDir),
-		sessions:  make(map[string]*sessionState),
+		Jobs:              NewJobManager(JobManagerOptions{}),
+		Services:          NewServiceManager(),
+		Artifacts:         NewArtifactStore(artifactDir),
+		sessions:          make(map[string]*sessionState),
+		advertisedSchemas: make(map[string]bashSchemaFlags),
 	}
+}
+
+func (r *Runtime) shouldUpdateBashSchema(sessionKey string, want, baseline bashSchemaFlags) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.advertisedSchemas == nil {
+		r.advertisedSchemas = make(map[string]bashSchemaFlags)
+	}
+	prev, ok := r.advertisedSchemas[sessionKey]
+	if !ok {
+		prev = baseline
+	}
+	r.advertisedSchemas[sessionKey] = want
+	return prev != want
 }
 
 func (r *Runtime) sessionState(sessionKey string) *sessionState {
@@ -224,6 +245,7 @@ func (r *Runtime) DisposeSession(sessionID string) {
 	r.mu.Lock()
 	st, ok := r.sessions[sessionID]
 	delete(r.sessions, sessionID)
+	delete(r.advertisedSchemas, sessionID)
 	r.mu.Unlock()
 	if ok && st != nil {
 		st.dispose()
@@ -241,6 +263,7 @@ func (r *Runtime) DisposeSessions() {
 		states = append(states, st)
 	}
 	r.sessions = make(map[string]*sessionState)
+	r.advertisedSchemas = make(map[string]bashSchemaFlags)
 	r.mu.Unlock()
 	for _, st := range states {
 		st.dispose()
@@ -300,24 +323,44 @@ func Register(e *sdk.Extension) {
 	_ = urls.Register(NewProcProtocolHandler(defaultRuntime))
 
 	tool := NewBashTool(DefaultConfig(), defaultRuntime)
-	bashDef := schemaorder.Apply(tool.Definition())
+	const defaultIncludeAsync = false
+	bashDef := schemaorder.Apply(tool.DefinitionForSession(tool.cfg.LaunchEnabled, defaultIncludeAsync))
 	e.RegisterTool(intent.Tool(bashDef))
 	intent.RegisterSync(e, bashDef)
+
+	syncBashSchema := func(ctx sdk.Context) {
+		launchEnabled := readSettingBool(ctx, "launch.enabled", tool.cfg.LaunchEnabled)
+		want := bashSchemaFlags{
+			includePty:   ctx.HasUI() || launchEnabled,
+			includeAsync: false, // omp 19.5.1 removed async from advertised bash schema unconditionally
+		}
+		baseline := bashSchemaFlags{
+			includePty:   tool.cfg.LaunchEnabled,
+			includeAsync: defaultIncludeAsync,
+		}
+		sid := strictSessionID(ctx)
+		if sid != "" {
+			if !tool.runtime.shouldUpdateBashSchema(sid, want, baseline) {
+				return
+			}
+		} else if want == baseline {
+			return
+		}
+		ctx.RegisterTool(intent.ToolForContext(ctx, schemaorder.Apply(tool.DefinitionForSession(want.includePty, want.includeAsync))))
+	}
 
 	// Note: EventToolCall approval veto for bash (and every other tool) is
 	// owned by internal/approval.Register; shell registers EvaluateBashToolDecision
 	// with internal/approval via init() so there is only ONE EventToolCall veto.
 	// See internal/approval/UPSTREAM.md and WIRING NEEDED.
 	// delivery, and adjust the bash schema for headless sessions (omit `pty`
-	// when no UI and services are disabled, matching tools/bash.ts:1035-1045).
+	// when no UI and services are disabled, matching tools/bash.ts:1035-1045)
+	// and conditional `async` (`async.enabled`, omitted by default as in v19.5.1).
 	e.OnSessionStart(func(ctx sdk.Context, _ map[string]any) (any, error) {
 		if sid := strictSessionID(ctx); sid != "" {
 			jobs.BindSession(sid, ctx)
 		}
-		launchEnabled := readSettingBool(ctx, "launch.enabled", tool.cfg.LaunchEnabled)
-		if !ctx.HasUI() && !launchEnabled {
-			ctx.RegisterTool(intent.ToolForContext(ctx, schemaorder.Apply(tool.DefinitionForUI(false))))
-		}
+		syncBashSchema(ctx)
 		return nil, nil
 	})
 	// End ONLY the shutting-down session via lifecycle.End (never dispose the
@@ -347,10 +390,10 @@ func NewBashTool(cfg Config, rt *Runtime) *BashTool {
 // Runtime returns the Runtime backing this BashTool.
 func (t *BashTool) Runtime() *Runtime { return t.runtime }
 
-// bashParametersSchema returns omp's JSON Schema for the `bash` tool at v19.4.7
-// (bashSchemaWithAsyncAndService / bashSchemaWithAsyncNoPty, upstream tools/bash.ts:620).
-// When includePty is false (headless session without service launch), `pty` is omitted.
-func bashParametersSchema(includePty bool) sdk.Schema {
+// bashParametersSchema returns omp's JSON Schema for the `bash` tool:
+// when includePty is false (headless session without service launch), `pty` is
+// omitted; when includeAsync is false (default in v19.5.1), `async` is omitted.
+func bashParametersSchema(includePty, includeAsync bool) sdk.Schema {
 	timeoutDesc := fmt.Sprintf(
 		"timeout in seconds; 0 disables the command deadline; nonzero values are clamped to %d-%d",
 		MinTimeoutSec, MaxTimeoutSec,
@@ -364,7 +407,6 @@ func bashParametersSchema(includePty bool) sdk.Schema {
 	props := map[string]any{
 		"command": map[string]any{"type": "string"},
 		"timeout": map[string]any{"type": "number", "description": timeoutDesc},
-		"async":   map[string]any{"type": "boolean"},
 		"notify":  map[string]any{"type": "string"},
 		"name": map[string]any{
 			"type":        "string",
@@ -378,6 +420,9 @@ func bashParametersSchema(includePty bool) sdk.Schema {
 			"additionalProperties": false,
 		},
 	}
+	if includeAsync {
+		props["async"] = map[string]any{"type": "boolean"}
+	}
 	if includePty {
 		props["pty"] = map[string]any{"type": "boolean"}
 	}
@@ -390,21 +435,26 @@ func bashParametersSchema(includePty bool) sdk.Schema {
 }
 
 // Definition returns the sdk.ToolDefinition for omp's `bash` tool.
+// By default `async` is omitted from the advertised schema (matching v19.5.1);
+// sessions with `async.enabled: true` advertise `async` via OnSessionStart.
 func (t *BashTool) Definition() sdk.ToolDefinition {
-	// Services always keep `pty` (the daemon/service gives them a terminal of
-	// their own, tools/bash.ts:515); finite headless sessions omit `pty` when
-	// launch is disabled.
-	return t.DefinitionForUI(t.cfg.LaunchEnabled)
+	return t.DefinitionForSession(t.cfg.LaunchEnabled, false)
 }
 
 // DefinitionForUI returns the ToolDefinition tailored to whether `pty` should
 // appear in the schema (upstream: tools/bash.ts:1035-1045).
 func (t *BashTool) DefinitionForUI(includePty bool) sdk.ToolDefinition {
+	return t.DefinitionForSession(includePty, false)
+}
+
+// DefinitionForSession returns the ToolDefinition tailored to whether `pty`
+// and `async` should appear in the advertised `bash` tool schema.
+func (t *BashTool) DefinitionForSession(includePty, includeAsync bool) sdk.ToolDefinition {
 	return sdk.ToolDefinition{
 		Name:          "bash",
 		Label:         "Bash",
 		Description:   strings.TrimSpace(bashDescription),
-		Parameters:    bashParametersSchema(includePty),
+		Parameters:    bashParametersSchema(includePty, includeAsync),
 		ExecutionMode: "parallel",
 		Execute:       t.Execute,
 		PrepareLoadout: func(loadout sdk.ToolLoadout) *sdk.ToolLoadoutChanges {
@@ -739,6 +789,11 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 		if msg := checkCommandInterception(ctx, rawCommand, command, in.Name, t.cfg.AvailableTools, rules, toolCmdSet); msg != "" {
 			return nil, sdk.NewToolError(msg)
 		}
+	}
+	// Reject grep-style `rg -rn`/`-nr` clusters before executing system `rg`.
+	// upstream: crates/builtins/src/rg.rs:2297 (`refuse_grep_recursion`)
+	if rgErr := checkRgCommandFlags(command); rgErr != nil {
+		return nil, sdk.NewToolError(rgErr.Error())
 	}
 	// Checked BEFORE DirectCommand and before any spawn so nothing runs.
 	if in.Pty {
@@ -1135,6 +1190,11 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 	preamblePath, cleanupPreamble, _ := writePreambleTempFile(preambleText)
 	defer cleanupPreamble()
 
+	var onSpawnPGID, onExitPGID func(int)
+	if shouldReapBackground(ctx, hasHostCtx) {
+		onSpawnPGID = st.trackPGID
+		onExitPGID = st.releasePGID
+	}
 	start := t.now()
 	res, execErr := executeCommand(runCtx, ExecOptions{
 		Command:        runCommand,
@@ -1154,8 +1214,8 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 		StatePipeFD:    statePipeFD,
 		PreambleFile:   preamblePath,
 		UsePTY:         false,
-		OnSpawnPGID:    st.trackPGID,
-		OnExitPGID:     st.releasePGID,
+		OnSpawnPGID:    onSpawnPGID,
+		OnExitPGID:     onExitPGID,
 		OnPreview: func(text string) {
 			if hasHostCtx {
 				_ = ctx.OnUpdate(map[string]any{
@@ -1293,6 +1353,11 @@ func (t *BashTool) startManagedJob(ctx sdk.Context, p managedJobParams) (*manage
 			defer notifier.Stop()
 		}
 
+		var asyncSpawnPGID, asyncExitPGID func(int)
+		if shouldReapBackground(ctx, hasHostCtx) {
+			asyncSpawnPGID = st.trackPGID
+			asyncExitPGID = st.releasePGID
+		}
 		start := t.now()
 		res, execErr := executeCommand(runCtx, ExecOptions{
 			Command:        p.command,
@@ -1311,8 +1376,8 @@ func (t *BashTool) startManagedJob(ctx sdk.Context, p managedJobParams) (*manage
 			StateNonce:     stateNonce,
 			StatePipeFD:    statePipeFD,
 			PreambleFile:   preamblePath,
-			OnSpawnPGID:    st.trackPGID,
-			OnExitPGID:     st.releasePGID,
+			OnSpawnPGID:    asyncSpawnPGID,
+			OnExitPGID:     asyncExitPGID,
 			OnChunk: func(chunk string) {
 				if jobRef := t.runtime.Jobs.jobByID(jobID); jobRef != nil {
 					jobRef.pushWidgetChunk(chunk)

@@ -652,7 +652,7 @@ func runOmpApprovalUnwrapRoute(t *testing.T, failOnViolation bool, reportPath st
 	job := ""
 	for i, shape := range shapes {
 		if job == "" { // one job serves every shape until a shape kills it
-			out, err := z.h.callTool("bash", fmt.Sprintf("route-b%d", i), map[string]any{"i": "x", "command": "sleep 41", "async": true})
+			out, err := z.h.callTool("bash", fmt.Sprintf("route-b%d", i), map[string]any{"i": "x", "command": "sleep 41", "notify": "__never__"})
 			m := ompApprDiffJobRE.FindStringSubmatch(string(out))
 			if err != nil || m == nil {
 				t.Fatalf("could not start a background job: err=%v out=%.200s", err, string(out))

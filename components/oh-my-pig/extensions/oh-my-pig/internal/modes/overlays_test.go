@@ -1,6 +1,7 @@
 package modes
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -278,5 +279,51 @@ func TestRegisteredCommandsEndToEnd(t *testing.T) {
 		if _, errMsg := h.callCommand(cmd, ""); errMsg != "" {
 			t.Fatalf("/%s failed: %s", cmd, errMsg)
 		}
+	}
+}
+
+func TestRewindOverlayOpensAtBottomWithLatestSelected(t *testing.T) {
+	items := make([]pickerItemSpec, 15)
+	for i := range items {
+		items[i] = pickerItemSpec{
+			id:    "u" + string(rune('a'+i)),
+			label: fmt.Sprintf("%d. prompt %d", i+1, i+1),
+		}
+	}
+	ov := newRewindOverlay(sdk.UITheme{}, items)
+	if ov.selected != 14 {
+		t.Fatalf("initial selected = %d, want 14 (latest item)", ov.selected)
+	}
+	rendered := stripANSI(strings.Join(ov.Render(100), "\n"))
+	if !strings.Contains(rendered, "╭─ Rewind to message ") {
+		t.Fatalf("missing rewind header:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "❯ 15. prompt 15") {
+		t.Fatalf("latest item not selected at bottom:\n%s", rendered)
+	}
+	if strings.Contains(rendered, "  1. prompt 1") {
+		t.Fatalf("expected scrolled-to-bottom window without first item:\n%s", rendered)
+	}
+
+	// Up moves to item 14, Enter confirms item 14.
+	_, _ = ov.HandleInput("\x1b[A")
+	if ov.selected != 13 {
+		t.Fatalf("after Up selected = %d, want 13", ov.selected)
+	}
+	res, err := ov.HandleInput("\r")
+	if err != nil || !res.Done || res.Value != items[13].id {
+		t.Fatalf("Enter returned done=%v val=%v err=%v, want %q", res.Done, res.Value, err, items[13].id)
+	}
+
+	// Fresh overlay: Enter immediately picks latest item; Esc cancels.
+	ov2 := newRewindOverlay(sdk.UITheme{}, items)
+	res2, err := ov2.HandleInput("\r")
+	if err != nil || !res2.Done || res2.Value != items[14].id {
+		t.Fatalf("immediate Enter returned done=%v val=%v err=%v, want %q", res2.Done, res2.Value, err, items[14].id)
+	}
+	ov3 := newRewindOverlay(sdk.UITheme{}, items)
+	res3, err := ov3.HandleInput("\x1b")
+	if err != nil || !res3.Done || res3.Value != nil {
+		t.Fatalf("Esc returned done=%v val=%v err=%v, want cancelled", res3.Done, res3.Value, err)
 	}
 }

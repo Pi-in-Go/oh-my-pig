@@ -1375,9 +1375,14 @@ func TestRemainingSlashCommands(t *testing.T) {
 		ContextWindow: 100000,
 		Branch:        branch,
 		OnCall: func(method string, args map[string]any) (map[string]any, string) {
-			if method == "ui.select" {
+			switch method {
+			case "ui.select":
 				if opts, ok := args["options"].([]any); ok && len(opts) > 0 {
 					return map[string]any{"ok": true, "selected": opts[0]}, ""
+				}
+			case "ui.custom":
+				if title, _ := args["title"].(string); title == "Rewind to message" {
+					return map[string]any{"ok": true, "result": "u1"}, ""
 				}
 			}
 			return nil, ""
@@ -1704,5 +1709,73 @@ func (f *fakeJob) Cancel() {
 	case <-f.done:
 	default:
 		close(f.done)
+	}
+}
+
+func TestRewindCommandBranchesAndRestoresEditor(t *testing.T) {
+	branch := []map[string]any{
+		{"id": "u1", "type": "message", "message": map[string]any{"role": "user", "content": "first prompt"}},
+		{"id": "a1", "type": "message", "message": map[string]any{"role": "assistant", "content": "first reply"}},
+		{"id": "u2", "type": "message", "message": map[string]any{"role": "user", "content": "second prompt"}},
+		{"id": "a2", "type": "message", "message": map[string]any{"role": "assistant", "content": "second reply"}},
+	}
+
+	var navTarget string
+	var editorText string
+	pickResult := any("u2")
+	_, h := newTestExtension(t, hostOptions{
+		Cwd:       t.TempDir(),
+		SessionID: "sess-rewind-1",
+		Branch:    branch,
+		OnCall: func(method string, args map[string]any) (map[string]any, string) {
+			switch method {
+			case "ui.custom":
+				if title, _ := args["title"].(string); title == "Rewind to message" {
+					if pickResult == nil {
+						return map[string]any{"ok": false}, ""
+					}
+					return map[string]any{"ok": true, "result": pickResult}, ""
+				}
+			case "navigateTree":
+				navTarget, _ = args["targetId"].(string)
+				return map[string]any{"cancelled": false}, ""
+			case "ui.setEditorText":
+				editorText, _ = args["text"].(string)
+				return map[string]any{"ok": true}, ""
+			}
+			return nil, ""
+		},
+	})
+
+	if _, errMsg := h.callCommand("rewind", ""); errMsg != "" {
+		t.Fatalf("/rewind failed: %s", errMsg)
+	}
+	if navTarget != "a1" || editorText != "second prompt" {
+		t.Fatalf("rewind to u2 navigated to %q (want a1), editor=%q (want 'second prompt')", navTarget, editorText)
+	}
+
+	// Cancelling the overlay does not navigate.
+	pickResult = nil
+	if _, errMsg := h.callCommand("branch", ""); errMsg != "" {
+		t.Fatalf("/branch cancel failed: %s", errMsg)
+	}
+	if len(h.callsTo("navigateTree")) != 1 {
+		t.Fatalf("cancelled /branch still called navigateTree")
+	}
+
+	// Headless / no-UI reports interactive requirement.
+	noUI := false
+	_, hNoUI := newTestExtension(t, hostOptions{
+		Cwd:       t.TempDir(),
+		SessionID: "sess-rewind-noui",
+		Mode:      "print",
+		HasUI:     &noUI,
+		Branch:    branch,
+	})
+	if _, errMsg := hNoUI.callCommand("rewind", ""); errMsg != "" {
+		t.Fatalf("/rewind without UI errored: %s", errMsg)
+	}
+	if !strings.Contains(hNoUI.lastNotify(), "interactive UI") {
+		t.Fatalf("expected interactive UI warning, got %q", hNoUI.lastNotify())
 	}
 }

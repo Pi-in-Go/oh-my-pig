@@ -99,6 +99,10 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 		Description: "Toggle loop mode. While enabled, the next prompt you send re-submits after every yield. Bound it with a count/duration, or gate it with `--until '<cmd>'` / `--while '<cmd>'` — the command's exit status decides whether the next iteration runs. Escape suspends the ongoing loop; /loop again to disable.",
 		Handler:     m.handleLoopCommand,
 	})
+	e.RegisterCommand("precise", sdk.CommandOptions{
+		Description: "Toggle precise mode (auto-continues when Jev detects cut corners)",
+		Handler:     m.handlePreciseCommand,
+	})
 	e.RegisterCommand("btw", sdk.CommandOptions{
 		Description: "Ask a side question, or browse this session's BTW history",
 		Handler:     m.handleBtwCommand,
@@ -405,7 +409,7 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 	e.RegisterCommand("schedule", sdk.CommandOptions{
 		Description: "Send a prompt later: after a duration, at a time, or when the rate limit resets",
 		GetArgumentCompletions: staticSubcommandCompletions([]sdk.AutocompleteItem{
-			{Value: "list ", Label: "list", Description: "List scheduled prompts"},
+			{Value: "list", Label: "list", Description: "List scheduled prompts"},
 			{Value: "cancel ", Label: "cancel", Description: "Cancel a scheduled prompt (<id>|all)"},
 		}),
 		Handler: m.handleScheduleCommand,
@@ -690,6 +694,7 @@ func (m *manager) replayFromBranch(ctx sdk.Context, sid string, coldResume bool)
 		planPrevThinking  string
 		planReferencePath = defaultPlanFileURL
 		goalState         *GoalModeState
+		preciseEnabled    bool
 	)
 
 	for _, raw := range rawEntries {
@@ -714,6 +719,7 @@ func (m *manager) replayFromBranch(ctx sdk.Context, sid string, coldResume bool)
 		}
 		switch mc.Mode {
 		case "plan":
+			preciseEnabled = false
 			planEnabled = true
 			planPaused = false
 			planHasEntered = true
@@ -730,12 +736,14 @@ func (m *manager) replayFromBranch(ctx sdk.Context, sid string, coldResume bool)
 				planPrevThinking = pt
 			}
 		case "plan_paused":
+			preciseEnabled = false
 			planEnabled = false
 			planPaused = true
 			planHasEntered = true
 			planPrevModel = ""
 			planPrevThinking = ""
 		case "goal", "goal_paused":
+			preciseEnabled = false
 			planEnabled = false
 			planPaused = false
 			planFilePath = ""
@@ -762,7 +770,18 @@ func (m *manager) replayFromBranch(ctx sdk.Context, sid string, coldResume bool)
 					}
 				}
 			}
+		case "precise":
+			preciseEnabled = true
+			planEnabled = false
+			planPaused = false
+			planFilePath = ""
+			planPrevModel = ""
+			planPrevThinking = ""
+			goalState = nil
+		case "vibe":
+			preciseEnabled = false
 		case "none":
+			preciseEnabled = false
 			planEnabled = false
 			planPaused = false
 			planFilePath = ""
@@ -801,6 +820,11 @@ func (m *manager) replayFromBranch(ctx sdk.Context, sid string, coldResume bool)
 	st.planPrevThinking = planPrevThinking
 	st.planReferencePath = planReferencePath
 	st.goalState = goalState
+	st.preciseEnabled = preciseEnabled
+	if !preciseEnabled {
+		st.preciseCorrectionCount = 0
+		st.preciseLastPrediction = ""
+	}
 	if goalState != nil && goalState.Enabled && isGoalAccountingStatus(goalState.Goal) {
 		st.goalWallActiveID = goalState.Goal.ID
 		st.goalWallLastMs = now
@@ -904,6 +928,9 @@ func (m *manager) onInput(ctx sdk.Context, data map[string]any) (any, error) {
 		st.goalPrevActivity = ""
 		st.planReminderCount = 0
 		st.planAwaitingProgress = false
+		st.preciseCorrectionCount = 0
+		st.preciseLastPrediction = ""
+		st.precisePromptGen++
 		// Record +Nk / +Nk! turn budget for `TurnBudgetFor(ctx)` (no model-facing text;
 		// upstream agent-session.ts:9091-9092).
 		tb := ParseTurnBudget(text)
@@ -1169,7 +1196,7 @@ func (m *manager) onAgentBeforeSettle(ctx sdk.Context, data map[string]any) (any
 		}
 	}
 
-	return nil, nil
+	return m.handlePreciseBeforeSettle(ctx, sid, data)
 }
 
 func appendBoundaryContinue(data map[string]any, customType, content string) map[string]any {
@@ -1261,6 +1288,7 @@ func (m *manager) onAgentEnd(ctx sdk.Context, data map[string]any) (any, error) 
 		return nil, nil
 	}
 	if aborted || errored {
+		m.resetPreciseCorrections(sid)
 		m.pauseLoop(ctx, sid)
 		if aborted && goalActive {
 			m.goalPause(ctx, sid)
@@ -1272,5 +1300,5 @@ func (m *manager) onAgentEnd(ctx sdk.Context, data map[string]any) (any, error) 
 		_ = ctx.SendUserMessage(nextPrompt, "followUp")
 	}
 
-	return nil, nil
+	return m.handlePreciseBeforeSettle(ctx, sid, data)
 }

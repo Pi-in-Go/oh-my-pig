@@ -152,9 +152,15 @@ func (rt *Runtime) ExecuteWait(ctx sdk.Context) (sdk.ToolResult, error) {
 		// listener, fall through to waiting on any still-running jobs (or empty).
 		var claimed []jobs.Job
 		claimedSet := map[string]bool{}
+		var releases []func()
+		defer func() {
+			for _, r := range releases {
+				r()
+			}
+		}()
 		for _, j := range undelivered {
 			if release, ok := jobs.Claim(waitCtx, sessKey, j.ID()); ok {
-				defer release()
+				releases = append(releases, release)
 				claimed = append(claimed, j)
 				claimedSet[j.ID()] = true
 			}
@@ -449,6 +455,12 @@ func (rt *Runtime) buildWaitResult(waitCtx context.Context, sessionID string, li
 		}
 	}
 	alreadyConsumed := map[string]bool{}
+	var releases []func()
+	defer func() {
+		for _, r := range releases {
+			r()
+		}
+	}()
 	for _, j := range list {
 		st := j.Status()
 		if st == "running" {
@@ -463,7 +475,7 @@ func (rt *Runtime) buildWaitResult(waitCtx context.Context, sessionID string, li
 			continue
 		}
 		if release, ok := jobs.Claim(waitCtx, sessionID, id); ok {
-			defer release()
+			releases = append(releases, release)
 			claimed[id] = true
 		} else {
 			alreadyConsumed[id] = true

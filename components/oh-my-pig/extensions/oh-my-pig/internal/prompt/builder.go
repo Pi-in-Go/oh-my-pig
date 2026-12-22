@@ -92,6 +92,12 @@ var TaskIRC func(ctx sdk.Context) bool
 // upstream: packages/coding-agent/src/system-prompt.ts:765,904-908
 var IncludeWorkspaceTree func(ctx sdk.Context) bool
 
+// ChildRepoDiscovery reports whether direct-child git repository discovery is
+// enabled when cwd is outside git (setting `git.childRepoDiscovery`, default
+// true). Nil defaults to true.
+// upstream: packages/coding-agent/src/sdk.ts:2286, modes/settings.ts:58-68
+var ChildRepoDiscovery func(ctx sdk.Context) bool
+
 // Skillful reports whether available skills should be listed in the system
 // prompt for ctx's session (`skillful` setting, toggled via `/skillful`).
 // When nil, defaults to true (preserving default-session behavior).
@@ -1183,6 +1189,10 @@ func registerWithClock(e *sdk.Extension, now func() time.Time, envOverride []Env
 			taskIRCEnabled = TaskIRC(ctx)
 		}
 		includeWorkspaceTree := IncludeWorkspaceTree != nil && IncludeWorkspaceTree(ctx)
+		childRepoDiscovery := true
+		if ChildRepoDiscovery != nil {
+			childRepoDiscovery = ChildRepoDiscovery(ctx)
+		}
 
 		rendered := RenderTemplate(tmpl, BuildOptions{
 			Cwd:                  cwd,
@@ -1210,6 +1220,8 @@ func registerWithClock(e *sdk.Extension, now func() time.Time, envOverride []Env
 			Environment:          envOverride,
 			AppendSystemPrompt:   appendPrompt,
 			IncludeWorkspaceTree: includeWorkspaceTree,
+			SetActiveRepoContext: !childRepoDiscovery,
+			ActiveRepoContext:    nil,
 		})
 		if PrepareSystemPrompt != nil {
 			rendered = PrepareSystemPrompt(ctx, rendered)

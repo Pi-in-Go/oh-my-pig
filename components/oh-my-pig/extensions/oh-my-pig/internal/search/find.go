@@ -71,6 +71,7 @@ const (
 	findBinaryProbeBytes   = 8192
 	findChatMaxTokens      = 4096
 	findParseRetries       = 2
+	findScanTimeout        = 30 * time.Second
 )
 
 // FindRange is a verified line range with its yes-probability and one-line preview.
@@ -1868,6 +1869,7 @@ type findCascadeOptions struct {
 	query         string
 	extraKeywords []string
 	judge         findJudge
+	verifyJudge   findJudge // optional override for Wave 3 verification
 	includeHidden bool
 	threshold     float64
 	deadline      time.Duration
@@ -1901,8 +1903,16 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 	if deadlineDur <= 0 {
 		deadlineDur = findTimeout
 	}
+	deadlineAt := time.Now().Add(deadlineDur)
 	deadlineCtx, cancelDeadline := context.WithTimeout(parentCtx, deadlineDur)
 	defer cancelDeadline()
+	phaseBudget := func(phases int) time.Duration {
+		rem := time.Until(deadlineAt)
+		if rem <= 0 || phases <= 0 {
+			return time.Millisecond
+		}
+		return max(time.Millisecond, rem/time.Duration(phases))
+	}
 
 	stats := FindStats{Failures: []string{}}
 	var statsMu sync.Mutex
@@ -1957,9 +1967,17 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 	}
 
 	// Lexical prior: parallel scan counting keyword occurrences per file and computing IDF weights.
-	perFileKw := buildLexicalIndex(deadlineCtx, entries, keywords, opts.urlfs)
+	scanDur := min(phaseBudget(4), findScanTimeout)
+	scanCtx, cancelScan := context.WithTimeout(deadlineCtx, scanDur)
+	perFileKw := buildLexicalIndex(scanCtx, entries, keywords, opts.urlfs)
+	scanTimedOut := scanCtx.Err() != nil
+	cancelScan()
 	if err := deadlineCtx.Err(); err != nil {
 		return findCascadeResult{lastPhase: getLastPhase()}, err
+	}
+	scanPartial := scanTimedOut
+	if scanPartial {
+		recordFailure("lexical scan", errors.New("scan budget expired; using partial keyword counts"))
 	}
 	weights := computeIDFWeights(perFileKw, len(entries), len(keywords))
 	noCounts := make([]int, len(keywords))
@@ -1991,12 +2009,19 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 
 	nameScore := make([]*float64, len(entries))
 
-	// ask races judge.Judge against deadlineCtx.Done() so a stalled judge never
-	// holds the turn past the deadline and late completions never mutate stats.
-	// upstream: packages/coding-agent/src/tools/jfind/cascade.ts:250-269
-	ask := func(req judgeRequest) (judgeResponse, error) {
+	// ask races judge.Judge against phaseCtx.Done() (which embeds deadlineCtx) so
+	// a stalled judge never holds a wave past its phase budget or total deadline.
+	// upstream: packages/coding-agent/src/tools/jfind/cascade.ts:255-282
+	askWith := func(judge findJudge, phaseCtx context.Context, req judgeRequest) (judgeResponse, error) {
 		if err := deadlineCtx.Err(); err != nil {
 			return judgeResponse{}, err
+		}
+		if err := phaseCtx.Err(); err != nil {
+			statsMu.Lock()
+			stats.Requests++
+			stats.Failed++
+			statsMu.Unlock()
+			return judgeResponse{}, errors.New("ranking budget expired")
 		}
 		started := time.Now()
 		type judgeOutcome struct {
@@ -2005,13 +2030,22 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 		}
 		ch := make(chan judgeOutcome, 1)
 		go func() {
-			r, e := opts.judge.Judge(deadlineCtx, req)
+			r, e := judge.Judge(phaseCtx, req)
 			ch <- judgeOutcome{resp: r, err: e}
 		}()
 
 		select {
-		case <-deadlineCtx.Done():
-			return judgeResponse{}, deadlineCtx.Err()
+		case <-phaseCtx.Done():
+			if deadlineCtx.Err() != nil {
+				return judgeResponse{}, deadlineCtx.Err()
+			}
+			elapsed := float64(time.Since(started).Milliseconds())
+			statsMu.Lock()
+			stats.Requests++
+			stats.Failed++
+			stats.APIMs += elapsed
+			statsMu.Unlock()
+			return judgeResponse{}, errors.New("ranking budget expired")
 		case out := <-ch:
 			elapsed := float64(time.Since(started).Milliseconds())
 			statsMu.Lock()
@@ -2021,21 +2055,26 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 			}
 			stats.Requests++
 			stats.APIMs += elapsed
-			if out.err != nil {
+			errOut := out.err
+			if errOut != nil {
 				stats.Failed++
+				if phaseCtx.Err() != nil {
+					errOut = errors.New("ranking budget expired")
+				}
 			} else {
 				stats.InputTokens += out.resp.Usage.InputTokens
 				stats.OutputTokens += out.resp.Usage.OutputTokens
 				stats.Cost += out.resp.Usage.Cost
 			}
 			statsMu.Unlock()
-			return out.resp, out.err
+			return out.resp, errOut
 		}
 	}
 
 	// dispatch runs bounded-parallel judge jobs and returns immediately when
-	// deadlineCtx expires instead of waiting for abandoned provider calls.
-	dispatch := func(n int, runJob func(idx int) error) (deadlineHit bool, callerErr error) {
+	// phaseCtx (phase budget or total deadline) expires instead of waiting for
+	// abandoned provider calls.
+	dispatch := func(phaseCtx context.Context, n int, runJob func(idx int) error) (deadlineHit bool, callerErr error) {
 		if n == 0 {
 			return false, nil
 		}
@@ -2055,7 +2094,7 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 			go func() {
 				defer wg.Done()
 				for idx := range jobs {
-					if deadlineCtx.Err() != nil {
+					if phaseCtx.Err() != nil {
 						return
 					}
 					if err := runJob(idx); err != nil {
@@ -2077,6 +2116,13 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 		select {
 		case <-allDone:
 		case <-deadlineCtx.Done():
+		case <-phaseCtx.Done():
+			// Wait for in-flight askWith calls to see <-phaseCtx.Done() and settle
+			// their outcomes (e.g. sketch unknowns -> findSketchCutoff) before advancing.
+			select {
+			case <-allDone:
+			case <-deadlineCtx.Done():
+			}
 		}
 		if parentCtx.Err() != nil {
 			return false, parentCtx.Err()
@@ -2114,9 +2160,10 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 	named := 0
 	var namedMu sync.Mutex
 	progress(fmt.Sprintf("filename ranking 0/%d", len(ranked)))
-	deadlineHit, callerErr := dispatch(len(nameJobs), func(idx int) error {
+	nameCtx, cancelName := context.WithTimeout(deadlineCtx, phaseBudget(3))
+	deadlineHit, callerErr := dispatch(nameCtx, len(nameJobs), func(idx int) error {
 		job := nameJobs[idx]
-		resp, jErr := ask(job.req)
+		resp, jErr := askWith(opts.judge, nameCtx, job.req)
 		if deadlineCtx.Err() != nil {
 			return deadlineCtx.Err()
 		}
@@ -2149,6 +2196,7 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 		progress(fmt.Sprintf("filename ranking %d/%d", curNamed, len(ranked)))
 		return nil
 	})
+	cancelName()
 	if callerErr != nil {
 		return findCascadeResult{lastPhase: getLastPhase()}, callerErr
 	}
@@ -2256,10 +2304,11 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 		stats.MapCards += len(cards)
 		statsMu.Unlock()
 		progress(fmt.Sprintf("scoring %d passage sketches across %d files", len(cards), len(plans)))
+		sketchCtx, cancelSketch := context.WithTimeout(deadlineCtx, phaseBudget(2))
 		var hit bool
-		hit, callerErr = dispatch(len(sketchJobs), func(idx int) error {
+		hit, callerErr = dispatch(sketchCtx, len(sketchJobs), func(idx int) error {
 			job := sketchJobs[idx]
-			resp, jErr := ask(job.req)
+			resp, jErr := askWith(opts.judge, sketchCtx, job.req)
 			if deadlineCtx.Err() != nil {
 				return deadlineCtx.Err()
 			}
@@ -2272,7 +2321,8 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 				return deadlineCtx.Err()
 			}
 			for k, ref := range job.batch {
-				score := 1.0 // failure/unanswered routes onward, never negative evidence
+				// Unknowns still qualify, but must not crowd stronger answers out of verification.
+				score := findSketchCutoff
 				if jErr == nil {
 					if p, ok := resp.Answers[findPassageKey(k)]; ok {
 						score = p
@@ -2287,6 +2337,7 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 			sketchMu.Unlock()
 			return nil
 		})
+		cancelSketch()
 		if callerErr != nil {
 			return findCascadeResult{lastPhase: getLastPhase()}, callerErr
 		}
@@ -2328,44 +2379,47 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 		statsMu.Unlock()
 	}
 
-	chosen := make(map[int][]int)
-	for _, sc := range survivors {
-		chosen[sc.f] = append(chosen[sc.f], sc.p)
-	}
-
-	// Wave 3: verification of complete passages, grouped per file.
+	// Wave 3: verification of complete passages, queuing each batch at its
+	// strongest survivor's rank while grouping per file.
 	type verifyJob struct {
 		f        int
 		passages []findPassage
 		req      judgeRequest
 	}
-	var verifyJobs []verifyJob
-	chosenFiles := make([]int, 0, len(chosen))
-	for f := range chosen {
-		chosenFiles = append(chosenFiles, f)
+	type verifyBatch struct {
+		f        int
+		passages []findPassage
 	}
-	sort.Ints(chosenFiles)
 	verifyBatchSize := max(1, findVerifyStateBytes/findWindowBytes)
-	for _, f := range chosenFiles {
-		ps := chosen[f]
-		sort.Ints(ps)
-		rel := entries[plans[f].node].rel
-		for start := 0; start < len(ps); start += verifyBatchSize {
-			end := min(start+verifyBatchSize, len(ps))
-			batch := make([]findPassage, end-start)
-			for i := start; i < end; i++ {
-				batch[i-start] = plans[f].passages[ps[i]]
-			}
-			verifyJobs = append(verifyJobs, verifyJob{
-				f:        f,
-				passages: batch,
-				req:      buildPassageBatchRequest(opts.query, rel, batch),
+	var batches []verifyBatch
+	lastBatchIdx := make(map[int]int)
+	for _, sc := range survivors {
+		idx, ok := lastBatchIdx[sc.f]
+		if !ok || len(batches[idx].passages) == verifyBatchSize {
+			idx = len(batches)
+			batches = append(batches, verifyBatch{
+				f:        sc.f,
+				passages: make([]findPassage, 0, verifyBatchSize),
 			})
+			lastBatchIdx[sc.f] = idx
+		}
+		batches[idx].passages = append(batches[idx].passages, plans[sc.f].passages[sc.p])
+	}
+	verifyJobs := make([]verifyJob, len(batches))
+	for i, b := range batches {
+		sort.Slice(b.passages, func(a, c int) bool {
+			return b.passages[a].start < b.passages[c].start
+		})
+		rel := entries[plans[b.f].node].rel
+		verifyJobs[i] = verifyJob{
+			f:        b.f,
+			passages: b.passages,
+			req:      buildPassageBatchRequest(opts.query, rel, b.passages),
 		}
 	}
 
 	if !deadlineHit {
-		progress(fmt.Sprintf("verifying %d passages in %d files", len(survivors), len(chosen)))
+		progress(fmt.Sprintf("verifying %d passages in %d files", len(survivors), len(lastBatchIdx)))
 	}
 
 	type verifyAccum struct {
@@ -2381,9 +2435,13 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 		timeout = &FindTimeout{Verified: 0, Passages: 0}
 	}
 
-	verifyHit, callerErr := dispatch(len(verifyJobs), func(idx int) error {
+	verifier := opts.verifyJudge
+	if verifier == nil {
+		verifier = opts.judge
+	}
+	verifyHit, callerErr := dispatch(deadlineCtx, len(verifyJobs), func(idx int) error {
 		job := verifyJobs[idx]
-		resp, jErr := ask(job.req)
+		resp, jErr := askWith(verifier, deadlineCtx, job.req)
 		if deadlineCtx.Err() != nil {
 			return deadlineCtx.Err()
 		}
@@ -2494,9 +2552,9 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 	})
 
 	coverage := "complete"
-	if finalStats.Failed > 0 && finalStats.Failed == finalStats.Requests {
+	if finalStats.Failed > 0 && finalStats.Failed == finalStats.Requests && timeout == nil {
 		coverage = "unavailable"
-	} else if finalStats.Failed > 0 || timeout != nil {
+	} else if finalStats.Failed > 0 || timeout != nil || scanPartial {
 		coverage = "partial"
 	}
 

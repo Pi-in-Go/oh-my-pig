@@ -2,6 +2,7 @@ package modes
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -753,10 +754,33 @@ func (m *manager) handleOmfgCommand(ctx sdk.Context, args string) error {
 		validated      bool
 	)
 
+	omfgCtx, omfgCancel := context.WithCancel(context.Background())
+	if sid := strictSessionID(ctx); sid != "" {
+		m.mu.Lock()
+		st := m.stateLocked(sid)
+		st.omfgActive = true
+		st.omfgCancel = omfgCancel
+		m.mu.Unlock()
+		defer func() {
+			omfgCancel()
+			m.mu.Lock()
+			if st := m.sessions[sid]; st != nil {
+				st.omfgActive = false
+				st.omfgCancel = nil
+			}
+			m.mu.Unlock()
+		}()
+	} else {
+		defer omfgCancel()
+	}
+
 	for {
 		lastCandidate = nil
 		validated = false
 		for attempt := 1; attempt <= omfgMaxAttempts; attempt++ {
+			if omfgCtx.Err() != nil {
+				return nil
+			}
 			promptText := RenderOmfgUserPrompt(complaint, strings.Join(failedAttempts, "\n\n"), previousRule)
 			req := map[string]any{
 				"messages":   buildOmfgMessages(branch, promptText),
@@ -766,7 +790,25 @@ func (m *manager) handleOmfgCommand(ctx sdk.Context, args string) error {
 				req["systemPrompt"] = sysPrompt
 			}
 
-			raw, err := completeOmfg(ctx, modelObj, req, auth)
+			type omfgRes struct {
+				raw json.RawMessage
+				err error
+			}
+			ch := make(chan omfgRes, 1)
+			go func() {
+				raw, err := completeOmfg(ctx, modelObj, req, auth)
+				ch <- omfgRes{raw: raw, err: err}
+			}()
+			var (
+				raw json.RawMessage
+				err error
+			)
+			select {
+			case <-omfgCtx.Done():
+				return nil
+			case r := <-ch:
+				raw, err = r.raw, r.err
+			}
 			if err != nil {
 				notifyError(ctx, fmt.Sprintf("/omfg failed: %v", err))
 				return nil

@@ -51,10 +51,10 @@ func TestDetectSecretsAllFourStagesAndOverlap(t *testing.T) {
 		t.Fatalf("unexpected url-password detection: %+v", res)
 	}
 
-	// 3. Env assignment (skips placeholders like change-me and $VAR)
+	// 3. Env assignment is NOT flagged as a secret unless it matches a pattern/high-entropy (upstream 18675cc14c)
 	res = DetectSecrets("API_TOKEN=change-me\nDB_SECRET=real-secret-value-99")
-	if len(res) != 1 || res[0].Kind != KindEnvAssignment || res[0].Value != "real-secret-value-99" || res[0].SuggestedName != "db_secret" {
-		t.Fatalf("unexpected env-assignment detection: %+v", res)
+	if len(res) != 0 {
+		t.Fatalf("expected env-assignment without pattern/high-entropy not to match, got %+v", res)
 	}
 
 	// 4. High-entropy fallback (skips UUIDs and hex hashes)

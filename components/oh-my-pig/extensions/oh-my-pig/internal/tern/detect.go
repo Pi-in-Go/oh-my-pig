@@ -77,6 +77,87 @@ func IsTernProgramEnv(lookup EnvLookup) bool {
 	return strings.EqualFold(strings.TrimSpace(getenv(lookup, "TERM_PROGRAM")), "tern")
 }
 
+// IsTSPOptedOut reports whether `TERN_TSP=0` or `PI_TUI_NATIVE=0` disables Tern's
+// native TSP surfaces for this run. `TERN_TSP=0` takes precedence even when
+// `PI_TUI_NATIVE=1` is set.
+// upstream: packages/tui/src/driver/process/terminal-input.ts:988-991
+func IsTSPOptedOut() bool {
+	return IsTSPOptedOutEnv(os.LookupEnv)
+}
+
+// IsTSPOptedOutEnv is IsTSPOptedOut with an injectable environment lookup.
+func IsTSPOptedOutEnv(lookup EnvLookup) bool {
+	return getenv(lookup, "PI_TUI_NATIVE") == "0" || getenv(lookup, "TERN_TSP") == "0"
+}
+
+// IsTSPEnabled reports whether TSP native surfaces can reach the terminal
+// according to the process environment.
+func IsTSPEnabled() bool {
+	return IsTSPEnabledEnv(os.LookupEnv)
+}
+
+// IsTSPEnabledEnv is IsTSPEnabled with an injectable environment lookup.
+func IsTSPEnabledEnv(lookup EnvLookup) bool {
+	return TSPBlocker(lookup, nil) == ""
+}
+
+// TSPBlocker returns why a TSP `hello` cannot reach the terminal from lookup,
+// or "" when it can.
+// upstream: packages/tui/src/driver/process/terminal-input.ts:986-1007
+func TSPBlocker(lookup EnvLookup, tmuxSpeaksTSP func() bool) string {
+	override := getenv(lookup, "PI_TUI_NATIVE")
+	if override == "0" {
+		return "PI_TUI_NATIVE=0"
+	}
+	// Tern's own per-run switch; `PI_TUI_NATIVE=1` does not override it.
+	if getenv(lookup, "TERN_TSP") == "0" {
+		return "TERN_TSP=0"
+	}
+	if getenv(lookup, "TMUX") != "" {
+		if tmuxSpeaksTSP != nil && tmuxSpeaksTSP() {
+			return ""
+		}
+		return "inside a tmux session without the @tern-tsp option"
+	}
+	if override == "1" {
+		return ""
+	}
+	if owner := tspGridOwner(lookup, IsTernProgramEnv(lookup)); owner != "" {
+		return "inside a " + owner + " session, which swallows APC"
+	}
+	if getenv(lookup, "DEVENV_RELOAD_FILE") != "" {
+		return "inside devenv's reloading shell, which redraws the pane and drops APC"
+	}
+	return ""
+}
+
+func tspGridOwner(lookup EnvLookup, tern bool) string {
+	if getenv(lookup, "HERDR_ENV") == "1" || getenv(lookup, "HERDR_PANE_ID") != "" ||
+		getenv(lookup, "HERDR_TAB_ID") != "" || getenv(lookup, "HERDR_WORKSPACE_ID") != "" {
+		return "herdr"
+	}
+	if getenv(lookup, "STY") != "" {
+		return "screen"
+	}
+	if getenv(lookup, "ZELLIJ") != "" {
+		return "zellij"
+	}
+	if getenv(lookup, "CMUX_WORKSPACE_ID") != "" || getenv(lookup, "CMUX_SURFACE_ID") != "" ||
+		getenv(lookup, "CMUX_REMOTE_TRANSPORT") != "" {
+		return "cmux"
+	}
+	if getenv(lookup, "WMUX") == "1" || getenv(lookup, "WMUX_SURFACE_ID") != "" {
+		return "wmux"
+	}
+	if !tern {
+		term := strings.ToLower(getenv(lookup, "TERM"))
+		if strings.HasPrefix(term, "screen") {
+			return "screen"
+		}
+	}
+	return ""
+}
+
 // Pane returns the Tern daemon socket path and pane block ID from the process
 // environment (`TERN_PANE_SOCKET` and `TERN_PANE`).
 // upstream: packages/coding-agent/src/tools/browser/tern/kind.ts:23

@@ -31,6 +31,12 @@ const (
 	// sessions (including single-turn / oracle proofs) pay zero cost and see zero
 	// context mutation unless explicitly shaken.
 	supersedeReadsMinMessages = 8
+
+	// shakeCallArgMinTokens matches upstream DEFAULT_TOOL_CALL_ARG_MIN_TOKENS
+	// (`efd53c27ef`): when one string argument reaches 200 tokens, its whole
+	// paired (toolCall, toolResult) exchange is collapsed without rewriting
+	// tool-call arguments with placeholders.
+	shakeCallArgMinTokens = 200
 )
 
 // WriteSpill persists an elided toolResult body to a session spill file and
@@ -53,6 +59,7 @@ type ShakeResult struct {
 	Mode                  ShakeMode
 	ToolResultsElided     int
 	SupersededReadsElided int
+	ExchangesCollapsed    int
 	ImagesDropped         int
 	ThinkingBlocksDropped int
 	CharsFreed            int
@@ -108,6 +115,13 @@ func FormatShakeSummary(r ShakeResult) string {
 				noun = "tool result"
 			}
 			parts = append(parts, fmt.Sprintf("%d %s", r.ToolResultsElided, noun))
+		}
+		if r.ExchangesCollapsed > 0 {
+			noun := "collapsed exchanges"
+			if r.ExchangesCollapsed == 1 {
+				noun = "collapsed exchange"
+			}
+			parts = append(parts, fmt.Sprintf("%d %s", r.ExchangesCollapsed, noun))
 		}
 		if r.SupersededReadsElided > 0 {
 			noun := "superseded reads"
@@ -264,7 +278,7 @@ func (m *manager) handleShakeCommand(ctx sdk.Context, args string) {
 	m.mu.Unlock()
 
 	res := m.planShakeOnBranch(ctx, sid, mode)
-	if res.CharsFreed > 0 || res.ImagesDropped > 0 || res.ThinkingBlocksDropped > 0 || res.ToolResultsElided > 0 || res.SupersededReadsElided > 0 {
+	if res.CharsFreed > 0 || res.ImagesDropped > 0 || res.ThinkingBlocksDropped > 0 || res.ToolResultsElided > 0 || res.ExchangesCollapsed > 0 || res.SupersededReadsElided > 0 {
 		ctx.Notify(FormatShakeSummary(res), "info")
 		return
 	}
@@ -501,6 +515,14 @@ func (m *manager) planShakeOnBranch(ctx sdk.Context, sid string, mode ShakeMode)
 		}
 	}
 	if wantElide {
+		n, chars, changed := m.collapseOversizedToolExchanges(ctx, sid, msgs)
+		res.ExchangesCollapsed += n
+		res.CharsFreed += chars
+		for idx, content := range changed {
+			edited[idx] = content
+		}
+	}
+	if wantElide {
 		n, chars, changed := m.elideLargeToolResults(ctx, sid, msgs)
 		res.ToolResultsElided += n
 		res.CharsFreed += chars
@@ -610,6 +632,15 @@ func (m *manager) applyShakeOnContext(ctx sdk.Context, messages []any, protected
 	}
 	if elideOn && resolveSupersedeReads(ctx) {
 		n, _, changed := elideSupersededReads(msgMaps)
+		if n > 0 {
+			for idx, content := range changed {
+				msgMaps[idx]["content"] = content
+			}
+			mutated = true
+		}
+	}
+	if elideOn {
+		n, _, changed := m.collapseOversizedToolExchanges(ctx, sid, msgMaps)
 		if n > 0 {
 			for idx, content := range changed {
 				msgMaps[idx]["content"] = content
@@ -809,6 +840,8 @@ func (m *manager) elideLargeToolResults(ctx sdk.Context, sid string, msgs []map[
 		}
 	}
 
+	callsByID := collectToolCallBlocks(msgs, lastBoundaryIdx)
+
 	elided := 0
 	charsFreed := 0
 	changed := map[int]any{}
@@ -820,8 +853,12 @@ func (m *manager) elideLargeToolResults(ctx sdk.Context, sid string, msgs []map[
 		if strField(msg, "role") != "toolResult" {
 			continue
 		}
+		if isCollapsedToolResultMeta(msg) {
+			continue
+		}
 		toolName := strField(msg, "toolName")
-		if isProtectedShakeTool(toolName) {
+		call := callsByID[strField(msg, "toolCallId")]
+		if isProtectedShakeToolResult(toolName, call) {
 			continue
 		}
 		origText, nonTextBlocks := extractToolResultTextAndNonText(msg)
@@ -858,8 +895,224 @@ func isProtectedShakeTool(toolName string) bool {
 	return false
 }
 
+// isProtectedShakeToolResult mirrors upstream isProtectedToolResult with
+// AGGRESSIVE_SHAKE_CONFIG.protectedTools = ["skill", isSkillReadToolResult]
+// (packages/agent/src/compaction/tool-protection.ts:47-55, shake.ts:109).
+func isProtectedShakeToolResult(toolName string, call map[string]any) bool {
+	if isProtectedShakeTool(toolName) {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(toolName), "read") && call != nil &&
+		strings.EqualFold(strings.TrimSpace(strField(call, "name")), "read") {
+		if args, ok := call["arguments"].(map[string]any); ok {
+			if path, ok := args["path"].(string); ok && strings.HasPrefix(path, "skill://") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func collectToolCallBlocks(msgs []map[string]any, limit int) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	if limit < 0 || limit > len(msgs) {
+		limit = len(msgs)
+	}
+	for i := 0; i < limit; i++ {
+		msg := msgs[i]
+		if msg == nil || strField(msg, "role") != "assistant" {
+			continue
+		}
+		blocks, ok := msg["content"].([]any)
+		if !ok {
+			continue
+		}
+		for _, rawB := range blocks {
+			bm, ok := rawB.(map[string]any)
+			if !ok || strField(bm, "type") != "toolCall" {
+				continue
+			}
+			if id := strField(bm, "id"); id != "" {
+				out[id] = bm
+			}
+		}
+	}
+	return out
+}
+
+func isCollapsedToolResultMeta(msg map[string]any) bool {
+	if msg == nil {
+		return false
+	}
+	return boolField(msg, "collapsedStub") || msg["collapsedAt"] != nil
+}
+
+func isCollapsedToolResult(msg map[string]any, origText string) bool {
+	return isCollapsedToolResultMeta(msg) || strings.HasPrefix(origText, "[collapsed 1 tool call (")
+}
+
 func isAlreadyElidedText(text string) bool {
-	return strings.Contains(text, "[…shook ") || strings.HasPrefix(text, "[Superseded by a later read")
+	return strings.Contains(text, "[…shook ") ||
+		strings.HasPrefix(text, "[Superseded by a later read") ||
+		strings.HasPrefix(text, "[collapsed 1 tool call (")
+}
+
+// collapseOversizedToolExchanges reclaims oversized tool-call inputs by collapsing
+// each older paired (toolCall, toolResult) exchange into an emptied toolCall plus
+// a compact recovery note in the paired toolResult (`efd53c27ef`), never rewriting
+// tool-call arguments with placeholders.
+func (m *manager) collapseOversizedToolExchanges(ctx sdk.Context, sid string, msgs []map[string]any) (int, int, map[int]any) {
+	lastBoundaryIdx := -1
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i] == nil {
+			continue
+		}
+		role := strField(msgs[i], "role")
+		if role == "user" || role == "assistant" {
+			lastBoundaryIdx = i
+			break
+		}
+	}
+	if lastBoundaryIdx <= 0 {
+		return 0, 0, nil
+	}
+
+	type callOwner struct {
+		msgIdx   int
+		blockIdx int
+		call     map[string]any
+	}
+	owners := make(map[string]callOwner)
+	for i := 0; i < lastBoundaryIdx; i++ {
+		msg := msgs[i]
+		if msg == nil || strField(msg, "role") != "assistant" {
+			continue
+		}
+		if msg["providerPayload"] != nil {
+			continue
+		}
+		blocks, ok := msg["content"].([]any)
+		if !ok {
+			continue
+		}
+		for bi, rawB := range blocks {
+			bm, ok := rawB.(map[string]any)
+			if !ok || strField(bm, "type") != "toolCall" {
+				continue
+			}
+			if id := strField(bm, "id"); id != "" {
+				owners[id] = callOwner{msgIdx: i, blockIdx: bi, call: bm}
+			}
+		}
+	}
+	if len(owners) == 0 {
+		return 0, 0, nil
+	}
+
+	collapsed := 0
+	charsFreed := 0
+	changed := map[int]any{}
+	clonedAssistants := map[int][]any{}
+
+	for i := 0; i < lastBoundaryIdx; i++ {
+		msg := msgs[i]
+		if msg == nil || strField(msg, "role") != "toolResult" {
+			continue
+		}
+		if isCollapsedToolResultMeta(msg) {
+			continue
+		}
+		callID := strField(msg, "toolCallId")
+		if callID == "" {
+			continue
+		}
+		owner, ok := owners[callID]
+		if !ok || owner.msgIdx >= i {
+			continue
+		}
+		if !hasOversizedToolCallInput(owner.call) {
+			continue
+		}
+		toolName := strField(msg, "toolName")
+		if toolName == "" {
+			toolName = strField(owner.call, "name")
+		}
+		if isProtectedShakeToolResult(toolName, owner.call) {
+			continue
+		}
+		origText, nonTextBlocks := extractToolResultTextAndNonText(msg)
+		if len(nonTextBlocks) > 0 || isCollapsedToolResult(msg, origText) {
+			continue
+		}
+
+		argsRaw, _ := json.Marshal(owner.call["arguments"])
+		origBytes := len(argsRaw) + len(origText)
+		spillBody := fmt.Sprintf("toolCall %s arguments:\n%s\n\ntoolResult:\n%s", toolName, string(argsRaw), origText)
+		spillPath := m.maybeWriteShakeSpill(ctx, sid, toolName+"-exchange", spillBody)
+		note := fmt.Sprintf("[collapsed 1 tool call (%s)]", toolName)
+		if spillPath != "" {
+			note = fmt.Sprintf("[collapsed 1 tool call (%s) — recover: %s]", toolName, spillPath)
+		}
+		if len(note)+2 >= origBytes {
+			continue
+		}
+
+		blocksCopy, ok := clonedAssistants[owner.msgIdx]
+		if !ok {
+			origBlocks, _ := msgs[owner.msgIdx]["content"].([]any)
+			blocksCopy = append([]any(nil), origBlocks...)
+			clonedAssistants[owner.msgIdx] = blocksCopy
+		}
+		clonedCall := make(map[string]any, len(owner.call)+1)
+		for k, v := range owner.call {
+			clonedCall[k] = v
+		}
+		// Strip provider raw/signature fields tied to the elided arguments
+		// (upstream: packages/agent/src/compaction/shake.ts:1645-1646).
+		delete(clonedCall, "rawBlock")
+		delete(clonedCall, "thoughtSignature")
+		clonedCall["arguments"] = map[string]any{}
+		blocksCopy[owner.blockIdx] = clonedCall
+		msgs[owner.msgIdx]["content"] = blocksCopy
+		changed[owner.msgIdx] = blocksCopy
+
+		newResultBlocks := []any{map[string]any{"type": "text", "text": note}}
+		msgs[i]["content"] = newResultBlocks
+		delete(msgs[i], "useless")
+		msgs[i]["collapsedStub"] = true
+		changed[i] = newResultBlocks
+
+		collapsed++
+		charsFreed += origBytes - (len(note) + 2)
+	}
+	return collapsed, charsFreed, changed
+}
+
+func hasOversizedToolCallInput(call map[string]any) bool {
+	if call == nil {
+		return false
+	}
+	rawArgs := call["arguments"]
+	switch a := rawArgs.(type) {
+	case map[string]any:
+		for _, v := range a {
+			if s, ok := v.(string); ok && estimateTokensFromChars(len(s)) >= shakeCallArgMinTokens {
+				return true
+			}
+		}
+	case string:
+		var parsed map[string]any
+		if json.Unmarshal([]byte(a), &parsed) == nil {
+			for _, v := range parsed {
+				if s, ok := v.(string); ok && estimateTokensFromChars(len(s)) >= shakeCallArgMinTokens {
+					return true
+				}
+			}
+		} else if estimateTokensFromChars(len(a)) >= shakeCallArgMinTokens {
+			return true
+		}
+	}
+	return false
 }
 
 func extractToolResultTextAndNonText(msg map[string]any) (string, []any) {
@@ -1026,6 +1279,11 @@ func elideSupersededReads(msgs []map[string]any) (int, int, map[int]any) {
 			}
 		case "toolResult":
 			if isErr, _ := msg["isError"].(bool); isErr {
+				continue
+			}
+			// Upstream packages/agent/src/compaction/shake.ts:415-416: collapsed
+			// toolResults neither supersede earlier reads nor get superseded.
+			if origText, _ := extractToolResultTextAndNonText(msg); isCollapsedToolResult(msg, origText) {
 				continue
 			}
 			tcID := strField(msg, "toolCallId")

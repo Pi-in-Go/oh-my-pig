@@ -235,6 +235,9 @@ func (s *snapshot) liveDescription(cmdName string) string {
 		if mode == "plan" || mode == "plan_paused" {
 			return "Goal: blocked by plan mode"
 		}
+		if mode == "precise" {
+			return "Goal: blocked by precise mode"
+		}
 		if mode == "goal" {
 			return "Goal: active"
 		}
@@ -253,6 +256,9 @@ func (s *snapshot) liveDescription(cmdName string) string {
 		}
 		if mode == "goal" || mode == "goal_paused" {
 			return "Plan: blocked by goal mode"
+		}
+		if mode == "precise" {
+			return "Plan: blocked by precise mode"
 		}
 		return "Plan: off"
 
@@ -274,7 +280,26 @@ func (s *snapshot) liveDescription(cmdName string) string {
 		if mode == "goal" || mode == "goal_paused" {
 			return "Vibe: blocked by goal mode"
 		}
+		if mode == "precise" {
+			return "Vibe: blocked by precise mode"
+		}
 		return "Vibe: off"
+
+	case "precise":
+		mode := s.getMode()
+		if mode == "precise" {
+			return "Precise: on"
+		}
+		if mode == "plan" || mode == "plan_paused" {
+			return "Precise: blocked by plan mode"
+		}
+		if s.getVibeActive() {
+			return "Precise: blocked by vibe mode"
+		}
+		if mode == "goal" || mode == "goal_paused" {
+			return "Precise: blocked by goal mode"
+		}
+		return "Precise: off"
 
 	case "loop":
 		mode := s.getMode()

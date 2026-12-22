@@ -96,6 +96,7 @@
 		const element = Object.assign(Object.create(null), entry);
 		const role = element.role;
 		let line = `[${showField(element.id, inspect)}] ${typeof role === "string" && /^\S+$/.test(role) ? role : showField(role, inspect)}`;
+		if (Array.isArray(element.states) && element.states.length > 0) line += ` ${element.states.join(" ")}`;
 		for (const key of ["name", "value", "description", "keyshortcuts"]) {
 			if (element[key] !== undefined)
 				line += ` ${key === "name" ? "" : `${key}=`}${showField(element[key], inspect)}`;
@@ -103,7 +104,6 @@
 		for (const [key, value] of Object.entries(element)) {
 			if (!knownElementKeys.has(key) && value !== undefined) line += ` ${key}=${showField(value, inspect)}`;
 		}
-		if (Array.isArray(element.states) && element.states.length > 0) line += ` ${element.states.join(" ")}`;
 		return line;
 	};
 	const withPrintForm = observation => {

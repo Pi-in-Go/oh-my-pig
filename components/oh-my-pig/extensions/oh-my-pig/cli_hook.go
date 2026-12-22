@@ -1,6 +1,7 @@
 package ohmypig
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -10,10 +11,28 @@ import (
 
 	"github.com/MichaelKinsy/PiG/extensions/sdk/clihook"
 
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/agents"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ompdropin"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ompsession"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/relay"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/secrets"
 )
+
+// runSecretsCLI serves `oh-my-pig secrets ...` (omp's `omp secrets` command).
+// upstream: packages/coding-agent/src/commands/secrets.ts
+func runSecretsCLI(h clihook.Env) int {
+	agentDir, fallbackDir := secrets.DefaultCLIDirs()
+	return secrets.RunCLI(secrets.CLIEnv{
+		Bin:         relay.ExtensionName,
+		Args:        h.Args[1:],
+		Stdin:       h.Stdin,
+		StdinTTY:    h.StdinTTY,
+		Stdout:      h.Stdout,
+		Stderr:      h.Stderr,
+		AgentDir:    agentDir,
+		FallbackDir: fallbackDir,
+	})
+}
 
 // The Binary resumes omp's sessions as its own. PiG chooses the session to resume (--resume's picker,
 // --continue, --session, --fork) before any extension runs, from the files of its session directory, so the
@@ -26,6 +45,12 @@ func init() {
 			return clihook.Result{
 				Handled: true,
 				Exit:    runBrowserRelayCLI(h),
+			}
+		}
+		if len(h.Args) > 0 && h.Args[0] == secrets.CLICommand {
+			return clihook.Result{
+				Handled: true,
+				Exit:    runSecretsCLI(h),
 			}
 		}
 		cwd, err := os.Getwd()
@@ -47,7 +72,17 @@ func init() {
 			_, _ = fmt.Fprintf(h.Stderr, "Error: %v\n", chdirErr)
 			return clihook.Result{Handled: true, Exit: 1}
 		}
-		return clihook.Result{Args: importOmpSessions(args, home, nextCwd, h.Getenv, h.Stderr)}
+		args, schemaCfg, schemaErr := parseOutputSchemaFlags(args, nextCwd)
+		if schemaErr != nil {
+			_, _ = fmt.Fprintf(h.Stderr, "Error: %v\n", schemaErr)
+			return clihook.Result{Handled: true, Exit: 2}
+		}
+		agents.SetHeadlessOutputSchema(schemaCfg)
+		ownPrint := schemaCfg != nil && schemaCfg.Enabled && schemaCfg.PrintMode != "json"
+		return clihook.Result{
+			Args:           importOmpSessions(args, home, nextCwd, h.Getenv, h.Stderr),
+			OwnPrintOutput: ownPrint,
+		}
 	})
 }
 
@@ -205,4 +240,137 @@ func importOmpSessions(args []string, home, cwd string, getenv func(string) stri
 		_, _ = fmt.Fprintf(stderr, "oh-my-pig: %s\n", problem)
 	}
 	return out
+}
+
+// parseOutputSchemaFlags parses and strips `--output-schema` and
+// `--output-schema-mode` before PiG parses argv, validating usage, mode,
+// picker conflicts, and schema constraints up front.
+// upstream: packages/coding-agent/src/cli/output-schema.ts + main.ts (#22397)
+func parseOutputSchemaFlags(args []string, cwd string) ([]string, *agents.HeadlessOutputSchemaConfig, error) {
+	var (
+		hasSchema     bool
+		rawSchema     string
+		hasModeFlag   bool
+		rawSchemaMode string
+		hasPrint      bool
+		cliMode       string
+		hasWaitAsync  bool
+		bareResume    bool
+		foreignPicker string
+	)
+	filtered := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			filtered = append(filtered, args[i:]...)
+			i = len(args)
+		case a == "--output-schema":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return args, nil, fmt.Errorf("--output-schema requires a JSON Schema or a file path.")
+			}
+			i++
+			hasSchema = true
+			rawSchema = args[i]
+		case strings.HasPrefix(a, "--output-schema="):
+			hasSchema = true
+			rawSchema = strings.TrimPrefix(a, "--output-schema=")
+		case a == "--output-schema-mode":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return args, nil, fmt.Errorf("--output-schema-mode requires a value (strict or permissive).")
+			}
+			i++
+			hasModeFlag = true
+			rawSchemaMode = args[i]
+		case strings.HasPrefix(a, "--output-schema-mode="):
+			hasModeFlag = true
+			rawSchemaMode = strings.TrimPrefix(a, "--output-schema-mode=")
+		default:
+			filtered = append(filtered, a)
+			switch {
+			case a == "-p" || a == "--print":
+				hasPrint = true
+			case a == "--wait-async":
+				hasWaitAsync = true
+			case a == "--mode" && i+1 < len(args):
+				cliMode = args[i+1]
+			case strings.HasPrefix(a, "--mode="):
+				cliMode = strings.TrimPrefix(a, "--mode=")
+			case a == "--resume=" || a == "-r=" || a == "--session=":
+				bareResume = true
+			case a == "--resume" || a == "-r" || a == "--session":
+				if i+1 >= len(args) || args[i+1] == "--" || strings.HasPrefix(args[i+1], "-") {
+					bareResume = true
+				}
+			case a == "--from-claude" || a == "--from-codex" || a == "--from-cursor" || a == "--from-gemini" || a == "--from-opencode":
+				foreignPicker = a
+			}
+		}
+	}
+
+	if hasModeFlag && rawSchemaMode != "strict" && rawSchemaMode != "permissive" {
+		return args, nil, fmt.Errorf("Invalid --output-schema-mode %q: expected strict or permissive.", rawSchemaMode)
+	}
+	if !hasSchema {
+		if hasModeFlag {
+			return args, nil, fmt.Errorf("--output-schema-mode requires --output-schema.")
+		}
+		return args, nil, nil
+	}
+	if strings.TrimSpace(rawSchema) == "" {
+		return args, nil, fmt.Errorf("--output-schema requires a JSON Schema or a file path.")
+	}
+
+	isProtocol := cliMode == "rpc" || cliMode == "rpc-ui" || cliMode == "acp"
+	isHeadless := hasPrint || cliMode == "text" || cliMode == "json"
+	if !isHeadless || isProtocol {
+		return args, nil, fmt.Errorf("--output-schema requires a headless run (--print or --mode text|json).")
+	}
+	if bareResume {
+		return args, nil, fmt.Errorf("--output-schema cannot open the session picker; pass a session id to --resume.")
+	}
+	if foreignPicker != "" {
+		return args, nil, fmt.Errorf("--output-schema cannot open the session picker; import with %s first, then pass its id to --resume.", foreignPicker)
+	}
+
+	schemaText := strings.TrimSpace(rawSchema)
+	if !strings.HasPrefix(schemaText, "{") {
+		readPath := schemaText
+		if !filepath.IsAbs(readPath) && cwd != "" {
+			readPath = filepath.Join(cwd, readPath)
+		}
+		rawBytes, err := os.ReadFile(readPath)
+		if err != nil {
+			return args, nil, fmt.Errorf("--output-schema: cannot read %s: %v", schemaText, err)
+		}
+		schemaText = string(rawBytes)
+	}
+
+	var parsedSchema any
+	if err := json.Unmarshal([]byte(schemaText), &parsedSchema); err != nil {
+		return args, nil, fmt.Errorf("--output-schema: invalid JSON: %v", err)
+	}
+	errMsg, unconstrained := agents.ValidateOutputSchemaDecl(parsedSchema)
+	if errMsg != "" {
+		return args, nil, fmt.Errorf("--output-schema: invalid output schema: %s", errMsg)
+	}
+	if unconstrained {
+		return args, nil, fmt.Errorf("--output-schema: the schema does not constrain the result.")
+	}
+
+	schemaMode := rawSchemaMode
+	if schemaMode == "" {
+		schemaMode = "strict"
+	}
+	printMode := "text"
+	if cliMode == "json" {
+		printMode = "json"
+	}
+	return filtered, &agents.HeadlessOutputSchemaConfig{
+		Enabled:   true,
+		Schema:    parsedSchema,
+		Mode:      schemaMode,
+		PrintMode: printMode,
+		WaitAsync: hasWaitAsync,
+	}, nil
 }

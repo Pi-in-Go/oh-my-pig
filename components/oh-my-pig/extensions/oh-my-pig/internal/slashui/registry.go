@@ -56,6 +56,7 @@ var ompSpecs = []commandSpec{
 	{name: "plan", icon: "🗺", desc: "Toggle plan mode (agent plans before executing)"},
 	{name: "plan-review", icon: "🗺", desc: "Re-open the plan review for the latest plan (plan mode only)"},
 	{name: "vibe", icon: "∿", desc: "Toggle vibe mode (direct persistent fast/good worker sessions; read-only toolset)"},
+	{name: "precise", icon: "⌖", desc: "Toggle precise mode (auto-continues when Jev detects cut corners)"},
 	{name: "guided-goal", icon: "🧭", desc: "Have the agent interview you in chat, then set up goal mode"},
 	{name: "loop", icon: "↻", desc: "Toggle loop mode. While enabled, the next prompt you send re-submits after every yield."},
 	{name: "queue", icon: "📥", desc: "Queue a message for after the agent yields"},

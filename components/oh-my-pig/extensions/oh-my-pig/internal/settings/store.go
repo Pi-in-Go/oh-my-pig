@@ -2058,6 +2058,28 @@ func (s *Store) Strings(key string) []string {
 	return out
 }
 
+// DisabledExtensions returns the effective disabled extension IDs:
+// `disabledExtensions` minus `enabledExtensions`.
+// upstream: packages/coding-agent/src/extensibility/settings.ts cfgDisabledExtensions
+func (s *Store) DisabledExtensions() []string {
+	disabled := s.Strings("disabledExtensions")
+	enabled := s.Strings("enabledExtensions")
+	if len(enabled) == 0 || len(disabled) == 0 {
+		return disabled
+	}
+	allowed := make(map[string]struct{}, len(enabled))
+	for _, id := range enabled {
+		allowed[id] = struct{}{}
+	}
+	out := make([]string, 0, len(disabled))
+	for _, id := range disabled {
+		if _, keep := allowed[id]; !keep {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func (s *Store) Any(key string) any {
 	v, _ := s.Get(key)
 	return v
@@ -2766,6 +2788,10 @@ func Float(ctx sdk.Context, key string) float64    { return StoreFor(ctx).Float(
 func String(ctx sdk.Context, key string) string    { return StoreFor(ctx).String(key) }
 func Strings(ctx sdk.Context, key string) []string { return StoreFor(ctx).Strings(key) }
 func Any(ctx sdk.Context, key string) any          { return StoreFor(ctx).Any(key) }
+
+// DisabledExtensions returns the effective disabled extension IDs for ctx
+// (`disabledExtensions` minus `enabledExtensions`).
+func DisabledExtensions(ctx sdk.Context) []string { return StoreFor(ctx).DisabledExtensions() }
 
 // OperatorAny returns key's effective value from operator layers only (no project layer).
 // Use for security-sensitive settings like bash.patterns, task.perCallModel, task.perCallModelAllow.
