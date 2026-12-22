@@ -8,6 +8,7 @@ import (
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ansi"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/legacykeys"
 )
 
 // Shared overlay primitives ported from omp 19.4.7:
@@ -314,7 +315,7 @@ func (o *reportOverlay) HandleInput(data string) (sdk.RemoteComponentResult, err
 // showFullscreenOverlay mounts a component at 100% width & height via ctx.Custom.
 func showFullscreenOverlay(ctx sdk.Context, title string, comp any) (any, error) {
 	pct100 := sdk.OverlayPercent(100)
-	return ctx.Custom(comp, sdk.RemoteOverlayOptions{
+	return ctx.Custom(legacykeys.Of(comp), sdk.RemoteOverlayOptions{
 		Title:          title,
 		Overlay:        true,
 		WidthFraction:  1.0,
@@ -333,7 +334,7 @@ func showFullscreenOverlay(ctx sdk.Context, title string, comp any) (any, error)
 func showInlineSheet(ctx sdk.Context, title string, comp any) (any, error) {
 	ansi.HideStatusBand(ctx)
 	defer ansi.RestoreStatusBand(ctx)
-	return ctx.Custom(comp, sdk.RemoteOverlayOptions{
+	return ctx.Custom(legacykeys.Of(comp), sdk.RemoteOverlayOptions{
 		Title:   title,
 		Overlay: false,
 	})
@@ -342,7 +343,7 @@ func showInlineSheet(ctx sdk.Context, title string, comp any) (any, error) {
 // showCompactOverlay mounts a bottom-anchored overlay.
 func showCompactOverlay(ctx sdk.Context, title string, comp any) (any, error) {
 	pct100 := sdk.OverlayPercent(100)
-	return ctx.Custom(comp, sdk.RemoteOverlayOptions{
+	return ctx.Custom(legacykeys.Of(comp), sdk.RemoteOverlayOptions{
 		Title:          title,
 		Overlay:        true,
 		WidthFraction:  1.0,
