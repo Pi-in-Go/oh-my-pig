@@ -15,18 +15,26 @@ import (
 
 // --- ARIA Snapshot, Extract, Screenshot, PDF, Evaluate ---
 
-func (t *cdpTab) captureAriaSnapshot(ctx context.Context, args []any, ft frameTarget) (*CallResult, error) {
-	var selector string
-	var optsMap map[string]any
-	if len(args) > 0 {
-		switch v := args[0].(type) {
-		case string:
-			selector = v
-			optsMap = argMap(args, 1)
-		case map[string]any:
-			optsMap = v
-		}
+// ariaSnapshotArgs reads tab.ariaSnapshot's (selector?, options?) arguments:
+// (selector), (selector, options), (options), or (null, options).
+func ariaSnapshotArgs(args []any) (selector string, opts map[string]any) {
+	if len(args) == 0 {
+		return "", nil
 	}
+	switch v := args[0].(type) {
+	case string:
+		return v, argMap(args, 1)
+	case map[string]any:
+		return "", v
+	case nil:
+		// ariaSnapshot(null, options): no selector, options in the second slot.
+		return "", argMap(args, 1)
+	}
+	return "", nil
+}
+
+func (t *cdpTab) captureAriaSnapshot(ctx context.Context, args []any, ft frameTarget) (*CallResult, error) {
+	selector, optsMap := ariaSnapshotArgs(args)
 	var opts ariaSnapshotOptions
 	if optsMap != nil {
 		if d, ok := optsMap["depth"].(float64); ok {
@@ -230,7 +238,7 @@ func (t *cdpTab) evaluateUser(ctx context.Context, args []any, execCtxID int64) 
 		}
 		callArgs := make([]string, 0, len(args)-1)
 		for _, a := range args[1:] {
-			b, err := json.Marshal(a)
+			b, err := json.Marshal(UnwrapPreludeLiterals(a))
 			if err != nil {
 				return nil, err
 			}
@@ -260,7 +268,7 @@ func (t *cdpTab) evaluateOnElement(ctx context.Context, elExpr string, args []an
 	}
 	callArgs := []string{elExpr}
 	for _, a := range args[1:] {
-		b, err := json.Marshal(a)
+		b, err := json.Marshal(UnwrapPreludeLiterals(a))
 		if err != nil {
 			return nil, err
 		}

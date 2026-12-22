@@ -55,9 +55,7 @@ func ParseURLPattern(raw any) (URLMatcher, error) {
 		}
 		return func(u string) bool { return strings.Contains(u, v) }, nil
 	case map[string]any:
-		if reObj, ok := v["__omp_re"].(map[string]any); ok {
-			src, _ := reObj["source"].(string)
-			flags, _ := reObj["flags"].(string)
+		if src, flags, ok := DecodePreludeRegExp(v); ok {
 			prefix := ""
 			if strings.Contains(flags, "i") {
 				prefix += "i"
@@ -77,7 +75,7 @@ func ParseURLPattern(raw any) (URLMatcher, error) {
 			}
 			return re.MatchString, nil
 		}
-		if _, isFn := v["__omp_fn"]; isFn {
+		if _, isFn := DecodePreludeFn(v); isFn {
 			return nil, fmt.Errorf("tab.waitForUrl() takes a string the URL contains, a glob with * (**/path), or a RegExp it matches, not a function")
 		}
 		return nil, fmt.Errorf("tab.waitForUrl() takes a string the URL contains, a glob with * (**/path), or a RegExp it matches, not object")
@@ -288,8 +286,47 @@ func ValidateSelector(sel string) error {
 	return nil
 }
 
+// preludeLiteralKey wraps a plain object the prelude found already shaped like a
+// marker (page data can be): `{"__omp_lit": {"__omp_fn": "..."}}`. The wrapped
+// object is data. DecodePreludeFn and DecodePreludeRegExp never see through the
+// wrapper, so a value that arrives wrapped can never be compiled or run; code that
+// hands an argument on as data calls UnwrapPreludeLiterals first.
+// upstream: tools/run-code.ts foldRunArg, tools/browser/prelude.js encodeArg (v19.8.8)
+const preludeLiteralKey = "__omp_lit"
+
+// UnwrapPreludeLiterals returns v with every `{"__omp_lit": object}` wrapper
+// replaced by the object it wraps, members unwrapped in turn. Use it only where
+// the result is plain data (an argument passed to a page function, a value
+// shown in a status line): the result of unwrapping can again be shaped like a
+// marker, and must not be given to DecodePreludeFn or DecodePreludeRegExp.
+// A wrapper whose payload is not an object is not one the prelude writes and is
+// left as it is. v is not modified.
+func UnwrapPreludeLiterals(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		if len(t) == 1 {
+			if inner, ok := t[preludeLiteralKey].(map[string]any); ok {
+				t = inner
+			}
+		}
+		out := make(map[string]any, len(t))
+		for k, item := range t {
+			out[k] = UnwrapPreludeLiterals(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = UnwrapPreludeLiterals(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
 // DecodePreludeFn extracts the JavaScript source from a prelude-encoded function
-// marker `{"__omp_fn": "..."}`.
+// marker `{"__omp_fn": "..."}`. A literal-wrapped object is not a marker.
 func DecodePreludeFn(raw any) (string, bool) {
 	m, ok := raw.(map[string]any)
 	if !ok || len(m) != 1 {
@@ -300,7 +337,8 @@ func DecodePreludeFn(raw any) (string, bool) {
 }
 
 // DecodePreludeRegExp extracts (source, flags) from a prelude-encoded RegExp
-// marker `{"__omp_re": {"source": "...", "flags": "..."}}`.
+// marker `{"__omp_re": {"source": "...", "flags": "..."}}`. A literal-wrapped
+// object is not a marker.
 func DecodePreludeRegExp(raw any) (source, flags string, ok bool) {
 	m, isMap := raw.(map[string]any)
 	if !isMap || len(m) != 1 {
