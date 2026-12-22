@@ -3,9 +3,11 @@
 //
 //   - omp's first line, a `title` record, is dropped; the `session` header keeps Pi's members.
 //   - `model_usage` and `ttsr_injection` entries have no PiG counterpart: they are dropped and their children
-//     take their parent.
+//     take their parent. So is a `committed-head` custom entry, omp's saved copy of a request's system prompt.
 //   - `title_change` becomes `session_info`; `model_change` splits omp's "provider/id" into PiG's two members;
-//     a `message` with omp's `custom` or `developer` role becomes a `custom_message`.
+//     a `message` with omp's `custom` or `developer` role becomes a `custom_message`. One that omp marks
+//     `excludeFromContext` (shown to the user, never sent) becomes a `custom` entry instead, because PiG sends
+//     every `custom_message` to the model.
 //   - a snapcompact `compaction` keeps its archived history in `preserveData`, which omp appends to the summary
 //     when it builds the context (as text and as images of text). PiG sends the summary alone, so the archive's
 //     source text is written into the summary.
@@ -100,9 +102,28 @@ type entryProbe struct {
 	Model     *string `json:"model"`
 	ModelID   *string `json:"modelId"`
 	Method    string  `json:"method"`
-	Message   *struct {
-		Role string `json:"role"`
+	// CustomType names a `custom` entry's kind.
+	CustomType string `json:"customType"`
+	// Excluded is omp's mark on a `custom_message` entry that is drawn and saved but never sent to the model.
+	Excluded bool `json:"excludeFromContext"`
+	Message  *struct {
+		Role     string `json:"role"`
+		Excluded bool   `json:"excludeFromContext"`
 	} `json:"message"`
+}
+
+// excludedCustom reports a custom message omp keeps out of the model's context. PiG sends every
+// `custom_message` entry to the model, so such a message is written as a `custom` entry, which it never sends.
+// upstream: packages/agent/src/message-context.ts isExcludedFromContext,
+// packages/agent/src/compaction/messages.ts getMessageFromEntry
+func (p *entryProbe) excludedCustom() bool {
+	switch p.Type {
+	case "custom_message":
+		return p.Excluded
+	case "message":
+		return p.Message != nil && p.Message.Role == "custom" && p.Message.Excluded
+	}
+	return false
 }
 
 // probe decodes the deciding part of a record. A member of an unexpected type leaves its field empty and the
@@ -120,9 +141,17 @@ func (p *entryProbe) dropped() bool {
 	switch p.Type {
 	case "title", "session", "model_usage", "ttsr_injection":
 		return true
+	case "custom":
+		return p.CustomType == committedHeadCustomType
 	}
 	return false
 }
+
+// committedHeadCustomType is the custom entry omp v19.8 writes ahead of a model call: the system prompt and
+// tool definitions that call sends, so a resumed omp session keeps sending the same bytes. It is replay state
+// for omp alone, and omp's own exports leave its data out.
+// upstream: packages/coding-agent/src/session/session-entries.ts COMMITTED_HEAD_CUSTOM_TYPE
+const committedHeadCustomType = "committed-head"
 
 // converted reports an entry that is written in another form.
 func (p *entryProbe) converted() bool {
@@ -133,6 +162,8 @@ func (p *entryProbe) converted() bool {
 		return p.Model != nil && p.ModelID == nil
 	case "message":
 		return p.Message != nil && (p.Message.Role == "custom" || p.Message.Role == "developer")
+	case "custom_message":
+		return p.Excluded
 	case "compaction":
 		return p.Method == "snapcompact"
 	}
@@ -392,6 +423,21 @@ func (enc *entryEncoder) write(raw []byte, e *entryProbe, parent *string, res *R
 	case e.Type == "model_change" && e.converted():
 		out = base("model_change")
 		out["provider"], out["modelId"] = splitModel(*e.Model)
+	case e.excludedCustom():
+		source := obj
+		if e.Type == "message" {
+			source, _ = obj["message"].(map[string]any)
+		}
+		out = base("custom")
+		out["customType"] = source["customType"]
+		if customType, _ := source["customType"].(string); customType == "" {
+			out["customType"] = "omp:custom"
+		}
+		data := map[string]any{"content": source["content"], "excludeFromContext": true}
+		if details, ok := source["details"]; ok {
+			data["details"] = details
+		}
+		out["data"] = data
 	case e.Type == "message" && e.converted():
 		message, _ := obj["message"].(map[string]any)
 		out = base("custom_message")
