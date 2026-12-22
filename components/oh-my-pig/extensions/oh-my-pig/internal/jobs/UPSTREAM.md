@@ -40,3 +40,14 @@ None directly read; retention/cap policies are enforced by producers (`internal/
 | Step-boundary `aside` yield-queue batching for completions (folding multiple simultaneous completions into one message mid-turn) | `session/async-job-delivery.ts`, `session/agent-session.ts` | PiG SDK `SendMessageOptions.DeliverAs` supports `"steer"`, `"followUp"`, and `"nextTurn"` (no `"aside"` step-boundary queue receipt API); `DeliverNotify` (`async-notify`) uses `DeliverAs: "steer"` so mid-run notify matches arrive before the next LLM request while the job is still running, while settled job completions (`async-result`) and unexpected service exits (`launch-completion`) deliver as `"followUp"` with `TriggerTurn: true` (`FormatAsyncResultBatch` / `DeliverResults` still support multi-job batches when callers pass multiple entries). |
 | Structured subagent schema validation blocks in `async-result.md` | `session/async-job-delivery.ts:75-94` | `ResultEntry` supports agent/history URLs and `/tan` request blocks; structured schema output blocks require the agents area's schema result type to be passed through `jobs.Job`. |
 | Multimodal image blocks attached to `async-result` | `session/async-job-delivery.ts:191-195` | `sdk.Context.SendMessage` accepts string content and `internal/shell` does not extract inline terminal graphics. |
+
+## v19.8.8 re-check
+
+Re-checked against tag `v19.8.8`: the `deliveryGroup` / wave part of `packages/coding-agent/src/async/job-manager.ts` and `waveHeld` in `async/job-control.ts`, ported as `wave.go`.
+
+Changed on purpose:
+
+- A released wave is delivered as one `async-result` message by this package; omp queues the pushes back to back and its session batches them.
+- A cancelled member closes its wave when its run ends (`Done`), not at the moment `cancel` is called.
+- A settled member whose settle has not been handled yet goes out with a sibling's release, so members finishing at the same moment are never split (omp is single-threaded and needs no such rule).
+- Row eviction rules for wave members (`#waveRowOwed`) are not ported: this registry does not evict rows on a timer.

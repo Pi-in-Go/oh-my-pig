@@ -131,3 +131,26 @@ Port of omp's `bash` tool and `proc://` internal URL protocol (https://github.co
 | Process exit kill-on-drop on ungraceful SIGKILL / print-mode SIGINT without `session_shutdown` | `exec/bash-executor.ts:436-441` | Go extensions cannot run cleanup after SIGKILL; `lifecycle.OnEnd` + `OnSessionShutdown` reap all jobs, services, and `&` process groups concurrently on normal/interactive shutdown and child-session close. |
 | User `bashInterceptor.patterns` rules using JS-only regex syntax (lookaround, backreferences, sticky `y` flag) | `tools/bash-interceptor.ts:23-34` | Go's `regexp` (RE2) does not support arbitrary JS lookaround/backreferences/sticky flags. All 4 lookaround rules in `DEFAULT_BASH_INTERCEPTOR_RULES` are matched by exact Go ports, and user rules honour JS `flags` (`i`, `m`, `s`); any custom user rule RE2 cannot compile notifies the user once per session via `ctx.Notify` instead of being silently dropped. |
 | Windows graceful `SIGTERM` trap grace on cancel/timeout | `crates/shell/src/proctree.rs:846-888`, `internal/shell/proc_windows.go` | Windows has no POSIX `SIGTERM`; spawned shells and services are assigned to a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) via stdlib `syscall` lazy DLL calls so `&`-backgrounded descendants remain tracked after `bash.exe` exits and are terminated on cancel, timeout, or session shutdown/reload, but termination is immediate (`TerminateJobObject`) without a POSIX `SIGTERM` cleanup-trap grace window. |
+
+## v19.8.8 re-check
+
+Re-checked against tag `v19.8.8` (files below only; everything else in this document is still as of `v19.1.1`):
+
+- `packages/coding-agent/src/tools/bash.ts` (parameters, validation and notice call sites; not the embedded-shell job controller)
+- `packages/coding-agent/src/tools/details/bash.ts` (notice texts)
+- `packages/coding-agent/src/tools/bash-interceptor.ts` and the `bashInterceptor.patterns` default
+- `packages/coding-agent/src/async/auto-background.ts`
+- `packages/coding-agent/src/tools/output-meta.ts` (`resolveOutputSinkWindows`), `tools/streaming-output.ts` (head/tail windows only)
+- `packages/coding-agent/src/exec/tool-command-host.ts` (refusal texts only)
+- `crates/builtins/src/oom.rs`
+- `packages/coding-agent/src/prompts/tools/bash.md`
+
+Changed on purpose at v19.8.8:
+
+- `bash.md`: follows the v19.8.8 text except three sentences. "`set -e` is off" is left out because this port persists shell options across calls. "`cmd &` returns a `proc://` ID" and "Quick unattended successes stay in `proc://`" are left out because `&` jobs are not registered as `proc://` jobs here (no embedded shell job controller); they end with the session as before.
+- `async` parameter: removed as upstream did. `Config.AsyncEnabled` and the second argument of `DefinitionForSession` are kept, unused, for callers outside this package.
+- OOM priority: omp raises `oom_score_adj` in the forked child before `exec`; Go has no pre-exec hook, so `RaiseChildOOMScore` writes `/proc/<pid>/oom_score_adj` right after the child starts.
+- Perl in-place interceptor rule: recognized in both spellings (`\"` as in the old default, bare `"` as in v19.8.8) and matched by a hand-written matcher checked against the regex with a differential fixture (`testdata/interceptor_perl_diff.txt.gz`).
+- `foregroundWindowForTests`: a test-only replacement for the fixed 60s window.
+
+Not ported from v19.8.8: `proc://` IDs for `cmd &` jobs (`shell-job-controller.ts`, `bash-promoted.md`), `proc://<id>/streams`, the background-job approval refusal (`JOB_APPROVAL_UNAVAILABLE`), file-move pairing (`tools/file-changes.ts`; this package keeps no change journal).

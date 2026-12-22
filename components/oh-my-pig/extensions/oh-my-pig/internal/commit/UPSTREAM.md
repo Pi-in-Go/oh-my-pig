@@ -31,3 +31,9 @@ Port of omp's selective-commit eval namespace (`commit`) and change journal (htt
 | `commit.js` / `commit.py` hash algorithm compatibility with Bun.hash | `commit/selective/journal.ts:146,374` | Uses Go's `crypto/sha256` (truncated to uint64 base-36) instead of `Bun.hash` (wyhash) for blob keys and `sum` checksums. Journal format (`changes.jsonl`, gzipped `blobs/`, record schema) is identical; a journal created by Go replays cleanly in Go (cross-process replay against a Bun-written journal would treat mismatched `sum` as unreplayable). |
 | Agentic/conventional commit generators (`omp commit` CLI subcommand) | `commit/agentic/*`, `commit/conventional/*` | Out of scope for the selective-commit eval prelude and `/commit` slash command (now ported in `internal/modes`). |
 | `Intl.Segmenter` ICU word segmentation for `FormatPatchPreview` | `commit/selective/preview.ts:26` | Uses a pure-Go Unicode word/punctuation/whitespace/CJK segmenter matching `Intl.Segmenter("en", { granularity: "word" })` across ASCII, Latin, punctuation, CJK, and emoji without external ICU dependencies. |
+
+## v19.8.8 re-check
+
+Checked only: this package writes no worktree files itself (index and tree changes go through `git apply --cached`, `git read-tree` and `git update-index`; its own writes are the temporary index, the message file and the journal under the git directory), so the symlink-safe worktree writes of `crates/vcs/src/git/{mutate,patch,worktree}.rs` (v19.8.8) have no counterpart here.
+
+Not re-synced to v19.8.8: `commit/selective/{attribution,draft}.ts` and `prelude.{js,py}` (still as of the tag named above).

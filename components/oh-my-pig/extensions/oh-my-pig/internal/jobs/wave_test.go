@@ -201,7 +201,7 @@ func TestWaveReleaseSkipsMembersAWaitWatches(t *testing.T) {
 	unwatch()
 	// Left unconsumed by the wait, both still reach the owner.
 	got := s.next(t, 3*time.Second)
-	if len(s.ch) == 0 && !(strings.Contains(got, "result-a") && strings.Contains(got, "result-b")) {
+	if !(strings.Contains(got, "result-a") && strings.Contains(got, "result-b")) {
 		got += s.next(t, 3*time.Second)
 	}
 	if !strings.Contains(got, "result-a") || !strings.Contains(got, "result-b") {
