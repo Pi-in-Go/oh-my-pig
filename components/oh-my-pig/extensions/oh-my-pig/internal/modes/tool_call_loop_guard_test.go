@@ -233,7 +233,14 @@ func TestToolCallLoopGuardEmptyPollStreak(t *testing.T) {
 		}
 		return msg, []any{res}
 	}
+	// Alternate the two places the flags can sit: on the result, as omp sets
+	// them, and in its details, as the port's `wait` does.
+	emptyWaits := 0
 	emptyWait := func() (map[string]any, []any) {
+		emptyWaits++
+		if emptyWaits%2 == 0 {
+			return turn("wait", map[string]any{}, "Nothing to wait for.", map[string]any{"details": map[string]any{"op": "wait", "useless": true, "noop": true}})
+		}
 		return turn("wait", map[string]any{}, "Nothing to wait for.", map[string]any{"useless": true, "noop": true})
 	}
 	bash := func() (map[string]any, []any) {

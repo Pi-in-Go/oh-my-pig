@@ -118,7 +118,7 @@ func (g *ToolCallLoopGuard) RecordTurn(msg map[string]any, rawResults []any) *Re
 		res := resultByID[tc.ID]
 		noop := false
 		if res != nil {
-			noop, _ = res["noop"].(bool)
+			noop = loopGuardResultFlag(res, "noop")
 		}
 		if !g.exemptTools[tc.Name] || !noop {
 			emptyPoll = false
@@ -157,7 +157,7 @@ func (g *ToolCallLoopGuard) RecordTurn(msg map[string]any, rawResults []any) *Re
 				allUseless = false
 				break
 			}
-			if u, _ := res["useless"].(bool); !u {
+			if !loopGuardResultFlag(res, "useless") {
 				allUseless = false
 				break
 			}
@@ -224,7 +224,7 @@ func (g *ToolCallLoopGuard) isExemptCall(tc loopGuardToolCall, res map[string]an
 		return false
 	}
 	if res != nil {
-		if noop, _ := res["noop"].(bool); noop {
+		if loopGuardResultFlag(res, "noop") {
 			return false
 		}
 	}
@@ -357,6 +357,24 @@ func extractLoopGuardToolCalls(msg map[string]any) []loopGuardToolCall {
 		out = append(out, loopGuardToolCall{ID: id, Name: name, Arguments: args})
 	}
 	return out
+}
+
+// loopGuardResultFlag reads a boolean a tool set on its result. omp tools set
+// `useless` and `noop` on the result itself; the PiG SDK gives a tool no such
+// field, so the port's tools carry them in the result's details, and both
+// places are read.
+func loopGuardResultFlag(res map[string]any, name string) bool {
+	if res == nil {
+		return false
+	}
+	if v, _ := res[name].(bool); v {
+		return true
+	}
+	if details, ok := res["details"].(map[string]any); ok {
+		v, _ := details[name].(bool)
+		return v
+	}
+	return false
 }
 
 func indexLoopGuardToolResults(rawResults []any) map[string]map[string]any {

@@ -602,6 +602,31 @@ func wireLineageAndIntent() {
 
 	// upstream: sdk.ts:4673, main.ts:2445 — cfg:// write approval is available
 	// only in top-level interactive TUI sessions (not print/RPC/subagents).
+	// upstream: sdk.ts (`interactiveChrome: options.printMode !== true`). A
+	// print run (text or JSON output) has no reader looking at rendered
+	// replies; RPC and TUI do.
+	prompt.InteractiveChrome = func(ctx sdk.Context) bool {
+		var zero sdk.Context
+		if ctx == zero {
+			return true
+		}
+		mode := ctx.Mode()
+		return mode != "print" && mode != "json"
+	}
+	// upstream: sdk.ts (`secretsEnabled: isSecretsPasteEnabled(...)`)
+	prompt.Secrets = secrets.PasteEnabled
+	// A model-instructions file that failed to parse is skipped; say so once
+	// where the user sees it instead of dropping the reason.
+	prompt.ModelInstructionWarning = func(ctx sdk.Context, message string) {
+		var zero sdk.Context
+		if ctx == zero || strings.TrimSpace(message) == "" {
+			return
+		}
+		ctx.Notify(message, "warning")
+	}
+	// prompt.RenderBlocks stays nil: the section that offers `:::` blocks and
+	// path chips must be off until a frontend draws them.
+
 	prompt.SettingsApproval = func(ctx sdk.Context) bool {
 		return !agents.IsSubagent(ctx) && isInteractiveTUI(ctx)
 	}

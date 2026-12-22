@@ -185,7 +185,7 @@ func (rt *Runtime) ExecuteWait(ctx sdk.Context) (sdk.ToolResult, error) {
 	if len(waited) == 0 {
 		return sdk.ToolResult{
 			Content: "Nothing to wait for: no background job or service you started is running, and no agent you messaged this run owes a reply. Other agents' results and messages arrive on their own.",
-			Details: CoordinationDetails{Op: "wait", Jobs: []JobSnapshot{}},
+			Details: CoordinationDetails{Op: "wait", Jobs: []JobSnapshot{}, Useless: true, Noop: true},
 		}, nil
 	}
 

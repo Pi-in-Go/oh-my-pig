@@ -558,7 +558,7 @@ func (c *controller) enterVibeMode(ctx sdk.Context, sid string, persistModeChang
 			},
 		})
 	}
-	ctx.Notify("Vibe mode enabled. You direct fast/good worker sessions; toolset is read + optional parent Todo + vibe tools.", "info")
+	ctx.Notify("Vibe mode enabled.", "info")
 	return nil
 }
 

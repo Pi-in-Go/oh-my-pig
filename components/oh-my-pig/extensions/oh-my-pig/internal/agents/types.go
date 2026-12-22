@@ -421,6 +421,12 @@ type CoordinationDetails struct {
 	Cancelled   []CancelSummary         `json:"cancelled,omitempty"`
 	Agents      []AgentActivitySnapshot `json:"agents,omitempty"`
 	Interrupted bool                    `json:"interrupted,omitempty"`
+	// Useless and Noop mark a `wait` that had nothing to wait for: it told the
+	// model nothing and changed nothing. The loop guard counts a run of such
+	// polls as a loop of its own.
+	// upstream: packages/coding-agent/src/tools/wait.ts (useless, noop)
+	Useless bool `json:"useless,omitempty"`
+	Noop    bool `json:"noop,omitempty"`
 }
 
 // MarshalJSON preserves `"jobs": []` on `wait`/`cancel` details (where omp
@@ -438,6 +444,8 @@ func (d CoordinationDetails) MarshalJSON() ([]byte, error) {
 			Cancelled   []CancelSummary         `json:"cancelled,omitempty"`
 			Agents      []AgentActivitySnapshot `json:"agents,omitempty"`
 			Interrupted bool                    `json:"interrupted,omitempty"`
+			Useless     bool                    `json:"useless,omitempty"`
+			Noop        bool                    `json:"noop,omitempty"`
 		}
 		return json.Marshal(alias(d))
 	}

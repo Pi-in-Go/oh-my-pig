@@ -98,6 +98,13 @@ func resolveMode(ctx sdk.Context) SecretsMode {
 	return ModeAuto
 }
 
+// PasteEnabled reports whether secret placeholders can appear in ctx's
+// session: `secrets.enabled` is anything but off.
+// upstream: packages/coding-agent/src/secrets/settings.ts (isSecretsPasteEnabled)
+func PasteEnabled(ctx sdk.Context) bool {
+	return resolveMode(ctx) != ModeOff
+}
+
 func sessionIDOf(ctx sdk.Context) string {
 	var zero sdk.Context
 	if ctx == zero {
