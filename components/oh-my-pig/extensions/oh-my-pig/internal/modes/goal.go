@@ -1203,11 +1203,26 @@ func (m *manager) promptGoalBudgetEdit(ctx sdk.Context, sid string) error {
 	return m.applyGoalBudgetArg(ctx, sid, raw)
 }
 
+// parseGoalBudgetDigits reads a budget made only of ASCII digits.
+func parseGoalBudgetDigits(s string) (int, error) {
+	if s == "" {
+		return 0, strconv.ErrSyntax
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return 0, strconv.ErrSyntax
+		}
+	}
+	return strconv.Atoi(s)
+}
+
 func (m *manager) applyGoalBudgetArg(ctx sdk.Context, sid, raw string) error {
 	trimmed := strings.ToLower(strings.TrimSpace(raw))
 	var next *int
 	if trimmed != "off" {
-		n, err := strconv.Atoi(trimmed)
+		// The whole argument must be the number: `12k`, `1e6` or `+5` is refused,
+		// not read as part of it (omp 19.8.x).
+		n, err := parseGoalBudgetDigits(trimmed)
 		if err != nil || n <= 0 {
 			notifyError(ctx, "Goal budget must be a positive integer or `off`.")
 			return nil

@@ -67,6 +67,7 @@ func RenderOrchestrateNotice(tools []string) string {
 // upstream: packages/coding-agent/src/modes/magic-keywords.ts:74-89
 func RenderWorkflowNotice(ctx MagicKeywordContext) string {
 	return renderTemplate(workflowNoticeTemplate, templateData{
+		Lists: map[string][]string{"tools": ctx.Tools},
 		Bools: map[string]bool{
 			"taskBatch":      ctx.TaskBatch,
 			"scoutAvailable": ctx.ScoutAvailable,

@@ -51,6 +51,9 @@ type ToolCallLoopGuard struct {
 	count              int
 	lastNormalizedHash string
 	lastAssistantText  string
+	// noopPollCount counts consecutive turns made only of exempt polls their tool
+	// flagged `noop` (a wait with nothing to wait for).
+	noopPollCount int
 }
 
 // NewToolCallLoopGuard creates a loop guard with threshold and exempt tool names.
@@ -79,6 +82,7 @@ func (g *ToolCallLoopGuard) Reset() {
 	g.count = 0
 	g.lastNormalizedHash = ""
 	g.lastAssistantText = ""
+	g.noopPollCount = 0
 }
 
 type loopGuardToolCall struct {
@@ -103,6 +107,41 @@ func (g *ToolCallLoopGuard) RecordTurn(msg map[string]any, rawResults []any) *Re
 	}
 
 	resultByID := indexLoopGuardToolResults(rawResults)
+
+	// An exempt poll its tool flagged `noop` is transparent to the repetition
+	// streak below (alternating one with a repeated call hides neither loop), but
+	// a run of them is its own loop, reported once the streak reaches the
+	// threshold.
+	// upstream: packages/ai/src/utils/tool-call-loop-guard.ts (v19.8.8) recordTurn
+	emptyPoll := true
+	for _, tc := range calls {
+		res := resultByID[tc.ID]
+		noop := false
+		if res != nil {
+			noop, _ = res["noop"].(bool)
+		}
+		if !g.exemptTools[tc.Name] || !noop {
+			emptyPoll = false
+			break
+		}
+	}
+	if emptyPoll {
+		g.noopPollCount++
+		if g.noopPollCount < g.threshold {
+			return nil
+		}
+		report := calls[0]
+		argsBytes, _ := json.Marshal(canonicalizeLoopGuardValue(report.Arguments))
+		return &RepeatedToolCallDetection{
+			Kind:             "repeated_tool_call",
+			ToolName:         report.Name,
+			Count:            g.noopPollCount,
+			ResultSummary:    summarizeLoopGuardToolResult(resultByID[report.ID]),
+			ArgumentsSummary: summarizeLoopGuardText(string(argsBytes), toolCallLoopArgumentSummary),
+		}
+	}
+	g.noopPollCount = 0
+
 	allExempt := true
 	for _, tc := range calls {
 		if !g.isExemptCall(tc, resultByID[tc.ID]) {

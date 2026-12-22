@@ -130,6 +130,30 @@ var MemoryBackend func(ctx sdk.Context) string
 // notes are non-empty, or "" otherwise. Nil by default (no-op on default sessions).
 var ContextNotesInstructions func(ctx sdk.Context) string
 
+// InteractiveChrome reports whether a reader sees ctx's replies rendered. False for a
+// print run: the LaTeX/color line and the personality block are then left out. Nil
+// defaults to true.
+// upstream: packages/coding-agent/src/sdk.ts (`interactiveChrome: options.printMode !== true`,
+// `personality: agentKind === "sub" || options.printMode === true ? "none" : ...`)
+var InteractiveChrome func(ctx sdk.Context) bool
+
+// RenderBlocks reports whether ctx's reader UI draws `:::` directive blocks,
+// `path:line` chips and `agent://`/`proc://` status chips, which turns on the prompt
+// section that offers them. Nil by default (false): the section must stay off until
+// the frontend draws those blocks.
+// upstream: packages/coding-agent/src/sdk.ts (`renderBlocks: tuiTranscript`)
+var RenderBlocks func(ctx sdk.Context) bool
+
+// Secrets reports whether secret placeholders (`$$SEC<N>$$`) can appear in ctx's
+// session, which adds the bullet telling the model to pass them through verbatim.
+// Nil by default (false).
+// upstream: packages/coding-agent/src/sdk.ts (`secretsEnabled: isSecretsPasteEnabled(...)`)
+var Secrets func(ctx sdk.Context) bool
+
+// ModelInstructionWarning receives one message per `model-instructions/*.md` file
+// that was skipped because it failed to parse. Nil by default (warnings dropped).
+var ModelInstructionWarning func(ctx sdk.Context, message string)
+
 // PrepareSystemPrompt optionally transforms the rendered system prompt before
 // returning it from `before_agent_start` (used by `snapcompact.PrepareInlineSystemPrompt`
 // for `snapcompact.systemPrompt: "all"|"agents-md"`). Nil or default setting is a no-op.
@@ -218,14 +242,28 @@ type BuildOptions struct {
 	ScoutAvailable *bool
 	// TaskIRCEnabled appends the IRC peer-messaging clause in Delegation gates.
 	TaskIRCEnabled bool
-	// EncourageEdits controls the `<critical>` edit-tool block (default true when nil).
-	EncourageEdits *bool
+	// InteractiveChrome reports whether a reader sees the reply rendered; it keeps the
+	// LaTeX/color line. False for a print run. Default true when nil.
+	// upstream: packages/coding-agent/src/system-prompt.ts (interactiveChrome)
+	InteractiveChrome *bool
 	// Visuals and reactions flags (all default false in oh-my-pig; omp's settings default renderMermaid/Svg/Embeds/reactions to true and autoGraph to "auto").
 	RenderMermaid bool
 	RenderSVG     bool
 	RenderEmbeds  bool
 	AutoGraph     bool
 	Reactions     bool
+	// RenderBlocks offers `:::` directive blocks, `path:line` chips, diff fences with a
+	// path, and `agent://`/`proc://` status chips. Default false: only a reader UI that
+	// draws them may turn it on.
+	RenderBlocks bool
+	// InlineReferences renders the `$$IMG1$$`-style inline reference bullet under
+	// # Tool I/O. omp renders it always; PiG's composer does not tag attachments that
+	// way, so the session hook leaves it off.
+	InlineReferences bool
+	// ModelInstructions are the `model-instructions/*.md` texts selected for Model.
+	// Each lands at its named anchor; an anchor the template lacks, and "append",
+	// place it after the append text in the project block.
+	ModelInstructions []ModelInstruction
 	// IntentTracing enables the intent-field bullet under # Tool I/O.
 	IntentTracing  bool
 	IntentField    string
@@ -253,7 +291,9 @@ type BuildOptions struct {
 
 // templateSlots lists every placeholder recognized in piglets/oh-my-pig/prompts/system.md.
 var templateSlots = []string{
+	"{{latex}}",
 	"{{visuals}}",
+	"{{blocks}}",
 	"{{reactions}}",
 	"{{personality}}",
 	"{{skills_and_rules_heading}}",
@@ -265,6 +305,7 @@ var templateSlots = []string{
 	"{{tool_commands}}",
 	"{{scratchpad}}",
 	"{{intent_line}}",
+	"{{inline_references}}",
 	"{{secrets_line}}",
 	"{{result_shaping}}",
 	"{{specialized_read}}",
@@ -282,17 +323,7 @@ var templateSlots = []string{
 	"{{before_editing_destructive}}",
 	"{{workflow_step2}}",
 	"{{workflow_cleanup}}",
-}
-
-// inlineSlots are placeholders that correspond to inline Handlebars blocks
-// (`{{#if ...}}...{{/if}}` on one line) which leave an empty line when untaken,
-// unlike standalone blocks whose empty result drops the line.
-var inlineSlots = map[string]bool{
-	"{{intent_line}}":       true,
-	"{{secrets_line}}":      true,
-	"{{specialized_read}}":  true,
-	"{{specialized_write}}": true,
-	"{{model_line}}":        true,
+	"{{critical_verify}}",
 }
 
 // BuildSystemPrompt renders omp's system prompt, eval prelude guidance blocks,
@@ -401,13 +432,15 @@ func RenderTemplate(tmpl string, opts BuildOptions) string {
 		}
 	}
 
-	encourageEdits := true
-	if opts.EncourageEdits != nil {
-		encourageEdits = *opts.EncourageEdits
+	interactiveChrome := true
+	if opts.InteractiveChrome != nil {
+		interactiveChrome = *opts.InteractiveChrome
 	}
 
 	slots := map[string]string{
+		"{{latex}}":                      renderLatex(interactiveChrome),
 		"{{visuals}}":                    renderVisuals(opts),
+		"{{blocks}}":                     renderBlocks(opts.RenderBlocks),
 		"{{reactions}}":                  renderReactions(opts.Reactions),
 		"{{personality}}":                renderPersonalitySection(personalityText),
 		"{{skills_and_rules_heading}}":   renderSkillsAndRulesHeading(visibleSkills, alwaysApply, opts.Rules),
@@ -419,13 +452,14 @@ func RenderTemplate(tmpl string, opts BuildOptions) string {
 		"{{tool_commands}}":              renderToolCommands(mountedCommands, opts.ToolCommandDocs),
 		"{{scratchpad}}":                 renderScratchpad(hasTool),
 		"{{intent_line}}":                renderIntentLine(opts),
+		"{{inline_references}}":          renderInlineReferences(opts.InlineReferences),
 		"{{secrets_line}}":               renderSecretsLine(opts.SecretsEnabled),
-		"{{result_shaping}}":             strings.TrimRight(opts.ResultShaping, "\n"),
+		"{{result_shaping}}":             verbatim(opts.ResultShaping),
 		"{{specialized_read}}":           renderSpecializedRead(hasTool),
 		"{{specialized_write}}":          renderSpecializedWrite(hasTool),
 		"{{specialized_lsp}}":            renderSpecializedLSP(hasTool),
 		"{{specialized_find}}":           renderSpecializedFind(hasTool),
-		"{{edit_critical}}":              renderEditCritical(encourageEdits, hasTool),
+		"{{edit_critical}}":              renderEditCritical(hasTool),
 		"{{auto_qa}}":                    renderAutoQA(opts.AutoQAEnabled),
 		"{{exploration}}":                renderExploration(hasTool),
 		"{{ovnfs}}":                      renderOvnfs(opts.Ovnfs, hasTool),
@@ -436,12 +470,14 @@ func RenderTemplate(tmpl string, opts BuildOptions) string {
 		"{{before_editing_destructive}}": renderBeforeEditingDestructive(hasTool),
 		"{{workflow_step2}}":             renderWorkflowStep2(opts.Subagent, browserEnabled, computerEnabled),
 		"{{workflow_cleanup}}":           renderWorkflowCleanup(opts.Subagent),
+		"{{critical_verify}}":            renderCriticalVerify(opts.Subagent),
 	}
+	placed, unplaced := placeModelInstructions(tmpl, opts.ModelInstructions)
 
 	// Render system-prompt, prelude guidance, and project-prompt as separate blocks
 	// matching upstream buildSystemPrompt (system-prompt.ts:1179-1196), then join
 	// with "\n\n" for PiG's single-string systemPrompt hook.
-	blocks := []string{formatPrompt(fillSlots(tmpl, slots))}
+	blocks := []string{layoutTemplate(tmpl, slots, placed)}
 	for _, p := range preludes {
 		if text := strings.TrimSpace(p.GuidanceText(opts.Context)); text != "" {
 			blocks = append(blocks, text)
@@ -453,46 +489,171 @@ func RenderTemplate(tmpl string, opts BuildOptions) string {
 	} else if opts.IncludeWorkspaceTree && opts.Cwd != "" {
 		wsTree = BuildWorkspaceTree(opts.Cwd, BuildWorkspaceTreeOptions{Timeout: 5 * time.Second})
 	}
-	if proj := renderProjectPrompt(env, opts.Model, contextFiles, opts.Subagent, repoCtx, opts.AppendSystemPrompt, opts.IncludeWorkspaceTree, wsTree, hasTool("glob"), hasTool("read")); proj != "" {
+	if proj := renderProjectPrompt(env, opts.Model, contextFiles, opts.Subagent, repoCtx, opts.AppendSystemPrompt, unplaced, opts.IncludeWorkspaceTree, wsTree, hasTool("glob"), hasTool("read")); proj != "" {
 		blocks = append(blocks, proj)
 	}
 	return strings.Join(blocks, "\n\n")
 }
 
-// fillSlots replaces each slot line in tmpl. Standalone block slots drop their
-// line when empty (matching Handlebars stripStandalone); inline block slots leave
-// an empty line when empty, which formatPrompt then preserves or collapses.
-func fillSlots(tmpl string, slots map[string]string) string {
-	lines := strings.Split(tmpl, "\n")
-	out := make([]string, 0, len(lines))
-	for _, line := range lines {
+// verbatimMark starts a slot line that holds a data value (a personality file, a
+// rule body, a context file): its lines go into the prompt as written. verbatimNL
+// stands for the value's own newlines, so the value stays one slot line.
+const (
+	verbatimMark = "\x02"
+	verbatimNL   = "\x01"
+)
+
+// verbatim marks value as data for layoutTemplate. Blank lines at its edges are
+// dropped; everything between is kept, blank lines and trailing spaces included.
+// upstream: packages/utils/src/template.ts (Writer.block)
+func verbatim(value string) string {
+	lines := strings.Split(value, "\n")
+	first, last := 0, len(lines)-1
+	for first <= last && strings.TrimSpace(lines[first]) == "" {
+		first++
+	}
+	for last >= first && strings.TrimSpace(lines[last]) == "" {
+		last--
+	}
+	if first > last {
+		return ""
+	}
+	return verbatimMark + strings.Join(lines[first:last+1], verbatimNL)
+}
+
+// promptWriter lays prompt lines out the way omp's template writer does: a blank
+// authored line becomes one separator before the next line that is not a closing
+// tag, and a line whose tags produced nothing leaves no trace.
+// upstream: packages/utils/src/template.ts (Writer)
+type promptWriter struct {
+	lines        []string
+	pendingBlank bool
+}
+
+func (w *promptWriter) separate() {
+	if w.pendingBlank && len(w.lines) > 0 {
+		w.lines = append(w.lines, "")
+	}
+	w.pendingBlank = false
+}
+
+// text adds one authored line.
+func (w *promptWriter) text(line string) {
+	line = trimEndECMA(line)
+	if line == "" {
+		w.pendingBlank = true
+		return
+	}
+	if closingTagLine.MatchString(line) {
+		w.pendingBlank = false
+	}
+	w.separate()
+	w.lines = append(w.lines, line)
+}
+
+// data adds the lines of a value as written.
+func (w *promptWriter) data(lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	w.separate()
+	w.lines = append(w.lines, lines...)
+}
+
+// place adds text contributed to an anchor: always its own block.
+func (w *promptWriter) place(text string) {
+	w.pendingBlank = true
+	w.data(strings.Split(text, "\n"))
+	w.pendingBlank = true
+}
+
+// layoutTemplate fills the slots of tmpl and lays the result out. A slot alone on
+// its line is replaced by its value's lines, or dropped with its line when the
+// value is empty; an anchor slot receives the texts placed at it.
+func layoutTemplate(tmpl string, slots map[string]string, placed map[string][]string) string {
+	anchors := make(map[string]string, len(PromptAnchors))
+	for _, name := range PromptAnchors {
+		anchors[anchorSlot(name)] = name
+	}
+	w := &promptWriter{}
+	for _, line := range strings.Split(tmpl, "\n") {
 		trimmed := strings.TrimSpace(line)
+		if name, isAnchor := anchors[trimmed]; isAnchor {
+			for _, text := range placed[name] {
+				w.place(text)
+			}
+			continue
+		}
 		if val, isSlot := slots[trimmed]; isSlot {
 			if val == "" {
-				if inlineSlots[trimmed] {
-					out = append(out, "")
-				}
 				continue
 			}
-			out = append(out, val)
+			for _, valueLine := range strings.Split(val, "\n") {
+				if rest, isData := strings.CutPrefix(valueLine, verbatimMark); isData {
+					w.data(strings.Split(rest, verbatimNL))
+				} else {
+					w.text(valueLine)
+				}
+			}
 			continue
 		}
 		replaced := line
 		for k, v := range slots {
 			if strings.Contains(replaced, k) {
+				v = strings.ReplaceAll(strings.ReplaceAll(v, verbatimMark, ""), verbatimNL, "\n")
 				replaced = strings.ReplaceAll(replaced, k, v)
 			}
 		}
-		out = append(out, replaced)
+		for slot := range anchors {
+			replaced = strings.ReplaceAll(replaced, slot, "")
+		}
+		for _, part := range strings.Split(replaced, "\n") {
+			w.text(part)
+		}
 	}
-	return strings.Join(out, "\n")
+	return strings.Join(w.lines, "\n")
 }
 
 func renderPersonalitySection(text string) string {
 	if text == "" {
 		return ""
 	}
-	return "# Personality\n" + text
+	return "# Personality\n" + verbatim(text)
+}
+
+func renderLatex(interactiveChrome bool) string {
+	if !interactiveChrome {
+		return ""
+	}
+	return "- Final chat MAY use LaTeX math (`$`, `$$`) and color (\\textcolor, \\colorbox, \\fcolorbox)."
+}
+
+// renderBlocks is the rich-block section (`renderBlocks` upstream): directive blocks,
+// `path:line` chips, diff fences that name their file, and agent/job status chips.
+func renderBlocks(enabled bool) string {
+	if !enabled {
+		return ""
+	}
+	return strings.Join([]string{
+		"- Structure: multi-part answer? `##`/`###` sections. Blocks: `:::name Title` … `:::`, any Markdown inside; nest by giving the outer fence more colons (`::::tabs` around `:::tab`).",
+		"  - `note`, `tip`, `important`, `warning`, `caution`, `insight`: callout for what the reader NEVER miss; few per reply, NEVER for routine prose.",
+		"  - `details`: folded; long evidence (logs, full listings) that would bury the answer.",
+		"  - `tabs` of `tab Label`: alternatives of one thing (per language, per option, before/after).",
+		"  - `columns` of `column Title`: short side-by-side comparison.",
+		"  - `cards` of `card Title`: options or findings, wrapping grid.",
+		"  - `steps`: list, each item `✓`/`✗`/`○` then text: what you did and what you verified.",
+		"  - `stats`: list, each item `value · label` or `before → after · label`: measurements, sizes, counts.",
+		"  - `tree`: nested list, directories end in `/`: file or dependency trees.",
+		"- Code references as `path:line` (`src/foo.ts:42`) render as clickable chips. Changes as a ` ```diff ` fence with `---`/`+++` headers or the path after the language (` ```diff src/foo.ts `).",
+		"- Subagent or background job in prose: `agent://<id>` / `proc://<id>`; renders as a live status chip. A bare name stays plain text.",
+	}, "\n")
+}
+
+func renderInlineReferences(enabled bool) string {
+	if !enabled {
+		return ""
+	}
+	return "- Inline references: user-tagged `<TAG id=\"N\" …/>` (`IMG`, `VID`, `ATT`, `MDL`, `SEC`) becomes `$$<TAG><N>$$` (e.g. `<IMG id=\"1\" …/>` → `$$IMG1$$`, `<MDL id=\"1\" …/>` → `$$MDL1$$`). Cite by bare `$$<TAG><N>$$` token only."
 }
 
 func renderVisuals(opts BuildOptions) string {
@@ -570,8 +731,10 @@ func renderAlwaysApplyRulesBlock(alwaysApply []AlwaysApplyRule) string {
 	var b strings.Builder
 	b.WriteString("<generic-rules>")
 	for _, r := range alwaysApply {
-		b.WriteByte('\n')
-		b.WriteString(r.Content)
+		if content := verbatim(r.Content); content != "" {
+			b.WriteByte('\n')
+			b.WriteString(content)
+		}
 	}
 	b.WriteString("\n</generic-rules>")
 	return b.String()
@@ -605,12 +768,7 @@ func renderInternalURLsBody(docLines, refLines []string, hasRead bool) string {
 		b.WriteString("\n- ")
 		b.WriteString(u)
 	}
-	// Upstream system-prompt.md:72 has `{{#has tools "read"}}{{else}}\n`: the
-	// newline sits inside the else branch, so it is emitted only when `read` is
-	// absent (creating a blank line before reference lines, or merging with the
-	// following blank line into a stripped 2-blank run when refLines is empty).
 	if !hasRead {
-		b.WriteByte('\n')
 		for _, ref := range refLines {
 			b.WriteString("\n- ")
 			b.WriteString(ref)
@@ -632,10 +790,10 @@ func renderToolCommands(mounted []string, docs string) string {
 	}
 	var b strings.Builder
 	b.WriteString("# Tool Commands\n")
-	b.WriteString("Each listed tool is also a command in `bash`: run `<tool> <positional> [--flag value]`; `<tool> --help` prints usage derived from its schema.\n")
+	b.WriteString("The commands documented below (not the Tool Inventory above) run inside `bash`: `<tool-name> <positional> [--flag value]`; `<tool-name> --help` prints usage derived from its schema.\n")
 	b.WriteString("Raw JSON arguments object: `-j '<json>'`, `@file`, or `-` (stdin); bad arguments exit 2 with a usage hint.\n")
-	b.WriteString(docs)
-	return b.String()
+	b.WriteString(verbatim(docs))
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func renderScratchpad(hasTool func(string) bool) string {
@@ -663,7 +821,7 @@ func renderSecretsLine(enabled bool) string {
 	if !enabled {
 		return ""
 	}
-	return "- `$$HASH$$`, `$$HASH:CASE$$`, `$$NAME_HASH:CASE$$` output tokens: opaque strings."
+	return "- Secrets: pass `$$SEC<N>$$` (or older keyed placeholders) verbatim to tools; substituted at tool execution — NEVER guess, inspect, or decode them."
 }
 
 func renderSpecializedRead(hasTool func(string) bool) string {
@@ -694,22 +852,18 @@ func renderSpecializedFind(hasTool func(string) bool) string {
 	return "- Unknown behavior/location: descriptive `find` FIRST; NEVER guess `grep`/`glob` targets."
 }
 
-func renderEditCritical(encourageEdits bool, hasTool func(string) bool) string {
-	if !encourageEdits || !hasTool("edit") {
+func renderEditCritical(hasTool func(string) bool) string {
+	if !hasTool("edit") || !hasTool("bash") {
 		return ""
 	}
-	suffix := ""
-	if hasTool("bash") || hasTool("eval") {
-		suffix = "; NEVER sed/perl/python edits"
-	}
-	return "<critical>\nFile edits: MUST use `edit`" + suffix + ".\n</critical>"
+	return "<critical>\nNEVER use python via `bash` to issue individual edits; MUST use `edit`.\n</critical>"
 }
 
 func renderAutoQA(enabled bool) string {
 	if !enabled {
 		return ""
 	}
-	return "<critical>\nAutomated QA: any tool output inconsistent with the described behavior for its parameters → run `report_issue '<tool>: <concise description>'`. False positives fine.\n</critical>"
+	return "<critical>\nAutomated QA: any tool output inconsistent with the described behavior for its parameters → run `report_issue '<tool-name>: <concise description>'`. False positives fine; omit names, hosts, IDs, secrets.\n</critical>"
 }
 
 func renderExploration(hasTool func(string) bool) string {
@@ -739,7 +893,10 @@ func renderOvnfs(ovnfs string, hasTool func(string) bool) string {
 		"Need a second copy of a folder (risky experiment, another branch, tests or review beside the user's work)? MUST use an ovnfs checkout, not git worktree add, git clone or cp -r, unless the user asks for those:",
 		"- `cd <folder> && " + quoted + " new --name <name>` (lowercase a-z0-9._-) prints only the checkout's path, in about a second: the folder as it is now, uncommitted edits, untracked files and build dirs included. --rev <rev> starts tracked files at a commit or branch instead, without in-flight edits (to verify your patch); ignored build dirs stay.",
 		"- Work in the printed path: writes and commits stay in the checkout; git commands that discard changes run there, saving the discards first.",
-		"- Back: `" + quoted + " diff <name> [-p]` lists changes; `" + quoted + " apply <name> [--dry-run]` merges them into the folder as uncommitted edits; `" + quoted + " land <name>` puts the checkout's commits on the folder's branch, files included. Conflict? `" + quoted + " pull <name>` merges the folder's newer files into the checkout: resolve there, then apply or land again.",
+		"- Back: `" + quoted + " diff <name> [-p]` lists changes. Commit them in the checkout, then `" + quoted + " land <name>`: it copies the commits onto the folder's branch, files included, keeping the folder's uncommitted edits on top; it refuses while the checkout holds uncommitted changes.",
+		"  - Branch moved since? `" + quoted + " land <name> --rebase` replays the commits onto it.",
+		"  - Files conflict with the folder's uncommitted edits? `" + quoted + " land <name> --markers` writes the markers into the folder: resolve there, then land again.",
+		"  - User wants uncommitted edits, not commits? `" + quoted + " apply <name>` merges every change that way, flattening commits. Conflicts? `" + quoted + " pull <name>` marks them in the checkout: resolve there, then apply again.",
 		"- Done: `" + quoted + " rm <name>` discards what was not applied or landed; `" + quoted + " ls` lists checkouts; more in `" + quoted + " help`.",
 	}, "\n")
 }
@@ -864,45 +1021,69 @@ func renderBeforeEditingDestructive(hasTool func(string) bool) string {
 }
 
 func renderWorkflowStep2(subagent, browserEnabled, computerEnabled bool) string {
+	// The four closing bullets follow both branches: upstream's `{% endif %}` for the
+	// subagent test sits above them.
+	closing := []string{
+		"- Fix the root cause wherever it lives; include every directly affected caller and existing assertion in the edit.",
+		"- New tests ONLY on request or for edge cases.",
+		"- New tests MUST catch plausible consumer-visible bugs; deterministic, isolated, full-suite-safe. NEVER test wiring, echoes, source text, incidental defaults, tautologies, bare not-throw, length-grew.",
+		"- Tests your change breaks: delete ones that pin mutable contracts, update where behavior is new, NEVER re-pin.",
+	}
 	if subagent {
-		return strings.Join([]string{
+		return strings.Join(append([]string{
 			"# 2. Hand-off",
 			"- NEVER run builds, tests, linters, formatters or smoke runs unless your assignment says to; the main agent verifies once all subagents land.",
 			"- Done → yield, naming the checks to run.",
-		}, "\n")
+		}, closing...), "\n")
 	}
 	lines := []string{
 		"# 2. Verify",
-		"Run the narrowest check that exercises the change, once. Investigation: the output is the proof; no tests.",
+		"Work statically: investigate, plan, apply. Run nothing while edits are still coming. Only once you think you're done, verify, then stop:",
+		"- **Question or investigation:** read and answer; the output is the proof; execute nothing.",
+		"- **Change that keeps behavior** (rename, move, signature, import, typing): the static check the project defines (a `check`, `typecheck`, `lint`, or compile script in its manifest) is the whole verification. NEVER run tests for it. None defined? The one test file touching the edit.",
+		"- **Behavior change:** the command or test the request names; else the test files exercising the changed behavior. A whole suite ONLY when nothing narrower covers the change.",
+		"- **Edge cases the request names** (inputs, orderings, error paths, limits): MUST run each one after your last edit, as a test, script, or CLI call; reasoning a case through is not running it.",
+		"- **Asked to verify, optimize, or measure:** the request does not widen the check. Verify with the tests of the code in question and of its callers. Optimize and measure on a micro-benchmark or a scaled-down input that runs in a second: quick timings between edits are the work there, so iterate on them, and run the full case once, last. A reported slowness is the baseline; NEVER rerun the slow case to see it.",
+		"- About to edit code without knowing the project's checks? Read its manifest's scripts alongside your first reads.",
+		"- Unless you see green after your last change, continue the process, NEVER yield.",
+		"- Reported failure whose cause the code does not show? Reproduce it once before editing.",
+		"- Unrelated pre-existing failure: mention it; NEVER fix it.",
 		"- UI: verify the actual surface.",
 	}
 	if browserEnabled {
-		lines = append(lines, "  - Web: open it in a browser tab; visual proof.")
+		lines = append(lines, "  - Web: open it in a browser; visual proof.")
 	}
 	if computerEnabled {
-		lines = append(lines, "  - Native desktop: JS/Python eval `computer` helpers; fresh screenshot/accessibility proof.")
+		lines = append(lines, "  - Desktop: eval `computer` helpers; fresh screenshot/accessibility proof.")
 	}
-	lines = append(lines, "  - TUI/CLI: launch the program; observe output/state.")
+	lines = append(lines, "  - TUI: drive it in a PTY; observe output/state.")
 	if !browserEnabled || !computerEnabled {
 		lines = append(lines, "  - No runtime for changed surface: throwaway script; report visual limit.")
 	}
-	lines = append(lines,
-		"- Bug: a failing test or user report is the repro; add a regression test only when no existing test covers the path.",
-		"- Feature: prove via throwaway script; new tests ONLY for uncertain edges or on request.",
-		"- New tests MUST catch plausible consumer-visible bugs; deterministic, isolated, full-suite-safe. NEVER test wiring, echoes, source text, incidental defaults, tautologies, bare not-throw, length-grew.",
-		"- Tests your change breaks: update contract tests; delete wording/implementation ones regardless of author, NEVER re-pin.",
-	)
-	return strings.Join(lines, "\n")
+	return strings.Join(append(lines, closing...), "\n")
 }
 
 func renderWorkflowCleanup(subagent bool) string {
+	lead := "After smoke proof: permanent"
 	if subagent {
-		return "Permanent fix/feature: update docs/changelog; delete throwaway scripts."
+		lead = "Permanent"
 	}
-	return "After smoke proof: permanent fix/feature: update docs/changelog; delete throwaway scripts."
+	return lead + " fix/feature: delete throwaway scripts. Docs/changelog only when documented or user-visible behavior changed: user terms, repo's own conventions; NEVER implementation details, work logs, session narratives."
 }
 
-func renderProjectPrompt(env []EnvEntry, model string, contextFiles []ContextFile, subagent bool, repoCtx *ActiveRepoContext, appendPrompt string, includeWorkspaceTree bool, wsTree WorkspaceTree, hasGlob, hasRead bool) string {
+// renderCriticalVerify is the verification pair of the closing `<critical>` block;
+// a subagent hands verification to the main agent and gets neither line.
+func renderCriticalVerify(subagent bool) string {
+	if subagent {
+		return ""
+	}
+	return strings.Join([]string{
+		"- NEVER run checks between edits, and NEVER yield a code change unverified: after the last edit, run the cheapest checks that cover it and each edge case the request names.",
+		"- **Changed what a function returns or prints?** Tests of its callers assert on that output without naming it. Find the callers in the sources, run their test files and its own once, and update assertions on the old output.",
+	}, "\n")
+}
+
+func renderProjectPrompt(env []EnvEntry, model string, contextFiles []ContextFile, subagent bool, repoCtx *ActiveRepoContext, appendPrompt string, unplacedInstructions []string, includeWorkspaceTree bool, wsTree WorkspaceTree, hasGlob, hasRead bool) string {
 	var wsLines []string
 	for _, entry := range env {
 		wsLines = append(wsLines, "- "+entry.Label+": "+entry.Value)
@@ -919,10 +1100,14 @@ func renderProjectPrompt(env []EnvEntry, model string, contextFiles []ContextFil
 		for _, cf := range contextFiles {
 			b.WriteString("\n<file path=\"")
 			b.WriteString(cf.Path)
-			b.WriteString("\">\n")
-			// Close any unclosed fence so the rest of the prompt stays formatted.
-			// upstream: packages/coding-agent/src/system-prompt.ts:1092
-			b.WriteString(CloseCodeFence(cf.Content))
+			b.WriteString("\">")
+			// A fence a file leaves open is closed at its end, so it never swallows the
+			// rest of the prompt; the content is formatted on its own and placed as written.
+			// upstream: packages/coding-agent/src/system-prompt.ts (promptContextFiles)
+			if content := verbatim(formatPrompt(CloseCodeFence(cf.Content))); content != "" {
+				b.WriteByte('\n')
+				b.WriteString(content)
+			}
 			b.WriteString("\n</file>")
 		}
 		b.WriteString("\n</repo-rules>")
@@ -939,7 +1124,8 @@ func renderProjectPrompt(env []EnvEntry, model string, contextFiles []ContextFil
 		workspaceTreeBlock = RenderWorkspaceTreeBlock(wsTree, hasGlob, hasRead)
 	}
 
-	criticalTail := "- Before yielding, MUST verify significant behavioral changes: run the specific test, command, or scenario covering the change."
+	criticalTail := "- Before yielding, MUST verify every code change after your last edit: the cheapest checks that cover it, plus each edge case the request names. NEVER run checks while edits are still coming.\n" +
+		"- A reply to a code change MUST name the checks you ran after your last edit, and their results. None? You are not done: run them, then reply."
 	if subagent {
 		criticalTail = "- Changes complete → yield; verification is main agent's job. NEVER run it yourself unless your assignment explicitly instructs it."
 	}
@@ -954,9 +1140,16 @@ func renderProjectPrompt(env []EnvEntry, model string, contextFiles []ContextFil
 		"{{workspace_roots}}":       "",
 		"{{active_repo_context}}":   renderActiveRepoContext(repoCtx),
 		"{{project_critical_tail}}": criticalTail,
-		"{{append_prompt}}":         appendPrompt,
+		"{{append_prompt}}":         "",
 	}
-	return strings.TrimSpace(formatPrompt(fillSlots(projectPromptTemplate, slots)))
+	// The append text, then instructions with no anchor, close the block as separate
+	// verbatim paragraphs (upstream: `{% slot append %}` in project-prompt.md).
+	parts := []string{strings.TrimSpace(layoutTemplate(projectPromptTemplate, slots, nil))}
+	if appendPrompt != "" {
+		parts = append(parts, appendPrompt)
+	}
+	parts = append(parts, unplacedInstructions...)
+	return strings.TrimSpace(strings.Join(parts, "\n\n"))
 }
 
 func resolvePersonality(preset Personality, agentDir string) string {
@@ -981,7 +1174,7 @@ func renderActiveRepoContext(ctx *ActiveRepoContext) string {
 		return ""
 	}
 	rendered := strings.ReplaceAll(activeRepoContextTemplate, "{{relativeRepoRoot}}", NormalizePromptPath(ctx.RelativeRepoRoot))
-	return strings.TrimSpace(formatPrompt(rendered))
+	return strings.TrimSpace(layoutTemplate(rendered, nil, nil))
 }
 
 func hasTemplateSlot(text string) bool {
@@ -1164,10 +1357,18 @@ func registerWithClock(e *sdk.Extension, now func() time.Time, envOverride []Env
 		}
 
 		isSubagent := SubagentSession != nil && SubagentSession(ctx)
+		interactiveChrome := InteractiveChrome == nil || InteractiveChrome(ctx)
 		personality := PersonalityDefault
-		if isSubagent {
-			// upstream: packages/coding-agent/src/sdk.ts:4679-4680
+		if isSubagent || !interactiveChrome {
+			// upstream: packages/coding-agent/src/sdk.ts (subagents and print runs get "none")
 			personality = PersonalityNone
+		}
+		model := ctx.ModelQualified()
+		instructionFiles, instructionWarnings := DiscoverModelInstructionFiles(cwd, agentDir, "", trusted)
+		if ModelInstructionWarning != nil {
+			for _, w := range instructionWarnings {
+				ModelInstructionWarning(ctx, w)
+			}
 		}
 
 		var intentTracing bool
@@ -1207,7 +1408,11 @@ func registerWithClock(e *sdk.Extension, now func() time.Time, envOverride []Env
 			EvalPreludes:         eval.EnabledPreludes(ctx),
 			Context:              ctx,
 			ProjectTrusted:       trusted,
-			Model:                ctx.ModelQualified(),
+			Model:                model,
+			ModelInstructions:    ResolveModelInstructions(instructionFiles, model),
+			InteractiveChrome:    &interactiveChrome,
+			RenderBlocks:         RenderBlocks != nil && RenderBlocks(ctx),
+			SecretsEnabled:       Secrets != nil && Secrets(ctx),
 			Personality:          personality,
 			Subagent:             isSubagent,
 			TaskIRCEnabled:       taskIRCEnabled,

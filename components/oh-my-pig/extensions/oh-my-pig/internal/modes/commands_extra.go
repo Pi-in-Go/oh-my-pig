@@ -12,6 +12,7 @@ import (
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/surface"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -389,6 +390,32 @@ func (m *manager) handleDirsCommand(ctx sdk.Context, _ string) error {
 	return nil
 }
 
+// shellPathArg reads a path as pasted from a shell or Finder's "Copy as
+// Pathname": one pair of enclosing quotes goes, and outside Windows (where `\`
+// separates) every backslash escape (`Mobile\ Documents`) is the character it
+// escapes.
+// upstream: packages/coding-agent/src/slash-commands/builtin-lifecycle.ts shellPathArg (v19.8.8)
+func shellPathArg(arg string, windows bool) string {
+	trimmed := strings.TrimSpace(arg)
+	if len(trimmed) > 1 {
+		if q := trimmed[0]; (q == '"' || q == '\'') && trimmed[len(trimmed)-1] == q {
+			return trimmed[1 : len(trimmed)-1]
+		}
+	}
+	if windows || !strings.Contains(trimmed, `\`) {
+		return trimmed
+	}
+	var b strings.Builder
+	runes := []rune(trimmed)
+	for i := 0; i < len(runes); i++ {
+		if runes[i] == '\\' && i+1 < len(runes) && runes[i+1] != '\n' {
+			i++
+		}
+		b.WriteRune(runes[i])
+	}
+	return b.String()
+}
+
 // handleAddDirCommand implements `/add-dir <path>`.
 // upstream: packages/coding-agent/src/slash-commands/builtin-lifecycle.ts:131-161,659-666
 func (m *manager) handleAddDirCommand(ctx sdk.Context, args string) error {
@@ -404,7 +431,7 @@ func (m *manager) handleAddDirCommand(ctx sdk.Context, args string) error {
 		notifyWarn(ctx, formatWorkspaceDirs(lines, "Usage: /add-dir <path>"))
 		return nil
 	}
-	target := resolveDirArg(args, ctx.Cwd())
+	target := resolveDirArg(shellPathArg(args, runtime.GOOS == "windows"), ctx.Cwd())
 	info, err := os.Stat(target)
 	if err != nil {
 		notifyError(ctx, fmt.Sprintf("Directory does not exist: %s", target))

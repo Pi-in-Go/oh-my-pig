@@ -266,6 +266,10 @@ type sessionState struct {
 	btwLastInject string
 	// Additional workspace directories (/add-dir, /remove-dir, /dirs)
 	extraDirs []string
+	// Model preset the session is on (/modelpreset switch) and what it was on
+	// before its first switch (/modelpreset clear goes back to it).
+	presetName     string
+	presetBaseline *modelPresetBaseline
 
 	// Precise mode state (/precise auto-continuation)
 	preciseEnabled         bool

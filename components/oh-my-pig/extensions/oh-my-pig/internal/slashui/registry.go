@@ -115,6 +115,8 @@ var ompSpecs = []commandSpec{
 	{name: "fresh", icon: "↻", desc: "Reset provider stream state without changing the local transcript"},
 	{name: "clear", icon: "🧹", desc: "Clear the conversation context in place, keeping the session"},
 	{name: "delete", icon: "🗑", desc: "Delete the current session and start a new one"},
+	// `/reload` is the host's built-in; internal/modes registers the alias.
+	{name: "reload", icon: "↻", aliases: []string{"refresh"}, desc: "Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP)"},
 	{name: "shake", icon: "📳", desc: "Drop heavy content from context (tool results, large blocks)"},
 	{name: "handoff", icon: "➦", desc: "Compact in the background with a handoff summary (alias for /compact handoff)"},
 	{name: "pin", icon: "📌", desc: "Pin or unpin a session at the top of the resume list"},
@@ -138,7 +140,8 @@ var ompSpecs = []commandSpec{
 	// BUILTIN_MARKETPLACE_SLASH_COMMANDS (builtin-marketplace.ts):
 	{name: "marketplace", icon: "🛒", desc: "Manage marketplace plugin sources and installed plugins"},
 	{name: "plugins", icon: "📦", aliases: []string{"plugin"}, desc: "View and manage installed plugins"},
-	{name: "reload-plugins", icon: "↻", desc: "Reload plugin skills, commands, agents, and MCP"},
+	// Pre-19.8 name of /reload, still registered by internal/modes.
+	{name: "reload-plugins", icon: "↻", desc: "Reload skills, commands and tools (old name; /reload reloads everything)"},
 
 	// BUILTIN_SKILLS_SLASH_COMMANDS (builtin-skills.ts):
 	{name: "skills", icon: "✦", desc: "Search, install, and update registry skills; review learned skills"},

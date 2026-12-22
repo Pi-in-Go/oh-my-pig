@@ -882,6 +882,19 @@ func TestGoalStallDetectionAndBudgetFlip(t *testing.T) {
 	m.mu.Lock()
 	m.stateLocked("sess-goal-stall").goalState.Goal.TokensUsed = 200
 	m.mu.Unlock()
+	// A suffixed budget is refused, not read as its leading digits (omp 19.8.x).
+	for _, bad := range []string{"12k", "1e6", "+5"} {
+		_, _ = h.callCommand("goal", "budget "+bad)
+		if got := h.lastNotify(); !strings.Contains(got, "Goal budget must be a positive integer or `off`.") {
+			t.Fatalf("/goal budget %s = %q, want refusal", bad, got)
+		}
+		m.mu.Lock()
+		budget := m.stateLocked("sess-goal-stall").goalState.Goal.TokenBudget
+		m.mu.Unlock()
+		if budget != nil {
+			t.Fatalf("/goal budget %s set a budget of %d", bad, *budget)
+		}
+	}
 	_, _ = h.callCommand("goal", "budget 100")
 	foundSteer := false
 	for _, c := range h.callsTo("sendMessage") {
@@ -1090,6 +1103,10 @@ func TestLoopEscapeStopsGraceWaitAndConditionAndGoalAbortAndWindowsShell(t *test
 		}
 		if _, errMsg := h.callCommand("loop", "5 iterate"); errMsg != "" {
 			t.Fatalf("/loop failed: %s", errMsg)
+		}
+		// omp 19.7.0: the enable status only confirms the mode.
+		if got := h.lastNotify(); got != "Loop mode enabled." {
+			t.Fatalf("/loop status = %q, want only the confirmation", got)
 		}
 		h.fireEvent(sdk.EventAgentEnd, map[string]any{
 			"type":     "agent_end",

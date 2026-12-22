@@ -1,6 +1,47 @@
 # Upstream: `internal/modes`
 
-Follows omp release tag **`v19.1.1`** (`31ffee513f`).
+Follows omp release tag **`v19.1.1`** (`31ffee513f`), with the parts listed under
+"Re-checked against v19.8.8" brought to **`v19.8.8`**. Everything not listed there
+is still at the older tag and was not compared again.
+
+## Re-checked against v19.8.8
+
+| Upstream | What changed here |
+|---|---|
+| `packages/coding-agent/src/session/precise-stop-classifier.ts`, `prompts/judge/precise-stop.json`, `prompts/system/precise-mode-continue.md` | Four new judge questions. A matched anomaly investigation (`anomaly` and `measure` both at 0.85) can stand in for a corner cut; `changes_user_resources` and `authorizes_vcs_write` at 0.5 veto a continuation on both paths. Both prompt files are verbatim. |
+| `packages/ai/src/utils/tool-call-loop-guard.ts` | Empty-poll streak: turns made only of exempt calls whose result carries `noop: true` are counted on their own and reported at the threshold; they do not reset the repetition counter. The `wait` tool must set `noop` for this to fire (it lives outside this package). |
+| `packages/coding-agent/src/modes/interactive-mode.ts` (enable statuses) | `/loop` and `/precise` only confirm the mode is on. |
+| `packages/coding-agent/src/slash-commands/builtin-lifecycle.ts` (`handleReload`, `shellPathArg`) | `/refresh` is registered as the alias and asks the host for its reload; `/reload-plugins` stays as the old name. `/add-dir` takes quoted and shell-escaped paths. |
+| `packages/coding-agent/src/slash-commands/builtin-modes.ts` (`runPresetsCommand`) | `/modelpreset clear`, new usage text. |
+| `packages/coding-agent/src/slash-commands/helpers/goal.ts` | `/goal budget` takes digits only. |
+| `packages/coding-agent/src/ui/overlays/pickers/agent-hub.tsx` | The fallback Agent Hub overlay has a `/` search that matches id, display name and the task summary. |
+| `packages/coding-agent/src/prompts/system/{chillax-notice,jevify-notice,prewalk-checklist,workflow-notice}.md`, `prompts/goals/goal-continuation.md`, `prompts/system/commit-request.md` | Text re-synced. The other templates differ from v19.8.8 only in template syntax (see below). |
+
+Template syntax: omp moved from Handlebars to `{% if %}` blocks. The embedded
+templates keep the Handlebars form this package's `renderTemplate` reads; a
+`{% if "todo" in tools %}` upstream is `{{#has tools "todo"}}` here.
+
+Changed on purpose against v19.8.8:
+
+- `/reload` is the host's built-in, which runs before any extension command of
+  that name and reloads settings, context files, skills, prompts, themes and
+  extensions. omp's `keep` (hold changes for a warm prompt cache) and `tree`
+  (reload live subagents) have no host counterpart; `/refresh keep` and
+  `/refresh tree` are refused with the reason.
+- `/modelpreset`: presets stay in `model-presets.json`, not in the settings key
+  `modelPresets`. A switch applies the preset's roles as a session override of
+  `modelRoles` (never a config rewrite). `clear` goes back to the roles, model
+  and thinking level the session had before its first switch, not to a fresh
+  read of config. The config key `modelPreset` (startup preset) and
+  `modelRoleStorage` are not read or written here.
+- `workflow-notice.md` keeps the older helper signatures: `fresh_agents` on
+  `workpool`, the `@role` completion model and the `box` judge question are not
+  described because the eval prelude here does not have them.
+- `btw-user.md` keeps "NEVER use tools.": the side turn runs with
+  `toolChoice: "none"`. omp's read-only `read`/`grep`/`glob` side tools and the
+  `working` branch (answering in the agent's voice while it works, forwarding
+  requests with `<inject>`) need a host side-tool slate and `steeringTarget:
+  aside`; neither is ported.
 
 ## Upstream files followed
 
@@ -23,9 +64,9 @@ Follows omp release tag **`v19.1.1`** (`31ffee513f`).
 - `packages/coding-agent/src/modes/{magic-keywords,loop-limit,loop-condition,turn-budget,interactive-mode,settings}.ts`
 - `packages/coding-agent/src/modes/controllers/{omfg-controller,omfg-rule,btw-controller}.ts`
 - `packages/coding-agent/src/session/{btw-turn,btw-history,prewalk,settings,session-handoff,agent-session,model-controls}.ts`
-- `packages/tui/src/prompt/{magic-keywords,markdown-prose}.ts`
-- `packages/tui/src/overlays/{copy-targets,btw-history,btw-inject}.ts`
-- `packages/tui/src/tools/goal.ts`
+- `packages/coding-agent/src/ui/composer/magic-keywords.ts`, `packages/coding-agent/src/modes/view-model/prompt/markdown-prose.ts` (were under `packages/tui/src/prompt/`)
+- `packages/coding-agent/src/modes/view-model/overlays/{copy-targets,btw-inject}.ts`, `packages/coding-agent/src/session/btw-history.ts` (were under `packages/tui/src/overlays/`)
+- `packages/coding-agent/src/ui/tools/goal.tsx` (was `packages/tui/src/tools/goal.ts`)
 - `packages/utils/src/prompt.ts` (`format` post-render pass)
 - Embedded prompt templates (`internal/modes/prompts/*.md`): 22 templates copied verbatim from `packages/coding-agent/src/prompts/` (`plan-mode-*.md`, `goal-mode-active.md`, `goal-continuation.md`, `goal-budget-limit.md`, `goal-todo-context.md`, `guided-goal-interview.md`, `goal.md`, `btw-user.md`, `ultrathink-notice.md`, `chillax-notice.md`, `orchestrate-notice.md`, `workflow-notice.md`, `jevify-notice.md`, `commit-request.md`, `prewalk-plan.md`, `prewalk-continue.md`, `prewalk-checklist.md`, `omfg-user.md`) and 1 from `packages/agent/src/compaction/prompts/handoff-document.md`.
 
@@ -178,7 +219,7 @@ Summary counts across the 89 built-in commands:
 | `/restart` | Restart binary with same launch flags | **not ported** | Extension cannot exec-replace the PiG host binary |
 | `/marketplace <subcommand>` | Manage omp marketplace plugins | **not ported** | PiG uses `pig install` / `pig config` packages instead of omp marketplace |
 | `/plugins` (`plugin`) `[list\|enable\|disable]` | Manage omp npm/marketplace plugins | **not ported** | PiG uses `pig list` / `pig config` |
-| `/reload-plugins` | Reload omp plugins | **not ported** | PiG uses built-in `/reload` |
+| `/reload` (`refresh`) `[tree] [keep]` | Reload everything that reaches the context | **host built-in**, alias ported here | `/reload` is the host's command; `/refresh` asks the host for the same reload; `keep` and `tree` are refused. `/reload-plugins` (the pre-19.8 name) stays registered and refreshes skills, commands and tools |
 | `/skills <subcommand>` | Search/install from `skills.omp.sh` | **not ported** | Requires omp's `skillshare` registry client |
 | `/extensions` (`status`) | Open Extension Control Center overlay | **not ported** | Custom omp dashboard overlay; PiG has `pig status` / `pig config` |
 | `/agents` | Open Agents Hub overlay | **not ported** | Custom omp overlay; depends on subagent model-role/advisor/prewalk config |

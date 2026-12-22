@@ -614,30 +614,9 @@ func (m *manager) handleLoopCommand(ctx sdk.Context, args string) error {
 	st.loopCondition = parsed.Condition
 	m.syncStatus(ctx, st)
 
-	var b strings.Builder
-	b.WriteString("Loop mode enabled.")
-	if parsed.Limit != nil {
-		b.WriteString(" Limited to ")
-		b.WriteString(DescribeLoopLimit(*parsed.Limit))
-		b.WriteString(".")
-	}
-	if st.loopLimit != nil {
-		b.WriteString(" ")
-		b.WriteString(DescribeLoopLimitRuntime(*st.loopLimit))
-		b.WriteString(".")
-	}
-	if parsed.Condition != nil {
-		b.WriteString(" Continuing ")
-		b.WriteString(DescribeLoopCondition(*parsed.Condition))
-		b.WriteString(".")
-	}
-	if parsed.Prompt != "" {
-		b.WriteString(" Repeating it after each turn.")
-	} else {
-		b.WriteString(" Your next prompt will repeat after each turn.")
-	}
-	b.WriteString(" Escape suspends the ongoing loop; /loop again to disable.")
-	msg := b.String()
+	// The limit, the condition and the suspend key are on screen already (status
+	// line and hint), so the status only confirms the mode (omp 19.7.0).
+	msg := "Loop mode enabled."
 	m.mu.Unlock()
 
 	notifyInfo(ctx, msg)

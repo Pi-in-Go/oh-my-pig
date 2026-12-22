@@ -78,9 +78,27 @@ func TestCommandsParity_SamplingAndScheduleAndMarketplace(t *testing.T) {
 	if !strings.Contains(h.lastNotify(), "demo-plugin (enabled)") {
 		t.Fatalf("/plugins list = %q", h.lastNotify())
 	}
+	// omp 19.8.x: /reload (alias /refresh) replaces /reload-plugins. The host owns
+	// /reload; the extension registers only the alias and the old name.
 	_, _ = h.callCommand("reload-plugins", "")
 	if !strings.Contains(h.lastNotify(), "Reloaded plugin skills") {
 		t.Fatalf("/reload-plugins = %q", h.lastNotify())
+	}
+	before := len(h.callsTo("reload"))
+	_, _ = h.callCommand("refresh", "")
+	if len(h.callsTo("reload")) != before+1 {
+		t.Fatalf("/refresh did not ask the host to reload")
+	}
+	// `keep` and `tree` have no host counterpart: refused with the reason, and
+	// no reload runs under a flag that would be ignored.
+	for _, arg := range []string{"keep", "tree"} {
+		_, _ = h.callCommand("refresh", arg)
+		if got := h.lastNotify(); !strings.Contains(got, "`"+arg+"` is not available here") {
+			t.Fatalf("/refresh %s = %q", arg, got)
+		}
+	}
+	if len(h.callsTo("reload")) != before+1 {
+		t.Fatalf("/refresh with an unsupported word still reloaded")
 	}
 
 	// /extensions, /setup, /security, /local, /trace

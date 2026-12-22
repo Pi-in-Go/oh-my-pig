@@ -213,3 +213,73 @@ func TestHandleEscapeChainPriorityOrder(t *testing.T) {
 		t.Fatal("expected loop to be paused on 4th Escape")
 	}
 }
+
+// Ported from packages/ai/test/tool-call-loop-guard.test.ts (v19.8.8): empty
+// wait polls have their own streak, transparent to the repetition counter.
+func TestToolCallLoopGuardEmptyPollStreak(t *testing.T) {
+	turn := func(name string, args map[string]any, text string, extra map[string]any) (map[string]any, []any) {
+		msg := map[string]any{
+			"role": "assistant",
+			"content": []any{map[string]any{
+				"type": "toolCall", "id": "c", "name": name, "arguments": args,
+			}},
+		}
+		res := map[string]any{
+			"toolCallId": "c",
+			"content":    []any{map[string]any{"type": "text", "text": text}},
+		}
+		for k, v := range extra {
+			res[k] = v
+		}
+		return msg, []any{res}
+	}
+	emptyWait := func() (map[string]any, []any) {
+		return turn("wait", map[string]any{}, "Nothing to wait for.", map[string]any{"useless": true, "noop": true})
+	}
+	bash := func() (map[string]any, []any) {
+		return turn("bash", map[string]any{"command": "pytest -q"}, "1 failed", nil)
+	}
+	count := func(d *RepeatedToolCallDetection) int {
+		if d == nil {
+			return 0
+		}
+		return d.Count
+	}
+	run := func(g *ToolCallLoopGuard, turns ...func() (map[string]any, []any)) []int {
+		var out []int
+		for _, mk := range turns {
+			out = append(out, count(g.RecordTurn(mk())))
+		}
+		return out
+	}
+	eq := func(got, want []int) bool {
+		if len(got) != len(want) {
+			return false
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				return false
+			}
+		}
+		return true
+	}
+
+	// A run of empty wait polls is counted despite the wait exemption.
+	if got, want := run(NewToolCallLoopGuard(2, []string{"wait"}), emptyWait, emptyWait, emptyWait), []int{0, 2, 3}; !eq(got, want) {
+		t.Fatalf("empty wait run counts = %v, want %v", got, want)
+	}
+	g := NewToolCallLoopGuard(2, []string{"wait"})
+	if d := func() *RepeatedToolCallDetection { g.RecordTurn(emptyWait()); return g.RecordTurn(emptyWait()) }(); d == nil || d.ToolName != "wait" || d.ResultSummary != "Nothing to wait for." {
+		t.Fatalf("empty wait detection = %+v", d)
+	}
+
+	// Any other turn resets the streak.
+	if got, want := run(NewToolCallLoopGuard(2, []string{"wait"}), emptyWait, emptyWait, bash, emptyWait, emptyWait), []int{0, 2, 0, 0, 2}; !eq(got, want) {
+		t.Fatalf("streak reset counts = %v, want %v", got, want)
+	}
+
+	// An empty poll between two identical calls does not hide the repetition.
+	if got, want := run(NewToolCallLoopGuard(2, []string{"wait"}), bash, emptyWait, bash), []int{0, 0, 2}; !eq(got, want) {
+		t.Fatalf("interleaved counts = %v, want %v", got, want)
+	}
+}

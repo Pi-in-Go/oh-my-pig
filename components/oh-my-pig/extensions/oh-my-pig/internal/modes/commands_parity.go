@@ -29,7 +29,7 @@ import (
 //   - /schedule
 //   - /marketplace
 //   - /plugins (alias /plugin)
-//   - /reload-plugins
+//   - /refresh (alias of the host's /reload; /reload-plugins kept as the old name)
 //   - /trace
 //   - /skills registry client (search/install/update via skills.omp.sh)
 //   - /git interactive overlay (status/diff/stage/unstage/commit)
@@ -793,11 +793,41 @@ func (m *manager) handlePluginsCommand(ctx sdk.Context, args string) error {
 	return nil
 }
 
-// handleReloadPluginsCommand implements `/reload-plugins`.
-// upstream: packages/coding-agent/src/slash-commands/builtin-marketplace.ts:358-365
+// handleRefreshCommand implements `/refresh`, omp's alias of `/reload`.
+//
+// `/reload` itself is the host's built-in, which reloads settings, context
+// files, skills, prompts, themes and extensions; this alias asks the host for
+// that same reload. omp's `keep` (hold changes for a warm prompt cache) and
+// `tree` (reload live subagents) have no host counterpart: they are refused with
+// the reason instead of being accepted and ignored.
+// upstream: packages/coding-agent/src/slash-commands/builtin-lifecycle.ts handleReload (v19.8.8)
+func (m *manager) handleRefreshCommand(ctx sdk.Context, args string) error {
+	for _, word := range strings.Fields(strings.ToLower(args)) {
+		switch word {
+		case "keep":
+			notifyWarn(ctx, "`keep` is not available here: a reload cannot hold changes back for the prompt cache. Run /refresh without it.")
+		case "tree":
+			notifyWarn(ctx, "`tree` is not available here: live subagents are not reloaded; they read the current context when they next start. Run /refresh without it.")
+		default:
+			notifyWarn(ctx, "Usage: /refresh")
+		}
+		return nil
+	}
+	// The reload replaces this extension's runner, so ctx may be stale once the
+	// call returns, even when it fails part-way: nothing is sent through it
+	// afterwards. The host shows the reload itself, and a returned error.
+	if err := ctx.Reload(); err != nil {
+		return fmt.Errorf("reload failed: %w", err)
+	}
+	return nil
+}
+
+// handleReloadPluginsCommand implements `/reload-plugins`, the pre-19.8 name of
+// omp's `/reload`. It refreshes this extension's skills, commands and tools
+// without the full host reload.
 func (m *manager) handleReloadPluginsCommand(ctx sdk.Context, _ string) error {
 	ctx.RefreshTools()
-	notifyInfo(ctx, "Reloaded plugin skills and slash commands. Extension hooks and tools are unchanged; restart oh-my-pig to apply their changes.")
+	notifyInfo(ctx, "Reloaded plugin skills and slash commands. Extension hooks and tools are unchanged; /reload reloads everything.")
 	return nil
 }
 
