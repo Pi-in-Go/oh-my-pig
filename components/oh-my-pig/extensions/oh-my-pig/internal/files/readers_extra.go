@@ -25,7 +25,7 @@ var (
 
 var videoExtensions = map[string]bool{
 	".mp4": true, ".mov": true, ".mkv": true, ".webm": true,
-	".avi": true, ".m4v": true, ".flv": true, ".wmv": true, ".ts": true,
+	".avi": true, ".m4v": true, ".flv": true, ".wmv": true,
 }
 
 func isSQLiteFile(absPath string, header []byte) bool {
