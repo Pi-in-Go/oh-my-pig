@@ -12,6 +12,8 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/surface"
+
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 )
 
 // upstream: packages/coding-agent/src/goals/state.ts
@@ -844,7 +846,7 @@ func (m *manager) sendGoalBudgetLimitSteer(ctx sdk.Context, sid string, g Goal) 
 }
 
 func (m *manager) ensureGoalToolActive(ctx sdk.Context, sid string) {
-	active, err := ctx.GetActiveTools()
+	active, err := activeset.Get(ctx)
 	if err != nil {
 		return
 	}
@@ -854,16 +856,16 @@ func (m *manager) ensureGoalToolActive(ctx sdk.Context, sid string) {
 	m.mu.Lock()
 	m.stateLocked(sid).goalToolAddedByMode = true
 	m.mu.Unlock()
-	ctx.SetActiveTools(append(active, goalToolName))
+	activeset.Set(ctx, append(active, goalToolName))
 }
 
 func (m *manager) removeGoalTool(ctx sdk.Context) {
-	active, err := ctx.GetActiveTools()
+	active, err := activeset.Get(ctx)
 	if err != nil {
 		return
 	}
 	if containsString(active, goalToolName) {
-		ctx.SetActiveTools(removeString(active, goalToolName))
+		activeset.Set(ctx, removeString(active, goalToolName))
 	}
 }
 

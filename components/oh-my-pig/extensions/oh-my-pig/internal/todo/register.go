@@ -10,6 +10,7 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
@@ -265,7 +266,7 @@ func CurrentPhases(ctx sdk.Context) (bool, []TodoPhase) {
 	var activeTools []string
 	func() {
 		defer func() { _ = recover() }()
-		if tools, err := ctx.GetActiveTools(); err == nil {
+		if tools, err := activeset.Get(ctx); err == nil {
 			activeTools = tools
 		}
 	}()
@@ -876,7 +877,7 @@ func (a *app) onAgentBeforeSettle(ctx sdk.Context, data map[string]any) (any, er
 	todoEnabled := settingBool(ctx, "todo.enabled", true)
 	remindersMax := settingInt(ctx, "todo.remindersMax", defaultRemindersMax)
 
-	activeTools, activeErr := ctx.GetActiveTools()
+	activeTools, activeErr := activeset.Get(ctx)
 	todoActive := activeErr != nil || slices.Contains(activeTools, "todo")
 
 	storeMu.Lock()
@@ -1045,7 +1046,7 @@ func (a *app) onBeforeAgentStart(ctx sdk.Context, data map[string]any) (any, err
 	if !settingBool(ctx, "todo.enabled", true) || gate.PlanActive(ctx) || hasPhases {
 		return nil, nil
 	}
-	activeTools, activeErr := ctx.GetActiveTools()
+	activeTools, activeErr := activeset.Get(ctx)
 	if activeErr == nil && !slices.Contains(activeTools, "todo") {
 		return nil, nil
 	}
@@ -1121,7 +1122,7 @@ func (a *app) onTurnEnd(ctx sdk.Context, data map[string]any) (any, error) {
 	if gate.PlanActive(ctx) {
 		return nil, nil
 	}
-	activeTools, activeErr := ctx.GetActiveTools()
+	activeTools, activeErr := activeset.Get(ctx)
 	if activeErr == nil && !slices.Contains(activeTools, "todo") {
 		return nil, nil
 	}

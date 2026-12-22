@@ -8,6 +8,7 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/schemaorder"
@@ -232,7 +233,7 @@ func applySearchEnabledSettings(ctx sdk.Context) {
 		return
 	}
 
-	active, err := ctx.GetActiveTools()
+	active, err := activeset.Get(ctx)
 	if err != nil {
 		return
 	}
@@ -291,7 +292,7 @@ func applySearchEnabledSettings(ctx sdk.Context) {
 	}
 
 	if changed {
-		ctx.SetActiveTools(next)
+		activeset.Set(ctx, next)
 		toolcmd.Sync(ctx)
 	}
 }
@@ -510,7 +511,7 @@ func isFindEnabled(ctx sdk.Context) bool {
 }
 
 func updateFindToolActivation(ctx sdk.Context) {
-	active, err := ctx.GetActiveTools()
+	active, err := activeset.Get(ctx)
 	if err != nil {
 		return
 	}
@@ -565,7 +566,7 @@ func updateFindToolActivation(ctx sdk.Context) {
 		if !registered {
 			ctx.RegisterTool(intent.ToolForContext(ctx, findToolDef()))
 		}
-		ctx.SetActiveTools(insertFindInOrder(active))
+		activeset.Set(ctx, insertFindInOrder(active))
 		toolcmd.Sync(ctx)
 		if sid != "" {
 			findSessionsMu.Lock()
@@ -626,5 +627,5 @@ func removeFindFromActive(ctx sdk.Context, active []string) {
 			filtered = append(filtered, name)
 		}
 	}
-	ctx.SetActiveTools(filtered)
+	activeset.Set(ctx, filtered)
 }

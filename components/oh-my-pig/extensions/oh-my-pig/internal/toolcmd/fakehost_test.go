@@ -28,6 +28,13 @@ type fakeHostOptions struct {
 	// executeTool handles host `executeTool` calls in tests (invoked ONLY when
 	// PiG's real callableEntriesLocked exposure rules permit calling `name`).
 	executeTool func(ctx context.Context, callerID, name string, args map[string]any) sdk.AgentToolCallOutcome
+	// onSetActiveTools is called on the answering goroutine around every
+	// `setActiveTools` call: with phase "before" before the host's list
+	// changes and "after" once it has, before the call is answered. A test
+	// blocks in it to hold the extension at that point.
+	onSetActiveTools func(phase string, names []string)
+	// busy makes `isIdle` answer false: an agent run is under way.
+	busy bool
 }
 
 type fakeHost struct {
@@ -48,6 +55,8 @@ type fakeHost struct {
 	activeTools          []string
 	preparesLoadoutTools map[string]bool
 	hiddenDeclarations   []string
+	// activeReads is what every `getActiveTools` call was answered with.
+	activeReads [][]string
 }
 
 type wireFrame struct {
@@ -186,6 +195,13 @@ func (h *fakeHost) getProjectedProviderTools() []string {
 		}
 	}
 	return out
+}
+
+// getActiveReads returns what every `getActiveTools` call so far was answered with.
+func (h *fakeHost) getActiveReads() [][]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([][]string(nil), h.activeReads...)
 }
 
 func (h *fakeHost) setTools(all []sdk.ToolInfo, active []string) {
@@ -441,8 +457,11 @@ func (h *fakeHost) answer(f wireFrame) {
 	case "getActiveTools":
 		h.mu.Lock()
 		active := append([]string(nil), h.activeTools...)
+		h.activeReads = append(h.activeReads, active)
 		h.mu.Unlock()
 		result = map[string]any{"tools": active}
+	case "isIdle":
+		result = map[string]any{"idle": !h.opts.busy}
 	case "setActiveTools":
 		var names []string
 		if raw, ok := args["tools"].([]any); ok {
@@ -451,6 +470,9 @@ func (h *fakeHost) answer(f wireFrame) {
 					names = append(names, s)
 				}
 			}
+		}
+		if h.opts.onSetActiveTools != nil {
+			h.opts.onSetActiveTools("before", names)
 		}
 		// Mirror PiG coding/session_loadout.go:178-203 (planToolLoadout):
 		// tools that stay active keep their current order, newly active tools
@@ -489,6 +511,9 @@ func (h *fakeHost) answer(f wireFrame) {
 		h.activeTools = next
 		h.mu.Unlock()
 		h.runPrepareLoadout(next)
+		if h.opts.onSetActiveTools != nil {
+			h.opts.onSetActiveTools("after", names)
+		}
 		result = map[string]any{}
 	case "getSessionID":
 		result = map[string]any{"sessionId": h.opts.sessionID}

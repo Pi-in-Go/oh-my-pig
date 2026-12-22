@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 )
 
 // upstream: packages/agent/src/agent-loop.ts:2996-3069
@@ -92,7 +94,7 @@ func SuggestToolName(ctx sdk.Context, name string) string {
 	var active []string
 	var zero sdk.Context
 	if ctx != zero {
-		if tools, err := ctx.GetActiveTools(); err == nil {
+		if tools, err := activeset.Get(ctx); err == nil {
 			active = tools
 		}
 	}
@@ -158,7 +160,7 @@ func rewriteUnknownToolResultsInPlace(ctx sdk.Context, messages []any) bool {
 				var active []string
 				var zero sdk.Context
 				if ctx != zero {
-					if tools, err := ctx.GetActiveTools(); err == nil {
+					if tools, err := activeset.Get(ctx); err == nil {
 						active = tools
 					}
 				}
@@ -179,7 +181,7 @@ func rewriteUnknownToolResultsInPlace(ctx sdk.Context, messages []any) bool {
 				var active []string
 				var zero sdk.Context
 				if ctx != zero {
-					if tools, err := ctx.GetActiveTools(); err == nil {
+					if tools, err := activeset.Get(ctx); err == nil {
 						active = tools
 					}
 				}

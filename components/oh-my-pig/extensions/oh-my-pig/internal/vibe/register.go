@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/agents"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
@@ -389,9 +390,9 @@ func (c *controller) reconcileFromBranch(ctx sdk.Context, sid string) {
 	c.mu.Unlock()
 	if wasEnabled {
 		c.reg.SuspendScope(oldScope)
-		if active, err := ctx.GetActiveTools(); err == nil {
+		if active, err := activeset.Get(ctx); err == nil {
 			filtered := removeVibeTools(active)
-			ctx.SetActiveTools(filtered)
+			activeset.Set(ctx, filtered)
 		}
 		if ctx.HasUI() {
 			ctx.ClearStatus(statusKeyVibe)
@@ -408,7 +409,7 @@ func (c *controller) onBeforeAgentStart(ctx sdk.Context, _ map[string]any) (any,
 	if sid == "" || !c.isEnabled(sid) {
 		return nil, nil
 	}
-	active, _ := ctx.GetActiveTools()
+	active, _ := activeset.Get(ctx)
 	todoAvailable := slices.Contains(active, "todo")
 	content := RenderModeActivePrompt(todoAvailable)
 	return map[string]any{
@@ -510,7 +511,7 @@ func (c *controller) enterVibeMode(ctx sdk.Context, sid string, persistModeChang
 
 	prevTools := previousToolsOverride
 	if prevTools == nil {
-		active, err := ctx.GetActiveTools()
+		active, err := activeset.Get(ctx)
 		if err == nil {
 			prevTools = append([]string(nil), active...)
 		} else {
@@ -530,7 +531,7 @@ func (c *controller) enterVibeMode(ctx sdk.Context, sid string, persistModeChang
 		vibeTools = append(vibeTools, "todo")
 	}
 	vibeTools = append(vibeTools, ToolNames...)
-	ctx.SetActiveTools(vibeTools)
+	activeset.Set(ctx, vibeTools)
 
 	c.mu.Lock()
 	st := c.stateLocked(sid)
@@ -595,7 +596,7 @@ func (c *controller) exitVibeMode(ctx sdk.Context, sid string) error {
 	if restored == nil {
 		restored = []string{}
 	}
-	ctx.SetActiveTools(restored)
+	activeset.Set(ctx, restored)
 
 	c.mu.Lock()
 	if st := c.sessions[sid]; st != nil {

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
@@ -581,7 +582,7 @@ func (m *manager) onSessionStart(ctx sdk.Context, _ map[string]any) (any, error)
 	m.mu.Unlock()
 
 	// Only `goal` is managed directly here (`propose` is owned by internal/toolcmd).
-	if active, err := ctx.GetActiveTools(); err == nil && len(active) > 0 {
+	if active, err := activeset.Get(ctx); err == nil && len(active) > 0 {
 		next := append([]string(nil), active...)
 		changed := false
 		if !goalOn && containsString(next, goalToolName) {
@@ -592,7 +593,7 @@ func (m *manager) onSessionStart(ctx sdk.Context, _ map[string]any) (any, error)
 			changed = true
 		}
 		if changed {
-			ctx.SetActiveTools(next)
+			activeset.Set(ctx, next)
 		}
 	}
 
@@ -972,7 +973,7 @@ func (m *manager) onInput(ctx sdk.Context, data map[string]any) (any, error) {
 		}
 	}
 
-	activeTools, _ := ctx.GetActiveTools()
+	activeTools, _ := activeset.Get(ctx)
 	kwCtx := DefaultMagicKeywordContext(activeTools)
 	notices := BuildMagicKeywordNotices(text, kwCtx, kwSettings)
 	if len(notices) == 0 {

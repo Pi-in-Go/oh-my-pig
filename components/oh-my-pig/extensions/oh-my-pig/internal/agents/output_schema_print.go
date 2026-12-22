@@ -12,6 +12,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/PiG/extensions/sdk/clihook"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
@@ -236,13 +237,13 @@ func registerHeadlessOutputSchemaHooks(e *sdk.Extension, rt *Runtime, d *headles
 		}))
 		ctx.RegisterTool(intent.ToolForContext(ctx, yieldDef))
 
-		if active, err := ctx.GetActiveTools(); err == nil {
+		if active, err := activeset.Get(ctx); err == nil {
 			if !slices.Contains(active, "yield") {
 				next := append(slices.Clone(active), "yield")
-				ctx.SetActiveTools(next)
+				activeset.Set(ctx, next)
 			}
 		} else {
-			ctx.SetActiveTools([]string{"yield"})
+			activeset.Set(ctx, []string{"yield"})
 		}
 		return nil, nil
 	})

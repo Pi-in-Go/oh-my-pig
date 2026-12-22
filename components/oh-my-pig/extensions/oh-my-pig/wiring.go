@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/advisor"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/agents"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ansi"
@@ -773,7 +774,7 @@ func wireSlashUI() {
 			return 0, true
 		},
 		ToolCounts: func(ctx sdk.Context) (active, all int, ok bool) {
-			aList, errA := ctx.GetActiveTools()
+			aList, errA := activeset.Get(ctx)
 			tList, errT := ctx.GetAllTools()
 			if errA != nil && errT != nil {
 				return 0, 0, false

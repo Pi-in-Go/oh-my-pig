@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/eval"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
@@ -87,7 +88,7 @@ func RegisterWithRuntime(e *sdk.Extension, rt *Runtime) {
 				rt.refreshTaskToolIfChanged(ctx, sessKey, cfg, spawns, true)
 			}
 			// Refresh wait with subagent clause when active in this child.
-			if tools, err := ctx.GetActiveTools(); err != nil || slices.Contains(tools, "wait") {
+			if tools, err := activeset.Get(ctx); err != nil || slices.Contains(tools, "wait") {
 				ctx.RegisterTool(intent.ToolForContext(ctx, schemaorder.Apply(waitToolDef(rt, true, false))))
 			}
 			return nil, nil

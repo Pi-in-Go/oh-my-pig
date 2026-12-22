@@ -18,6 +18,7 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/eval"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/projecttrust"
@@ -1450,7 +1451,7 @@ func registerWithClock(e *sdk.Extension, now func() time.Time, envOverride []Env
 // tool set), and excluding any hiddenTools.
 func activeToolsFromSession(ctx sdk.Context, options map[string]any) []string {
 	var active []string
-	if tools, err := ctx.GetActiveTools(); err == nil {
+	if tools, err := activeset.Get(ctx); err == nil {
 		active = tools
 	} else {
 		active = stringSliceField(options, "selectedTools")

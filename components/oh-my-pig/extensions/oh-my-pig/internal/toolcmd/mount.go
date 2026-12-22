@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 )
 
@@ -208,6 +209,10 @@ type sessionState struct {
 
 	dispatchesMu sync.Mutex
 	dispatches   map[string]*dispatchRecorder // keyed by outer bash toolCallID
+
+	// syncMu is held by syncSession from its read of the host's active tools
+	// to its write of them. It is never held together with mu by a caller.
+	syncMu sync.Mutex
 }
 
 // dispatchRecorder accumulates tool-command dispatch records for one bash tool
@@ -795,6 +800,14 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 		return
 	}
 	sess := r.getOrCreateSession(key)
+	// One sync at a time for a session, from its read of the active tools to
+	// its write: session_start, before_agent_start, mcp_servers_change,
+	// model_select and the prompt builder each run on their own goroutine, and
+	// a sync that reads while another is between read and write computes from
+	// a list that is about to be replaced. before_agent_start waits here too,
+	// so the first request of a run goes out after the session-start sync.
+	sess.syncMu.Lock()
+	defer sess.syncMu.Unlock()
 
 	allTools, err := ctx.GetAllTools()
 	if err != nil {
@@ -1261,11 +1274,27 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 		// declared to a provider yet) may we clear with an empty list to
 		// establish initial order. After session_start we never pass an empty
 		// list, so no in-flight turn can ever observe an empty tool set.
-		if fromSessionStart && len(keptActive) > 0 && needsActiveToolReorder(activeTools, keptActive) {
-			ctx.SetActiveTools([]string{})
+		//
+		// The host's list is empty between the two calls. activeset.Replace
+		// holds every other reader and writer of this extension off for that
+		// time, and sess.syncMu (held by every sync from its read to its
+		// write) keeps a second sync from reading it: a sync that read the
+		// empty list saw no bash, took the transport for off, and wrote back
+		// `report_issue` alone, for the rest of the session. A run that is
+		// already under way keeps its list as it is, in the host's order.
+		if fromSessionStart && len(keptActive) > 0 && needsActiveToolReorder(activeTools, keptActive) && sessionIsIdle(ctx) {
+			activeset.Replace(ctx, keptActive)
+		} else {
+			ctx.SetActiveTools(keptActive)
 		}
-		ctx.SetActiveTools(keptActive)
 	}
+}
+
+// sessionIsIdle reports whether no agent run is under way. A host that cannot
+// say counts as idle: session_start comes before the first run.
+func sessionIsIdle(ctx sdk.Context) bool {
+	idle, err := ctx.IsIdle()
+	return err != nil || idle
 }
 
 // needsActiveToolReorder reports whether PiG's planToolLoadout rule (keep

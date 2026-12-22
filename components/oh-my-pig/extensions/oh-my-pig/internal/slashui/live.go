@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 )
 
 // LiveStateProvider supplies live session state for dynamic slash-command
@@ -132,7 +134,7 @@ func (s *snapshot) getToolCounts() (active, all int) {
 				return s.activeTools, s.allTools
 			}
 		}
-		if a, err := s.ctx.GetActiveTools(); err == nil {
+		if a, err := activeset.Get(s.ctx); err == nil {
 			s.activeTools = len(a)
 		}
 		if t, err := s.ctx.GetAllTools(); err == nil {

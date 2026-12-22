@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/eval"
 )
 
@@ -325,7 +326,7 @@ func prepareRatchetWith(
 			var tools []string
 			func() {
 				defer func() { _ = recover() }()
-				if active, err := ctx.GetActiveTools(); err == nil {
+				if active, err := activeset.Get(ctx); err == nil {
 					tools = active
 				}
 			}()

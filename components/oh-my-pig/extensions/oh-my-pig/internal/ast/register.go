@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
@@ -110,7 +111,7 @@ func resolveUsesCommandTransport(ctx sdk.Context) bool {
 	if !toolcmd.Enabled(ctx, "tools.commands", true) {
 		return false
 	}
-	active, err := ctx.GetActiveTools()
+	active, err := activeset.Get(ctx)
 	if err != nil {
 		return false
 	}
@@ -444,7 +445,7 @@ func Register(e *sdk.Extension) {
 		if !astEditEnabled(ctx) {
 			return false
 		}
-		active, err := ctx.GetActiveTools()
+		active, err := activeset.Get(ctx)
 		if err != nil {
 			return false
 		}

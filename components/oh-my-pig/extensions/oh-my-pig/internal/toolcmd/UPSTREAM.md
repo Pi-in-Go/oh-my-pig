@@ -91,3 +91,22 @@ Therefore, **discoverable built-ins that mount as bash commands** (11 total, in 
 Re-checked against tag `v19.8.8`: `applyShellCwd` and its helpers in `packages/coding-agent/src/exec/tool-command-host.ts`, ported as `cwd_guard.go`.
 
 Not ported from v19.8.8: MCP namespacing (`mcp/namespaces.ts`, `tools/mcp-commands.ts`, `mcp-command-*.md`), the background-job approval refusal (`backgroundJobToolContext`).
+
+## Who may read and write the active tools
+
+omp builds its tool list once, in `BUILTIN_TOOLS` order (`tools/index.ts:622-652, 862-875`). PiG keeps active tools in their current order and appends new ones (`coding/session_loadout.go` `planToolLoadout`), so the session-start sync can only reach omp's order by emptying the host's list and setting it again. The host's list is empty between those two calls.
+
+PiG runs every handler on its own goroutine and sends `mcp_servers_change` while `session_start` is still being handled, which happens at each start that bridges an omp MCP file (`<cwd>/.mcp.json`, `<cwd>/.omp/mcp.json`, `~/.omp/agent/mcp.json`, `internal/ompdropin`). A sync that read the empty list found no `bash`, took the transport for off, and wrote `report_issue` back as the session's only tool, for the rest of the session.
+
+- `syncSession` holds a per-session lock from its read of the active tools to its write, so one sync runs at a time and `before_agent_start` (which PiG awaits before a run's first request) waits for the session-start sync.
+- The empty-then-set pair is `activeset.Replace`. Every other area reads and writes through `internal/activeset` `Get` and `Set`, which wait while a `Replace` is between its two calls. `internal/shell/approval.go` still reads the host directly: it only reads, and falls back to omp's core tool names on an empty answer.
+- A `session_start` that arrives while a run is under way (`ctx.IsIdle()` false) does not empty the list; the tools are complete, in the host's order.
+
+Still open, PiG side:
+
+| Gap | Where |
+|-----|-------|
+| No way to set the order of the active tools without emptying the list first | `coding/session_loadout.go` `planToolLoadout` |
+| A request the host builds for a run between the two calls carries no tools. The extension keeps its own handlers out and does not empty the list under a run, but cannot hold the host | `coding/session_tools.go` `SetActiveToolsByName` |
+| Two areas that each read the list, change it and write it back at the same time can lose one of the changes (each writes a complete list, never an empty one). PiG has no call that changes the list in one step | `extensions/sdk/context.go` `GetActiveTools` / `SetActiveTools` |
+| `getActiveTools` answers an empty list with no error when the host's actions are not bound or its own call fails | `coding/extension/host/subprocess/ui_bridge.go` `handleGetActiveTools`, `coding/session_graph_extension_runner_bind.go` |
