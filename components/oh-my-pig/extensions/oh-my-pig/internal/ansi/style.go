@@ -1031,9 +1031,26 @@ func sanitizeDeep(v any) any {
 		if len(x) == 0 {
 			return x
 		}
+		// Keys are drawn too (JSON trees, argument lists), so they are
+		// sanitized as values are. Two keys that clean to the same text keep
+		// the one that sorts first, so the result does not depend on map order.
 		out := make(map[string]any, len(x))
+		var clashed map[string]string
 		for k, val := range x {
-			out[k] = sanitizeDeep(val)
+			clean := sanitizeDisplayText(k)
+			if clean != k {
+				if _, ok := x[clean]; ok {
+					continue
+				}
+				if prev, ok := clashed[clean]; ok && prev < k {
+					continue
+				}
+				if clashed == nil {
+					clashed = map[string]string{}
+				}
+				clashed[clean] = k
+			}
+			out[clean] = sanitizeDeep(val)
 		}
 		return out
 	case []any:
