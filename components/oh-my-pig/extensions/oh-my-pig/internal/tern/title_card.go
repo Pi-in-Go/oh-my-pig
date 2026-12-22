@@ -22,7 +22,7 @@ const (
 type TitleCard struct {
 	// Icon is an emoji or a Nerd Fonts glyph (1-8 non-ASCII runes).
 	Icon string
-	// Code is 1-6 ASCII uppercase letters or digits naming the subject (`FLAKY`, `Z3`).
+	// Code is 1-8 ASCII uppercase letters or digits naming the subject (`FLAKY`, `Z3`).
 	Code string
 }
 
@@ -44,9 +44,9 @@ const (
 )
 
 var (
-	titleCodeRe    = regexp.MustCompile(`^[A-Z0-9]{1,6}$`)
-	cardLineRe     = regexp.MustCompile(`^(\S+) ([A-Z0-9]{1,6}): (\S.*)$`)
-	leadingCodeRe  = regexp.MustCompile(`^([A-Z0-9]{2,6}):? (\S.*)$`)
+	titleCodeRe    = regexp.MustCompile(`^[A-Z0-9]+$`)
+	cardLineRe     = regexp.MustCompile(`^(\S+) ([A-Z0-9]{1,8}): (\S.*)$`)
+	leadingCodeRe  = regexp.MustCompile(`^([A-Z0-9]{2,8}):? (\S.*)$`)
 	titleTagRe     = regexp.MustCompile(`(?is)<title(\s[^>]*?)?\s*(?:/>|>(.*?)</title>)`)
 	titleAttrRe    = regexp.MustCompile(`(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 	titleWordRe    = regexp.MustCompile(`[\p{L}\p{N}]+`)
@@ -232,7 +232,7 @@ func buildReplyCard(code, emoji, nf string, nfResolver func(string) string) *rep
 	if e == "" && nfGlyph == "" {
 		return nil
 	}
-	return &replyCard{code: cardCode, emoji: e, nf: nfGlyph}
+	return &replyCard{code: fitCardCode(cardCode), emoji: e, nf: nfGlyph}
 }
 
 func shownCard(card *replyCard, icons TitleIcons) (TitleCard, bool) {
@@ -538,4 +538,22 @@ func isCamelArtifact(tok string) bool {
 		}
 	}
 	return false
+}
+
+// fitCardCode keeps a card code within 8 characters, the most Tern reads as a card:
+// a longer one keeps its first character and drops its later vowels before
+// the cut (NOTIFICATIONS becomes NTFCTNS).
+// upstream: packages/coding-agent/src/utils/title-card.ts (fitCode)
+func fitCardCode(code string) string {
+	const max = 8
+	if len(code) <= max {
+		return code
+	}
+	out := []byte{code[0]}
+	for i := 1; i < len(code) && len(out) < max; i++ {
+		if !strings.ContainsRune("AEIOU", rune(code[i])) {
+			out = append(out, code[i])
+		}
+	}
+	return string(out)
 }

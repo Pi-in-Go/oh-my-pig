@@ -123,3 +123,13 @@ Terminal tests in `core_test.go` and `term_tools_test.go` (18 test functions) pl
 | `code` node `path` / `start` / `nums` / `marks` props (`read.code` vs `grep`/`ast_grep` `search.lines`) | `sdk/kit` `*kit.Lines` carries raw line text only; for `grep`/`ast_grep`, `native_search.go` bridges line numbers and `*` match marks via sibling `omp.tool.search.meta#<i>` (`[*]<lineNum>` CSV) consumed by `piglets/pig-tern/frontend/omp_views.go`. |
 | `media` file-path viewer (`read.ts:845`) | `sdk/kit` `kit.Image` carries decoded bytes only, not an arbitrary file path for Tern's media viewer (PDF/video/audio/3D). |
 | `omp.usage` & `omp.tool.read.preview` (`ReadToolGroupComponent`) | Emitted only by omp's transcript-level `ReadToolGroupComponent`, which PiG's per-tool renderer API does not expose. |
+
+## Re-check against `v19.8.8`
+
+Only the files below were re-checked; everything else in this file is as of `v19.1.1`, and its `packages/tui/src/...` paths name that release. From `v19.5` on omp keeps these sources under `packages/coding-agent/src/ui` (painters in `ui/styles`).
+
+- `packages/coding-agent/src/ui/status/segments.ts` (`piSeg`, `draftModeView`) and `ui/status/status-line.tsx`: the draft's mode takes the brand's place on the status line (`StatusLineData.Draft`, `formatDraftMode`); a bar without the brand leads with it. The editor sets it for `!` and `$` drafts. `btw` and tangent draw but nothing sets them. The queued compaction mark on the context gauge is not ported (the port queues no compaction).
+- `packages/tui/src/theme/data/symbols.json`: the symbols added since `v19.1.1` that the port lacked are in all three presets (`icon.commit`, `icon.flame`, `icon.ram`, `icon.list`, `icon.terminal`, `context.shrink`, `lang.shell`, `lang.python` as preset fields, and the `md.*` callout marks). The rest of the table was not diffed value by value.
+- Tool previews (`ui/tools/*`): the renderer entry sanitizes arguments, details and content before any painter runs; map keys are now sanitized too. Tests cover 20 tools.
+- Not ported: rich Markdown blocks, commit chips, fleet mention chips and the `/copy` hint for SVG figures on text-only terminals (`ui/transcript/messages/assistant-message.tsx`). The host draws assistant replies in the terminal, so there is no painter here to change. In Tern these are drawn by Tern itself.
+

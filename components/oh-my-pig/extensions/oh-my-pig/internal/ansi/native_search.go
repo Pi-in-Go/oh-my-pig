@@ -472,6 +472,9 @@ func nativeFindResult(_ sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 	failures := nvStrSlice(stats, "failures")
 
 	var children []kit.Node
+	for i, w := range findRequestWarnings(stats) {
+		children = append(children, sc.text(sc.indexed("omp.head.badge", i), w+":warning"))
+	}
 	if len(hits) == 0 {
 		for i, raw := range nvSlice(details, "lexicalFallback") {
 			if !sc.canAdd(2) {

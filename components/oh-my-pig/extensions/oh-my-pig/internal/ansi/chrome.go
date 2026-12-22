@@ -829,6 +829,10 @@ type StatusLineData struct {
 	ContextWindow       int
 	ContextPercent      *float64
 
+	// Draft is the mode of the draft in the editor, when it has one: the
+	// status line shows it in the brand's place. nil for a prompt draft.
+	Draft *StatusDraftMode
+
 	// Mode
 	ModeLabel   string
 	ModePrewalk bool
@@ -1094,9 +1098,12 @@ func formatPathSegment(p palette, cwd string, maxLen int) string {
 // segment is omitted because the gauge carries the percentage and window label.
 // upstream: packages/tui/src/status-line/segments.ts:207-413, presets.ts:5-14
 func buildStatusLineLeftSegments(p palette, d StatusLineData, includeContext bool) (parts []string, ids []string) {
-	// 1. pi brand: idle `π` (dim); working `<spinner> <elapsed>` (accent).
-	// upstream: packages/tui/src/status-line/segments.ts:218-232
-	if d.Working {
+	// 1. pi brand: idle `π` (dim); working `<spinner> <elapsed>` (accent). The
+	// draft's mode takes its place.
+	// upstream: packages/coding-agent/src/ui/status/segments.ts (piSeg)
+	if d.Draft != nil {
+		parts = append(parts, p.formatDraftMode(*d.Draft, activeSymbolsFor(d.SymbolPreset)))
+	} else if d.Working {
 		glyph := d.SpinnerGlyph
 		if glyph == "" {
 			glyph = ompActivitySpinnerFrames[0]

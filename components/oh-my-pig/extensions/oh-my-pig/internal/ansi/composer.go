@@ -1007,6 +1007,7 @@ func (e *ompBandEditor) Render(width int) ([]string, error) {
 	}
 	var statusData StatusLineData
 	if st := chromeSession(e.ctx); st != nil {
+		st.noteDraft(draftModeOfContent(content))
 		statusData = st.snapshot(e.ctx)
 	}
 	shape := settingString(e.ctx, "composer.shape", "band")
@@ -1014,4 +1015,27 @@ func (e *ompBandEditor) Render(width int) ([]string, error) {
 		return RenderComposerShape(e.ctx.UITheme(), shape, content, popup, statusData, width), nil
 	}
 	return formatOmpBandRows(e.ctx.UITheme(), content, popup, width, statusData.ThinkingLevel, statusData.SessionName), nil
+}
+
+// draftModeOfContent reads the draft's mode from the editor's content rows.
+func draftModeOfContent(content []string) *StatusDraftMode {
+	if len(content) == 0 {
+		return nil
+	}
+	return DraftModeFromText(StripANSI(content[0]))
+}
+
+// noteDraft records the mode of the draft the editor just drew. The status
+// line shows it in the brand's place, so a change repaints the status band.
+func (s *chromeState) noteDraft(draft *StatusDraftMode) {
+	s.mu.Lock()
+	prev := s.data.Draft
+	same := (prev == nil) == (draft == nil) && (prev == nil || *prev == *draft)
+	if !same {
+		s.data.Draft = draft
+	}
+	s.mu.Unlock()
+	if !same {
+		s.requestFooterRepaint()
+	}
 }

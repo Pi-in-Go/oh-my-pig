@@ -58,7 +58,7 @@ Upstream: `packages/tui/src/tools/read.ts:790-873`, `fetch.ts:153-218`, `proc-re
   - On error: `omp.tool.error` (`*kit.Text`).
   - On success: `omp.tool.cfg.listing` (`*kit.Lines`): raw YAML settings listing.
 
-### `write` (file, figure, `out://`, `agent://`, `proc://`, `cfg://`)
+### `write` (file, figure, `agent://`, `proc://`, `cfg://`)
 
 Upstream: `packages/tui/src/tools/write.ts:117-154, 751-807`, `packages/tui/src/chat/reply-write.ts:82-127`, `proc-render.ts:360-450`, `cfg-render.ts:107-143`.
 
@@ -88,9 +88,7 @@ Upstream: `packages/tui/src/tools/write.ts:117-154, 751-807`, `packages/tui/src/
   - On error: `omp.tool.error` (`*kit.Text`).
   - `omp.tool.cfg.change` (`*kit.Text`): `<previous> → <value>` (or `→ <value>` while pending).
   - `omp.tool.notice` (`*kit.Text`, optional when `details.cfg.effective` is set): `still <effective>: a higher-precedence layer overrides the saved value`.
-- **`out://` mid-turn reply write (`omp.assistant`, `*kit.Container`, `chat/reply-write.ts:82-127`)**
-  - `omp.assistant.md` (`*kit.Markdown`, when content non-empty): raw Markdown reply prose.
-  - `omp.tool.error` (`*kit.Text`, optional on error): refusal/error text appended beneath any prose.
+- **`out://`**: removed with omp v19.8.8. A `write` to `out://` in a session written before it draws as an ordinary write card, which shows the text it carried.
 
 ### `edit` / `apply_patch`
 

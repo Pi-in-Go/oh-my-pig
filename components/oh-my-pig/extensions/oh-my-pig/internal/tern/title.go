@@ -481,7 +481,8 @@ func (tc *TitleController) effectiveStateLocked() TitleState {
 }
 
 func (tc *TitleController) usesNativeTitleLocked() bool {
-	return IsTernProgramEnv(tc.lookup) && !IsTSPOptedOutEnv(tc.lookup)
+	// A TERM_PROGRAM=tern another emulator inherited gets the classic title.
+	return IsTernProgramEnv(tc.lookup) && !ProgramInherited() && !IsTSPOptedOutEnv(tc.lookup)
 }
 
 func (tc *TitleController) shouldSpinLocked() bool {
