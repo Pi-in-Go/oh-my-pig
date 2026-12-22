@@ -91,6 +91,7 @@ var (
 )
 
 func cleanupSearchSession(sessionID string) {
+	findJudgeSlotsBySession.Delete(sessionID)
 	if sessionID == "" {
 		return
 	}

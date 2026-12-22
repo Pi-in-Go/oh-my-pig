@@ -2639,8 +2639,10 @@ func TestFind22613StrongestFirstAndUnansweredCutoff(t *testing.T) {
 	if len(res3.hits) != 1 || res3.hits[0].Rel != "token.ts" {
 		t.Fatalf("expected token.ts hit despite Wave 1 budget timeout, got %+v", res3.hits)
 	}
-	if res3.coverage != "partial" || res3.stats.Failed == 0 {
-		t.Fatalf("expected partial coverage with failed=1, got coverage=%q failed=%d", res3.coverage, res3.stats.Failed)
+	// A request cut off by its wave's time share is a slow judge, not a failed one.
+	// upstream: jfind.test.ts: "reports a judge too slow for every wave as a timeout, not as failed requests"
+	if res3.coverage != "partial" || res3.stats.Failed != 0 || res3.stats.Expired != 1 {
+		t.Fatalf("expected partial coverage with failed=0 expired=1, got coverage=%q failed=%d expired=%d", res3.coverage, res3.stats.Failed, res3.stats.Expired)
 	}
 }
 
@@ -2672,6 +2674,62 @@ func TestGlobEmptyBraceAlternativeMatchesBarePath(t *testing.T) {
 			if !g.re.MatchString(path) {
 				t.Errorf("%s does not match %s", pattern, path)
 			}
+		}
+	}
+}
+
+// upstream: jfind.test.ts: "shares judge request slots across concurrent searches"
+func TestFindSharesJudgeSlotsAcrossConcurrentSearches(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 200 {
+		writeFile(t, filepath.Join(dir, "pkg", fmt.Sprintf("token%d.ts", i)), fmt.Sprintf("export const token%d = %d;\n", i, i))
+	}
+	var inFlight, peak atomic.Int32
+	judge := funcFindJudge{fn: func(_ context.Context, req judgeRequest) (judgeResponse, error) {
+		cur := inFlight.Add(1)
+		for {
+			old := peak.Load()
+			if cur <= old || peak.CompareAndSwap(old, cur) {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+		defer inFlight.Add(-1)
+		answers := make(map[string]float64, len(req.QuestionKeys))
+		for _, k := range req.QuestionKeys {
+			answers[k] = 0.9
+		}
+		return judgeResponse{Answers: answers}, nil
+	}}
+	slots := make(chan struct{}, 3)
+	var wg sync.WaitGroup
+	coverage := make([]string, 2)
+	for i := range coverage {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := runFindCascade(context.Background(), findCascadeOptions{
+				root:      findSearchRoot{path: dir, isDir: true},
+				query:     "token",
+				judge:     judge,
+				slots:     slots,
+				threshold: findDefaultThreshold,
+				deadline:  20 * time.Second,
+			})
+			if err != nil {
+				t.Errorf("cascade %d: %v", i, err)
+				return
+			}
+			coverage[i] = res.coverage
+		}()
+	}
+	wg.Wait()
+	if got := peak.Load(); got != 3 {
+		t.Fatalf("peak judge requests in flight = %d, want the 3 shared slots", got)
+	}
+	for i, c := range coverage {
+		if c != "complete" {
+			t.Fatalf("cascade %d coverage = %q", i, c)
 		}
 	}
 }
