@@ -1975,6 +1975,24 @@ func TestAgentsSchemasMatchOmpSchemasJSON(t *testing.T) {
 	// 3. `task`: exact content match with omp v19.1.1 (including `tasks[].tools`).
 	gotTask := roundTrip(TaskSchema(DefaultConfig(), DefaultSpawnAgent))
 	wantTask := roundTrip(captured["task"].Parameters)
+	// The shared snapshot predates v19.8.8's `wake` (task/types.ts): until it is
+	// regenerated, add the field where v19.8.8 declares it, on the call and on
+	// each `tasks[]` item.
+	wakeProp := map[string]any{"type": "string", "enum": []any{"each", "all"}}
+	if props, ok := wantTask.(map[string]any)["properties"].(map[string]any); ok {
+		if _, has := props["wake"]; !has {
+			props["wake"] = wakeProp
+		}
+		if tasks, ok := props["tasks"].(map[string]any); ok {
+			if items, ok := tasks["items"].(map[string]any); ok {
+				if itemProps, ok := items["properties"].(map[string]any); ok {
+					if _, has := itemProps["wake"]; !has {
+						itemProps["wake"] = wakeProp
+					}
+				}
+			}
+		}
+	}
 	if !reflect.DeepEqual(gotTask, wantTask) {
 		gotJSON, _ := json.MarshalIndent(gotTask, "", "  ")
 		wantJSON, _ := json.MarshalIndent(wantTask, "", "  ")
@@ -2048,7 +2066,7 @@ func TestRound3_WaitPrefersFailedJobErrorTextAndKillAgent(t *testing.T) {
 		t.Fatalf("expected ErrorText=%q, got %q", fj.errorText, snaps[0].ErrorText)
 	}
 
-	res := rt.buildWaitResult(context.Background(), sessID, []jobs.Job{fj}, map[string]bool{}, time.Now(), map[string]bool{"bg_1": true})
+	res := rt.buildWaitResult(context.Background(), sessID, []jobs.Job{fj}, map[string]bool{}, time.Now(), map[string]bool{"bg_1": true}, nil)
 	if strings.Contains(res.Content, "```") {
 		t.Fatalf("failed job should render as Error: line, not fenced result:\n%s", res.Content)
 	}
@@ -2702,7 +2720,7 @@ func TestRound5_WaitIncludesJobIntentLine(t *testing.T) {
 	}
 	jobs.Add(sessID, j)
 	rt := NewRuntime(DefaultConfig())
-	res := rt.buildWaitResult(context.Background(), sessID, []jobs.Job{j}, map[string]bool{}, time.Now(), map[string]bool{"bg_1": true})
+	res := rt.buildWaitResult(context.Background(), sessID, []jobs.Job{j}, map[string]bool{}, time.Now(), map[string]bool{"bg_1": true}, nil)
 	wantBlock := "### bg_1 [bash] — completed\nIntent: Running background job\nLabel: sleep 0.3; echo bg_intent"
 	if !strings.Contains(res.Content, wantBlock) {
 		t.Fatalf("wait output missing Intent line:\ngot:\n%s\nwant substring:\n%s", res.Content, wantBlock)

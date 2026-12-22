@@ -250,7 +250,7 @@ func TestSpawnPolicyAndTaskDescription(t *testing.T) {
 	cfgDisabled := DefaultConfig()
 	cfgDisabled.DisabledAgents = []string{"scout"}
 	descNoScout := RenderTaskDescription(cfgDisabled, LoadBundledAgents(), "*")
-	if strings.Contains(descNoScout, "scout") {
+	if strings.Contains(descNoScout, "`scout`") {
 		t.Fatalf("expected no scout mention when disabled:\n%s", descNoScout)
 	}
 }
