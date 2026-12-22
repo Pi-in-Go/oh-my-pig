@@ -342,7 +342,10 @@ func TestSiblingCheckoutRoot(t *testing.T) {
 	}
 }
 
-func TestLspActionsUseAClientRootedAtTheFilesWorktree(t *testing.T) {
+// Stricter than omp: a server is rooted at another checkout only when that
+// checkout is explicitly trusted. Otherwise the cwd's server answers and the
+// result says so. Fails without the gate in GetClientForFile.
+func TestLspActionsRootAtAnotherCheckoutOnlyWhenItIsTrusted(t *testing.T) {
 	isolateEnv(t)
 	setTestHooks(t, true, "sess-worktree", nil)
 	repo, wt, _, other := linkedWorktreeLayout(t)
@@ -363,17 +366,74 @@ func TestLspActionsUseAClientRootedAtTheFilesWorktree(t *testing.T) {
 		sort.Strings(out)
 		return strings.Join(out, ",")
 	}
-	for _, step := range []struct{ file, wantRoots string }{
-		{filepath.Join(wt, "pkg", "app", "main.fake"), wt},
-		{filepath.Join(repo, "top.fake"), repo + "," + wt},
-		{filepath.Join(other, "top.fake"), repo + "," + wt}, // unrelated: no new server
-	} {
-		res, err := executeLspTool(ctx, zeroSDK, mgr, repo, LspParams{Action: "hover", File: step.file, Line: new(1), Symbol: "x"})
+	hover := func(file string) string {
+		t.Helper()
+		res, err := executeLspTool(ctx, zeroSDK, mgr, repo, LspParams{Action: "hover", File: file, Line: new(1), Symbol: "x"})
 		if err != nil || !strings.Contains(res.Content, "ok") {
-			t.Fatalf("hover %s: %v %q", step.file, err, res.Content)
+			t.Fatalf("hover %s: %v %q", file, err, res.Content)
 		}
-		if got := roots(); got != step.wantRoots {
-			t.Fatalf("after %s: client roots = %q, want %q", step.file, got, step.wantRoots)
+		return res.Content
+	}
+	wtFile := filepath.Join(wt, "pkg", "app", "main.fake")
+
+	// Untrusted (the default): no server in the worktree, and the result says why.
+	out := hover(wtFile)
+	if got := roots(); got != repo {
+		t.Fatalf("untrusted worktree: client roots = %q, want only %q", got, repo)
+	}
+	if !strings.Contains(out, "No language server was started there because that checkout is not trusted") || !strings.Contains(out, wt) {
+		t.Fatalf("no trust note in %q", out)
+	}
+	// The session's own files and unrelated repositories carry no note.
+	for _, file := range []string{filepath.Join(repo, "top.fake"), filepath.Join(other, "top.fake")} {
+		if out := hover(file); strings.Contains(out, "not trusted") {
+			t.Fatalf("%s: unexpected note %q", file, out)
 		}
+	}
+
+	// Explicitly trusted: the worktree gets its own server and no note.
+	hooksMu.Lock()
+	CheckoutTrustProver = func(dir string) bool { return dir == wt }
+	hooksMu.Unlock()
+	t.Cleanup(func() { hooksMu.Lock(); CheckoutTrustProver = nil; hooksMu.Unlock() })
+	out = hover(wtFile)
+	if got := roots(); got != repo+","+wt {
+		t.Fatalf("trusted worktree: client roots = %q", got)
+	}
+	if strings.Contains(out, "not trusted") {
+		t.Fatalf("trusted worktree still noted: %q", out)
+	}
+
+	// A trusted worktree does not help a session whose own project is untrusted.
+	setTestHooks(t, false, "sess-worktree-untrusted", nil)
+	mgr2 := newClientManager()
+	defer mgr2.ShutdownAll()
+	if c, err := mgr2.GetClientForFile(ctx, "sess-worktree-untrusted", false, 0, cfg, repo, wtFile, 5*time.Second); err != nil || c.cwd != repo {
+		t.Fatalf("untrusted session: client = %+v, %v", c, err)
+	}
+}
+
+// A marker above the cwd must not make an untrusted project start a server it
+// would not have started before. Fails without the gate in activateNestedServersLocked.
+func TestMarkerAboveCwdIsIgnoredWithoutTrust(t *testing.T) {
+	isolateEnv(t)
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	_ = os.WriteFile(filepath.Join(root, "xyz.project"), nil, 0o644)
+	cwd := filepath.Join(root, "scripts")
+	_ = os.MkdirAll(filepath.Join(cwd, "sub"), 0o755)
+	// A user-level server (the project file of an untrusted project is not read).
+	nested := &nestedServers{cwd: cwd, servers: map[string]ServerConfig{"xyz-ls": {Command: os.Args[0], FileTypes: []string{".xyz"}, RootMarkers: []string{"xyz.project"}}}, order: []string{"xyz-ls"}}
+	untrusted := &LspConfig{Servers: map[string]ServerConfig{}, Nested: nested, trusted: false}
+	file := filepath.Join(cwd, "sub", "loose.xyz")
+	if got := namesOf(GetServersForFile(untrusted, file)); got != "" {
+		t.Fatalf("untrusted project started %q from a marker above the cwd", got)
+	}
+	if msg := describeMissingServers(untrusted, file); !strings.Contains(msg, "a marker above the workspace counts only when the project is trusted") {
+		t.Fatalf("missing reason = %q", msg)
+	}
+	// A marker inside the workspace still counts without trust, as before.
+	_ = os.WriteFile(filepath.Join(cwd, "sub", "xyz.project"), nil, 0o644)
+	if got := namesOf(GetServersForFile(untrusted, file)); got != "xyz-ls" {
+		t.Fatalf("marker inside the workspace: %q", got)
 	}
 }

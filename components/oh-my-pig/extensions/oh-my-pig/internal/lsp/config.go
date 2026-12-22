@@ -997,6 +997,12 @@ func activateNestedServersLocked(cfg *LspConfig, filePath string) {
 		if markerDir == "" {
 			continue
 		}
+		// A marker above the cwd lies outside the workspace the trust decision
+		// covers. Without trust it must not start a server that would not have
+		// started before (omp counts it regardless; the port is stricter).
+		if !cfg.trusted && !isInsideDir(markerDir, root) {
+			continue
+		}
 		delete(cfg.Nested.servers, name)
 		// Project-local binaries come from the marker's project first, then the cwd.
 		// A marker above the cwd only enables the server: that directory is outside
@@ -1114,8 +1120,12 @@ func describeMissingServers(cfg *LspConfig, filePath string) string {
 					continue
 				}
 				if serverHandlesFile(srvCfg, filePath) {
-					reasons = append(reasons, fmt.Sprintf("%s: no %s in the file's directory or its parents",
-						name, strings.Join(srvCfg.RootMarkers, ", ")))
+					reason := fmt.Sprintf("%s: no %s in the file's directory or its parents",
+						name, strings.Join(srvCfg.RootMarkers, ", "))
+					if !cfg.trusted {
+						reason += " (a marker above the workspace counts only when the project is trusted and local binaries are allowed)"
+					}
+					reasons = append(reasons, reason)
 				}
 			}
 		}

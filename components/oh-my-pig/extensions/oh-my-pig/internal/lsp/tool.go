@@ -257,6 +257,15 @@ func executeLspTool(ctx context.Context, sdkCtx sdk.Context, m *ClientManager, c
 				text = text + "\n" + note
 			}
 		}
+		if params.File != "" && params.File != "*" && !strings.ContainsAny(params.File, "*?[{") {
+			if note := untrustedCheckoutNote(cwd, resolveToCwd(params.File, cwd)); note != "" {
+				if text == "" {
+					text = note
+				} else {
+					text = text + "\n" + note
+				}
+			}
+		}
 		reqCopy := params
 		return sdk.ToolResult{
 			Content: text,
