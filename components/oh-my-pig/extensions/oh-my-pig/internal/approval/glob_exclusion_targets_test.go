@@ -22,13 +22,13 @@ func TestGlobExclusionEntriesKeyCwd(t *testing.T) {
 		return false
 	}
 	for _, path := range []string{"!vendor/**", "!a/**;!b/**", "!a/** !b/**", "src/*.go;!src/gen/**", "src/*.go !src/gen/**"} {
-		keys := toolApprovalCacheTargets("glob", map[string]any{"path": path}, cwd)
+		keys := toolApprovalCacheTargets("glob", map[string]any{"path": path}, cwd, "")
 		if !has(keys, cwdTree) {
 			t.Errorf("glob %q: targets %v do not key the recursive cwd read %q", path, keys, cwdTree)
 		}
 	}
 	// No exclusion: unchanged, cwd is not keyed.
-	if keys := toolApprovalCacheTargets("glob", map[string]any{"path": "src/*.go"}, cwd); has(keys, cwdTree) || len(keys) != 1 {
+	if keys := toolApprovalCacheTargets("glob", map[string]any{"path": "src/*.go"}, cwd, ""); has(keys, cwdTree) || len(keys) != 1 {
 		t.Errorf("plain glob targets = %v", keys)
 	}
 }

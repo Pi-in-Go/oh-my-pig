@@ -265,18 +265,7 @@ func previewSloppy(input string, streaming bool, files hashline.FileSource, stor
 // what approval tiers and approval cache keys are computed from.
 // upstream: crates/edit/src/modes/sloppy/mod.rs (inspect)
 func SloppyEditTargets(input string) []string {
-	input = stripTrailingEndPatch(input)
-	if updates, err, handled := parseSloppyUpdatePatch(input); handled {
-		return sloppyUpdatePatchPaths(input, updates, err)
-	}
-	sections, err := allSloppySections(input, false)
-	if err != nil {
-		return sloppyDeclaredPaths(input)
-	}
-	paths := make([]string, 0, len(sections))
-	for _, section := range sections {
-		paths = append(paths, section.path)
-	}
+	paths, _ := sloppyEditTargets(input)
 	return paths
 }
 

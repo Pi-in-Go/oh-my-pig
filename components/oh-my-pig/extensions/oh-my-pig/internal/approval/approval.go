@@ -21,6 +21,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/files"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/settings"
@@ -753,6 +754,7 @@ func restrictedFoldersInView(readFn func(sdk.Context, string) any, ctx sdk.Conte
 	return &ApprovalRestrictions{
 		RestrictedFolders: folders,
 		Cwd:               safeCwd(ctx),
+		EditMode:          editModeFor(ctx),
 	}
 }
 
@@ -843,6 +845,7 @@ func EffectiveRestrictedFolders(ctx sdk.Context) *ApprovalRestrictions {
 	return &ApprovalRestrictions{
 		RestrictedFolders: folders,
 		Cwd:               safeCwd(ctx),
+		EditMode:          editModeFor(ctx),
 	}
 }
 
@@ -895,6 +898,10 @@ func resolveTwoViews(
 		return viewResolution{resolved: res, mode: ModeAlwaysAsk}
 	}
 
+	editMode := ""
+	if toolName == "edit" {
+		editMode = editModeFor(ctx)
+	}
 	opMode := modeInView(readOperatorSetting, ctx)
 	opPol := lookupToolPolicyInView(readOperatorSetting, ctx, toolName)
 	opRestr := restrictedFoldersInView(readOperatorSetting, ctx)
@@ -905,7 +912,7 @@ func resolveTwoViews(
 
 	var targets []string
 	if opMode == ModeAlwaysAskCached || sessMode == ModeAlwaysAskCached {
-		targets = toolApprovalCacheTargets(toolName, input, cwd)
+		targets = toolApprovalCacheTargets(toolName, input, cwd, editMode)
 	}
 
 	var opTargets, sessTargets []string
@@ -1241,59 +1248,48 @@ func writeToolDecision(ctx sdk.Context, input map[string]any) ToolDecision {
 	return urlWriteTierWithOptions(ctx, rawPath, true, true)
 }
 
-type editMoveOp struct {
-	from string
-	to   string
+// editModeFor is the edit.mode the session's `edit` tool runs under. The same
+// function decides how execution reads the payload, so a prompt is computed
+// from the reading that will be executed.
+func editModeFor(ctx sdk.Context) string {
+	return files.EditMode(ctx)
 }
 
-func extractEditPathsAndMoves(raw string) (paths []string, moves []string) {
-	p, mv := inspectEditInput(raw)
-	for _, m := range mv {
-		moves = append(moves, m.to)
+// inspectEdit lists what an `edit` call writes under the given edit.mode. An
+// empty mode means the default one.
+func inspectEdit(editMode string, input map[string]any) files.EditCallInspection {
+	if strings.TrimSpace(editMode) == "" {
+		editMode = files.DefaultEditMode
 	}
-	return p, moves
+	return files.InspectEditCall(editMode, input)
 }
 
-func inspectEditInput(raw string) (paths []string, moves []editMoveOp) {
-	patch, err := hashline.ParsePatchInput(raw, hashline.SplitOptions{})
-	if err == nil && patch != nil && len(patch.Sections) > 0 {
-		for _, sec := range patch.Sections {
-			if sec.Path != "" {
-				paths = append(paths, sec.Path)
-			}
-			if op, opErr := sec.FileOp(); opErr == nil && op != nil && op.Kind == hashline.FileOpMove && op.Dest != "" {
-				moves = append(moves, editMoveOp{from: sec.Path, to: op.Dest})
-			}
-		}
-		if len(paths) > 0 || len(moves) > 0 {
-			return paths, moves
-		}
-	}
-	if first, ok := hashline.FirstHeaderPath(raw, hashline.SplitOptions{}); ok && first != "" {
-		return []string{first}, nil
-	}
-	return nil, nil
-}
-
-// editToolDecision mirrors EditTool.approval (`edit/index.ts:460-467`).
-// Extracts every section target path and MV destination using the same
-// `hashline.ParsePatchInput` parser that `internal/files/edit.go` uses.
+// editToolDecision mirrors EditTool.approval (`edit/index.ts`, `approval`):
+// the strictest write decision over every file the payload names and every
+// move destination, read with the parser the active edit.mode executes with.
+// A payload that did not parse in full, or whose shape is not the `input`
+// string of the hashline and sloppy modes, never resolves below the write
+// tier, whatever its named targets are: that was the answer before targets
+// were read for those modes, and it must not get weaker.
 func editToolDecision(ctx sdk.Context, input map[string]any) ToolDecision {
+	return editDecisionForMode(ctx, editModeFor(ctx), input)
+}
+
+func editDecisionForMode(ctx sdk.Context, editMode string, input map[string]any) ToolDecision {
 	if input == nil {
 		return ToolDecision{Tier: TierWrite}
 	}
-	raw, _ := input["input"].(string)
-	if strings.TrimSpace(raw) == "" {
-		return ToolDecision{Tier: TierWrite}
-	}
-	paths, moveDests := extractEditPathsAndMoves(raw)
-	targets := append(append([]string(nil), paths...), moveDests...)
+	insp := inspectEdit(editMode, input)
+	targets := insp.Targets()
 	if len(targets) == 0 {
 		return ToolDecision{Tier: TierWrite}
 	}
-	decisions := make([]ToolDecision, 0, len(targets))
+	decisions := make([]ToolDecision, 0, len(targets)+1)
 	for _, target := range targets {
 		decisions = append(decisions, urlWriteTierWithOptions(ctx, target, false, true))
+	}
+	if !insp.Certain || insp.LocalOnly {
+		decisions = append(decisions, ToolDecision{Tier: TierWrite})
 	}
 	return StrictestDecision(decisions)
 }
@@ -1665,11 +1661,25 @@ func learnRequestsSkill(skill any) bool {
 // file names. Control characters in it are shown as escapes (see VisibleControls),
 // so a command cannot redraw the prompt it is being approved in.
 func FormatApprovalPrompt(toolName string, input map[string]any, reason string) string {
+	return formatApprovalPromptMode(toolName, input, reason, "")
+}
+
+// FormatApprovalPromptFor is FormatApprovalPrompt for a session: an `edit`
+// payload is read under that session's edit.mode.
+func FormatApprovalPromptFor(ctx sdk.Context, toolName string, input map[string]any, reason string) string {
+	editMode := ""
+	if toolName == "edit" {
+		editMode = editModeFor(ctx)
+	}
+	return formatApprovalPromptMode(toolName, input, reason, editMode)
+}
+
+func formatApprovalPromptMode(toolName string, input map[string]any, reason, editMode string) string {
 	lines := []string{fmt.Sprintf("Allow tool: %s", toolName)}
 	if reason != "" {
 		lines = append(lines, fmt.Sprintf("Reason: %s", reason))
 	}
-	lines = append(lines, formatToolDetails(toolName, input)...)
+	lines = append(lines, formatToolDetails(toolName, input, editMode)...)
 	return VisibleControls(strings.Join(lines, "\n"))
 }
 
@@ -1731,7 +1741,7 @@ func hiddenInPrompt(r rune) bool {
 	return false
 }
 
-func formatToolDetails(toolName string, input map[string]any) []string {
+func formatToolDetails(toolName string, input map[string]any, editMode string) []string {
 	switch toolName {
 	case "bash":
 		hookMu.RLock()
@@ -1768,16 +1778,15 @@ func formatToolDetails(toolName string, input map[string]any) []string {
 
 	case "edit":
 		// upstream: edit/index.ts:469-478 (`File: <path>` per section + `Move: <from> → <to>`).
-		raw, _ := input["input"].(string)
-		paths, moves := inspectEditInput(raw)
+		insp := inspectEdit(editMode, input)
 		var out []string
-		for _, p := range paths {
+		for _, p := range insp.Paths {
 			out = append(out, "File: "+TruncateForPrompt(p, defaultPromptTruncateChars))
 		}
-		for _, mv := range moves {
+		for _, mv := range insp.Moves {
 			out = append(out, fmt.Sprintf("Move: %s → %s",
-				TruncateForPrompt(mv.from, defaultPromptTruncateChars),
-				TruncateForPrompt(mv.to, defaultPromptTruncateChars)))
+				TruncateForPrompt(mv.From, defaultPromptTruncateChars),
+				TruncateForPrompt(mv.To, defaultPromptTruncateChars)))
 		}
 		if len(out) == 0 {
 			return []string{"File: (unknown)"}
@@ -2137,7 +2146,7 @@ func CheckPrelude(ctx sdk.Context, name, tierStr string, parameters json.RawMess
 			name, name,
 		)
 	}
-	title := FormatApprovalPrompt(name, args, resolved.Reason)
+	title := FormatApprovalPromptFor(ctx, name, args, resolved.Reason)
 	selected, ok, err := ctx.Select(title, []string{choiceOnce, choiceDeny})
 	if err != nil || !ok {
 		return fmt.Errorf("Eval prelude call denied by user: %s", name)
@@ -2175,7 +2184,7 @@ func promptOrDenyHeadless(
 			}
 		}
 
-		title := FormatApprovalPrompt(toolName, input, resolved.Reason)
+		title := FormatApprovalPromptFor(ctx, toolName, input, resolved.Reason)
 		if folderBlock != "" {
 			title = title + "\n" + VisibleControls(folderBlock)
 		}

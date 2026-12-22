@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/files"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
 )
@@ -33,6 +34,9 @@ const (
 type ApprovalRestrictions struct {
 	RestrictedFolders []string
 	Cwd               string
+	// EditMode is the session's edit.mode, which decides how an `edit`
+	// payload names its files. Empty means the default mode.
+	EditMode string
 }
 
 type restrictionSubject struct {
@@ -653,7 +657,7 @@ func searchApprovalCacheTargets(
 // upstream: read.ts:1274, write.ts:563, edit/index.ts:484, glob.ts:169,
 //
 //	grep.ts:572, jfind/index.ts:76, ast-grep.ts:148
-func toolApprovalCacheTargets(toolName string, input map[string]any, cwd string) []string {
+func toolApprovalCacheTargets(toolName string, input map[string]any, cwd, editMode string) []string {
 	switch toolName {
 	case "read":
 		rawPath, _ := input["path"].(string)
@@ -697,19 +701,14 @@ func toolApprovalCacheTargets(toolName string, input map[string]any, cwd string)
 		return []string{key}
 
 	case "edit":
-		raw, _ := input["input"].(string)
-		if strings.TrimSpace(raw) == "" {
+		// A payload that did not parse in full keys nothing: in
+		// `always-ask-cached` a write with no keys always asks, as it did
+		// before the non-hashline modes had their targets read.
+		insp := inspectEdit(editMode, input)
+		if !insp.Certain {
 			return nil
 		}
-		paths, moves := extractEditPathsAndMoves(raw)
-		targets := append(append([]string(nil), paths...), moves...)
-		var keys []string
-		for _, t := range targets {
-			if key, ok := ApprovalTargetKey(cwd, t); ok {
-				keys = append(keys, key)
-			}
-		}
-		return keys
+		return editTargetKeys(insp, cwd)
 
 	case "glob":
 		raw := globSearchPath(input)
@@ -868,10 +867,24 @@ func isWithinFolder(root, candidate string) bool {
 }
 
 // restrictionSubjects ports omp's `restrictionSubjects` (`tools/approval.ts:509-542`).
-func restrictionSubjects(toolName string, input map[string]any, cwd string) []restrictionSubject {
+func editTargetKeys(insp files.EditCallInspection, cwd string) []string {
+	var keys []string
+	for _, t := range insp.Targets() {
+		if key, ok := ApprovalTargetKey(cwd, t); ok {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+func restrictionSubjects(toolName string, input map[string]any, cwd, editMode string) []restrictionSubject {
 	// ast_edit names paths[] directly (does not declare approvalCacheTargets in omp,
 	// but touches those workspace paths; include them alongside cwd fallback).
-	targets := toolApprovalCacheTargets(toolName, input, cwd)
+	targets := toolApprovalCacheTargets(toolName, input, cwd, editMode)
+	if toolName == "edit" {
+		// Every file the payload names counts, parsed in full or not.
+		targets = editTargetKeys(inspectEdit(editMode, input), cwd)
+	}
 	if len(targets) > 0 {
 		var subjects []restrictionSubject
 		for _, target := range targets {
@@ -948,7 +961,7 @@ func RestrictedFolderReason(toolName string, input map[string]any, restrictions 
 	if len(folders) == 0 {
 		return ""
 	}
-	for _, sub := range restrictionSubjects(toolName, input, restrictions.Cwd) {
+	for _, sub := range restrictionSubjects(toolName, input, restrictions.Cwd, restrictions.EditMode) {
 		for _, f := range folders {
 			if isWithinFolder(f.key, sub.path) || (sub.recursive && isWithinFolder(sub.path, f.key)) {
 				return "Restricted folder: " + shortenHomePath(f.label)

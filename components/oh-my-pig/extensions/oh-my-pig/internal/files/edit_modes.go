@@ -340,18 +340,21 @@ func executeEditPatchMode(ctx sdk.Context, store *hashline.Store, cwd, rawPath s
 	}, nil
 }
 
-// executeEditApplyPatch implements `edit.mode = "apply_patch"` (OpenAI Codex
-// `*** Begin Patch` / `*** Add File:` / `*** Update File:` / `*** Move to:` / `*** Delete File:` / `*** End Patch`).
-func executeEditApplyPatch(ctx sdk.Context, store *hashline.Store, cwd, input string) (sdk.ToolResult, error) {
+// applyPatchOp is one file entry of an apply_patch payload.
+type applyPatchOp struct {
+	kind   string // "add", "update", "delete"
+	path   string
+	moveTo string
+	body   []string
+}
+
+// parseApplyPatchOps reads the file entries of an apply_patch payload. It is
+// the one reader for both execution and approval (InspectEditCall), so the
+// files a prompt names are the files the call writes. A retired directive
+// stops the parse and is returned as its trimmed row.
+func parseApplyPatchOps(input string) (ops []applyPatchOp, retired string) {
 	lines := strings.Split(strings.ReplaceAll(input, "\r\n", "\n"), "\n")
-	type fileOp struct {
-		kind   string // "add", "update", "delete"
-		path   string
-		moveTo string
-		body   []string
-	}
-	var ops []fileOp
-	var cur *fileOp
+	var cur *applyPatchOp
 	inPatch := false
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -377,18 +380,28 @@ func executeEditApplyPatch(ctx sdk.Context, store *hashline.Store, cwd, input st
 		switch {
 		case header != nil:
 			inPatch = true
-			ops = append(ops, fileOp{kind: strings.ToLower(header[2]), path: strings.TrimSpace(header[3])})
+			ops = append(ops, applyPatchOp{kind: strings.ToLower(header[2]), path: strings.TrimSpace(header[3])})
 			cur = &ops[len(ops)-1]
 		case strings.HasPrefix(line, "*** Move to: ") && cur != nil:
 			cur.moveTo = strings.TrimSpace(strings.TrimPrefix(line, "*** Move to: "))
 		default:
 			if isRetiredSloppyDirective(line) {
-				return editErrorResult("invalid", fmt.Sprintf("retired patch directive %q is not supported", strings.TrimSpace(line))), nil
+				return ops, strings.TrimSpace(line)
 			}
 			if cur != nil {
 				cur.body = append(cur.body, line)
 			}
 		}
+	}
+	return ops, ""
+}
+
+// executeEditApplyPatch implements `edit.mode = "apply_patch"` (OpenAI Codex
+// `*** Begin Patch` / `*** Add File:` / `*** Update File:` / `*** Move to:` / `*** Delete File:` / `*** End Patch`).
+func executeEditApplyPatch(ctx sdk.Context, store *hashline.Store, cwd, input string) (sdk.ToolResult, error) {
+	ops, retired := parseApplyPatchOps(input)
+	if retired != "" {
+		return editErrorResult("invalid", fmt.Sprintf("retired patch directive %q is not supported", retired)), nil
 	}
 	if len(ops) == 0 {
 		return editErrorResult("invalid", "apply_patch input contained no file operations"), nil
@@ -529,13 +542,8 @@ func tryExecuteSloppyOrMagic(ctx sdk.Context, store *hashline.Store, cwd, input 
 			}
 			continue
 		}
-		if trimmed != "" && !strings.HasPrefix(trimmed, "```") {
-			// Strip optional `[path]` brackets.
-			cand := strings.TrimPrefix(strings.TrimSuffix(trimmed, "]"), "[")
-			if hashIdx := strings.IndexByte(cand, '#'); hashIdx > 0 {
-				cand = cand[:hashIdx]
-			}
-			currentFile = strings.TrimSpace(cand)
+		if name, ok := magicFileRow(trimmed); ok {
+			currentFile = name
 		}
 	}
 	if len(touched) == 0 {
