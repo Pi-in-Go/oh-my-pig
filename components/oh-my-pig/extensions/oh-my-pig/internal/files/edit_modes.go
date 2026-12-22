@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
@@ -162,6 +163,28 @@ func executeEditDispatch(ctx sdk.Context, store *hashline.Store, cwd string, par
 	return executeEdit(ctx, store, cwd, input)
 }
 
+// editURLTargetRE matches a target written as a URL (`ssh://host/x`,
+// `local://x`). The replace, patch and apply_patch modes write local paths
+// only; resolved as one, a URL would become a file under `<cwd>/<scheme>:/`.
+var editURLTargetRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
+// refuseURLEditTarget returns the refusal for a URL target, or "" for a path.
+// omp refuses a create, delete or move of a remote URL and updates it in
+// place through a mirror; the port has no mirror in these modes, so every
+// operation on a URL is refused.
+// upstream: packages/coding-agent/src/edit/index.ts (updateOnlyRefusal, #remoteOperation)
+func refuseURLEditTarget(rawPath, operation string) string {
+	target := strings.TrimSpace(rawPath)
+	if !editURLTargetRE.MatchString(target) {
+		return ""
+	}
+	return fmt.Sprintf("edit cannot %s %s: this edit mode takes local file paths, not URLs.", operation, target)
+}
+
+// applyPatchHeaderRE matches an apply_patch entry header, indented or not.
+// upstream: packages/coding-agent/src/edit/index.ts (PATCH_FILE_HEADER)
+var applyPatchHeaderRE = regexp.MustCompile(`^(\s*)\*\*\* (Add|Update|Delete) File: (.*)$`)
+
 func resolveEditPath(cwd, rawPath string) string {
 	p := strings.TrimSpace(rawPath)
 	if !filepath.IsAbs(p) && cwd != "" {
@@ -172,6 +195,9 @@ func resolveEditPath(cwd, rawPath string) string {
 
 // executeEditReplace implements `edit.mode = "replace"`.
 func executeEditReplace(ctx sdk.Context, store *hashline.Store, cwd, rawPath, oldStr, newStr string, replaceAll bool) (sdk.ToolResult, error) {
+	if refusal := refuseURLEditTarget(rawPath, "update"); refusal != "" {
+		return editErrorResult("policy", refusal), nil
+	}
 	absPath := resolveEditPath(cwd, rawPath)
 	if err := gate.Check(ctx, gate.Request{Tool: "edit", Path: absPath}); err != nil {
 		return editErrorResult("policy", err.Error()), nil
@@ -221,6 +247,19 @@ func executeEditPatchMode(ctx sdk.Context, store *hashline.Store, cwd, rawPath s
 	list, ok := rawEdits.([]any)
 	if !ok || len(list) == 0 {
 		return editErrorResult("invalid", "patch mode requires a non-empty edits array"), nil
+	}
+	if refusal := refuseURLEditTarget(rawPath, "edit"); refusal != "" {
+		return editErrorResult("policy", refusal), nil
+	}
+	// Refuse a URL rename target before any entry is written.
+	for _, raw := range list {
+		if entry, ok := raw.(map[string]any); ok {
+			if renameTo, _ := entry["rename"].(string); renameTo != "" {
+				if refusal := refuseURLEditTarget(renameTo, "move a file to"); refusal != "" {
+					return editErrorResult("policy", refusal), nil
+				}
+			}
+		}
 	}
 	absPath := resolveEditPath(cwd, rawPath)
 	if err := gate.Check(ctx, gate.Request{Tool: "edit", Path: absPath}); err != nil {
@@ -323,21 +362,22 @@ func executeEditApplyPatch(ctx sdk.Context, store *hashline.Store, cwd, input st
 		if trimmed == "*** End Patch" {
 			break
 		}
-		if !inPatch && !strings.HasPrefix(line, "*** ") {
+		// An entry header is read as omp's parser reads it: trimmed at the top
+		// level, but an indented header-shaped row inside an update is a
+		// context line. Without this an indented `*** Add File:` row was
+		// skipped and its target never checked.
+		// upstream: packages/coding-agent/src/edit/index.ts (entryHeaders)
+		header := applyPatchHeaderRE.FindStringSubmatch(line)
+		if header != nil && header[1] != "" && cur != nil && cur.kind == "update" {
+			header = nil
+		}
+		if !inPatch && header == nil && !strings.HasPrefix(line, "*** ") {
 			continue
 		}
 		switch {
-		case strings.HasPrefix(line, "*** Add File: "):
+		case header != nil:
 			inPatch = true
-			ops = append(ops, fileOp{kind: "add", path: strings.TrimSpace(strings.TrimPrefix(line, "*** Add File: "))})
-			cur = &ops[len(ops)-1]
-		case strings.HasPrefix(line, "*** Update File: "):
-			inPatch = true
-			ops = append(ops, fileOp{kind: "update", path: strings.TrimSpace(strings.TrimPrefix(line, "*** Update File: "))})
-			cur = &ops[len(ops)-1]
-		case strings.HasPrefix(line, "*** Delete File: "):
-			inPatch = true
-			ops = append(ops, fileOp{kind: "delete", path: strings.TrimSpace(strings.TrimPrefix(line, "*** Delete File: "))})
+			ops = append(ops, fileOp{kind: strings.ToLower(header[2]), path: strings.TrimSpace(header[3])})
 			cur = &ops[len(ops)-1]
 		case strings.HasPrefix(line, "*** Move to: ") && cur != nil:
 			cur.moveTo = strings.TrimSpace(strings.TrimPrefix(line, "*** Move to: "))
@@ -352,6 +392,16 @@ func executeEditApplyPatch(ctx sdk.Context, store *hashline.Store, cwd, input st
 	}
 	if len(ops) == 0 {
 		return editErrorResult("invalid", "apply_patch input contained no file operations"), nil
+	}
+	// Check every target before the first write: the loop below is not atomic.
+	for _, op := range ops {
+		operation := map[string]string{"add": "create", "delete": "delete", "update": "update"}[op.kind]
+		if refusal := refuseURLEditTarget(op.path, operation); refusal != "" {
+			return editErrorResult("policy", refusal), nil
+		}
+		if refusal := refuseURLEditTarget(op.moveTo, "move a file to"); refusal != "" {
+			return editErrorResult("policy", refusal), nil
+		}
 	}
 	var diffs []string
 	var touched []string

@@ -193,3 +193,54 @@ func TestReadSQLiteReader(t *testing.T) {
 		t.Fatalf("expected rows in table output, got:\n%s", res2.Content)
 	}
 }
+
+// A URL is not a local path: created as one it would become a file under
+// `<cwd>/<scheme>:/`. omp refuses remote creates even behind an indented or
+// wrapped header; the port refuses every URL target in these modes.
+// upstream: packages/coding-agent/test/edit-remote-url.test.ts
+func TestEditPathModesRefuseURLTargets(t *testing.T) {
+	dir := t.TempDir()
+	var zero sdk.Context
+	if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inputs := []map[string]any{
+		{"input": "*** Begin Patch\n*** Add File: ssh://host/tmp/x.txt\n+pwned\n*** End Patch"},
+		// Indented first header, as the parser trims it.
+		{"input": "*** Begin Patch\n  *** Add File: ssh://host/tmp/x.txt\n+pwned\n*** End Patch"},
+		// Trailing carriage return and whitespace on the path.
+		{"input": "*** Begin Patch\n*** Add File: ssh://host/tmp/x.txt \r\n+pwned\n*** End Patch"},
+		// A later URL target must not let an earlier local write land.
+		{"input": "*** Begin Patch\n*** Add File: early.txt\n+early\n*** Delete File: ssh://host/tmp/x.txt\n*** End Patch"},
+		{"input": "*** Begin Patch\n*** Update File: keep.txt\n*** Move to: ssh://host/tmp/x.txt\n@@\n-keep\n+moved\n*** End Patch"},
+		{"path": "ssh://host/tmp/x.txt", "edits": []any{map[string]any{"op": "create", "diff": "pwned\n"}}},
+		{"path": "keep.txt", "edits": []any{map[string]any{"op": "update", "rename": "ssh://host/tmp/x.txt", "diff": "@@\n-keep\n+moved\n"}}},
+		{"path": "ssh://host/tmp/x.txt", "old_string": "a", "new_string": "b"},
+	}
+	for _, params := range inputs {
+		res, err := executeEditDispatch(zero, nil, dir, params)
+		if err != nil || !res.IsError || !strings.Contains(res.Content, "not URLs") {
+			t.Fatalf("%v: want URL refusal, got err=%v res=%+v", params, err, res)
+		}
+		entries, _ := os.ReadDir(dir)
+		if len(entries) != 1 || entries[0].Name() != "keep.txt" {
+			t.Fatalf("%v: wrote into the workspace: %v", params, entries)
+		}
+		if got, _ := os.ReadFile(filepath.Join(dir, "keep.txt")); string(got) != "keep\n" {
+			t.Fatalf("%v: keep.txt = %q", params, got)
+		}
+	}
+	// An indented header-shaped row inside an update stays a context line.
+	if err := os.WriteFile(filepath.Join(dir, "doc.txt"), []byte("intro\n  *** Add File: ssh://host/x\nold\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := executeEditDispatch(zero, nil, dir, map[string]any{
+		"input": "*** Begin Patch\n*** Update File: doc.txt\n@@\n intro\n   *** Add File: ssh://host/x\n-old\n+new\n*** End Patch",
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("context row read as a header: err=%v res=%+v", err, res)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "doc.txt")); string(got) != "intro\n  *** Add File: ssh://host/x\nnew\n" {
+		t.Fatalf("doc.txt = %q", got)
+	}
+}
