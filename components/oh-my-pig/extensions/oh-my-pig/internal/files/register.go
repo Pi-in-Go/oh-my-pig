@@ -10,6 +10,7 @@ import (
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/schemaorder"
 	"math"
 	"strings"
+	"sync"
 )
 
 //go:embed read.md
@@ -106,29 +107,7 @@ func Register(e *sdk.Extension) {
 		}
 		return nil, nil
 	})
-	readDef := schemaorder.Apply(sdk.ToolDefinition{
-		Name:        "read",
-		Label:       "Read",
-		Description: ReadDescriptionForMode(FileDisplayMode{HashLines: DefaultEditMode == "hashline"}),
-		Parameters: sdk.Schema{
-			"type": "object",
-			"properties": map[string]any{
-				"path": map[string]any{
-					"type":        "string",
-					"description": "Local path, internal URI, or URL; selectors inline.",
-				},
-			},
-			"required":             []string{"path"},
-			"additionalProperties": false,
-		},
-		Execute: func(ctx sdk.Context, params map[string]any) (any, error) {
-			path, ok := params["path"].(string)
-			if !ok {
-				return nil, fmt.Errorf("invalid read arguments: path must be a string")
-			}
-			return executeReadWithCtx(ctx, hashline.ForSession(ctx), ctx.Cwd(), path)
-		},
-	})
+	readDef := readDefFor(FileDisplayMode{HashLines: DefaultEditMode == "hashline"})
 	e.RegisterTool(intent.Tool(readDef))
 
 	writeDef := schemaorder.Apply(sdk.ToolDefinition{
@@ -167,17 +146,107 @@ func Register(e *sdk.Extension) {
 	})
 	e.RegisterTool(intent.Tool(writeDef))
 
-	editDef := schemaorder.Apply(sdk.ToolDefinition{
+	editDef := editDefFor(DefaultEditMode)
+	e.RegisterTool(intent.Tool(editDef))
+	intent.RegisterSync(e, readDef, writeDef, editDef)
+	// After intent.RegisterSync, whose session_start handler re-registers the
+	// definitions above: the session's own variants must be the last word.
+	e.OnSessionStart(func(ctx sdk.Context, _ map[string]any) (any, error) {
+		SyncSessionTools(ctx)
+		return nil, nil
+	})
+	e.OnEvent(sdk.EventBeforeAgentStart, func(ctx sdk.Context, _ map[string]any) (any, error) {
+		SyncSessionTools(ctx)
+		return nil, nil
+	})
+	lifecycle.OnEnd("files-session-tools", func(sessionID string) {
+		advertised.Delete(sessionID)
+	})
+	registerReportIssue(e)
+}
+
+// readDefFor is the `read` tool as a session with this display mode sees it.
+func readDefFor(dm FileDisplayMode) sdk.ToolDefinition {
+	return schemaorder.Apply(sdk.ToolDefinition{
+		Name:        "read",
+		Label:       "Read",
+		Description: ReadDescriptionForMode(dm),
+		Parameters: sdk.Schema{
+			"type": "object",
+			"properties": map[string]any{
+				"path": map[string]any{
+					"type":        "string",
+					"description": "Local path, internal URI, or URL; selectors inline.",
+				},
+			},
+			"required":             []string{"path"},
+			"additionalProperties": false,
+		},
+		Execute: func(ctx sdk.Context, params map[string]any) (any, error) {
+			SyncSessionTools(ctx)
+			path, ok := params["path"].(string)
+			if !ok {
+				return nil, fmt.Errorf("invalid read arguments: path must be a string")
+			}
+			return executeReadWithCtx(ctx, hashline.ForSession(ctx), ctx.Cwd(), path)
+		},
+	})
+}
+
+// editDefFor is the `edit` tool as a session with this edit.mode sees it.
+func editDefFor(mode string) sdk.ToolDefinition {
+	return schemaorder.Apply(sdk.ToolDefinition{
 		Name:          "edit",
 		Label:         "Edit",
-		Description:   EditDescriptionForMode(DefaultEditMode),
+		Description:   EditDescriptionForMode(mode),
 		ExecutionMode: "sequential",
-		Parameters:    EditSchemaForMode(DefaultEditMode),
+		Parameters:    EditSchemaForMode(mode),
 		Execute: func(ctx sdk.Context, params map[string]any) (any, error) {
+			SyncSessionTools(ctx)
 			return executeEditDispatch(ctx, hashline.ForSession(ctx), ctx.Cwd(), params)
 		},
 	})
-	e.RegisterTool(intent.Tool(editDef))
-	intent.RegisterSync(e, readDef, writeDef, editDef)
-	registerReportIssue(e)
+}
+
+// sessionToolShape is what decides the model-facing `read` and `edit`
+// definitions of a session.
+type sessionToolShape struct {
+	mode    string
+	display FileDisplayMode
+}
+
+// advertised maps a session id to the shape its `read` and `edit` definitions
+// were last registered with. Absent means the definitions of Register.
+var advertised sync.Map
+
+// SyncSessionTools re-registers `read` and `edit` for ctx's session when its
+// `edit.mode` or `readLineNumbers` is not what the session last advertised.
+// Execution always follows the live settings; without this the model would
+// read the description and schema of another edit format than the one its
+// calls are parsed as.
+//
+// It runs at session start, before each agent turn and at the start of each
+// `read` and `edit` call, so a change made mid-turn is advertised at the
+// latest from the model request after the next such call. It compares with what this session last advertised,
+// not with the default, so changing a setting back is applied too.
+// upstream: packages/coding-agent/src/edit/index.ts (resolveEditToolDescription, per session)
+func SyncSessionTools(ctx sdk.Context) {
+	if ctx == (sdk.Context{}) {
+		return
+	}
+	sid, err := ctx.GetSessionID()
+	if err != nil || sid == "" {
+		return
+	}
+	want := sessionToolShape{mode: EditMode(ctx), display: ResolveFileDisplayMode(ctx)}
+	registered := sessionToolShape{mode: DefaultEditMode, display: FileDisplayMode{HashLines: DefaultEditMode == "hashline"}}
+	if prev, ok := advertised.Load(sid); ok {
+		registered = prev.(sessionToolShape)
+	}
+	if registered == want {
+		return
+	}
+	advertised.Store(sid, want)
+	ctx.RegisterTool(intent.ToolForContext(ctx, readDefFor(want.display)))
+	ctx.RegisterTool(intent.ToolForContext(ctx, editDefFor(want.mode)))
 }
