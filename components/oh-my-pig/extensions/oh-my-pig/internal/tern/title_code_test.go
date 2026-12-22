@@ -6,12 +6,12 @@ import "testing"
 // one instead of dropping the card.
 func TestCardCodesUpToEightCharacters(t *testing.T) {
 	for reply, want := range map[string]string{
-		`<title emoji="🧪" code="FLAKY">Fix flaky park tests</title>`:           "🧪 FLAKY: Fix flaky park tests",
-		`<title emoji="🧪" code="PROVIDER">Fix provider fallback</title>`:       "🧪 PROVIDER: Fix provider fallback",
-		`<title emoji="🧪" code="NOTIFICATIONS">Fix notification bell</title>`:  "🧪 NTFCTNS: Fix notification bell",
-		`<title emoji="🧪" code="ABCDEFGHIJKL">Sort the long alphabet</title>`:  "🧪 ABCDFGHJ: Sort the long alphabet",
-		`<title>🧪 PROVIDER: Fix provider fallback</title>`:                     "🧪 PROVIDER: Fix provider fallback",
-		`<title emoji="🧪">PROVIDER Fix provider fallback</title>`:              "🧪 PROVIDER: Fix provider fallback",
+		`<title emoji="🧪" code="FLAKY">Fix flaky park tests</title>`:          "🧪 FLAKY: Fix flaky park tests",
+		`<title emoji="🧪" code="PROVIDER">Fix provider fallback</title>`:      "🧪 PROVIDER: Fix provider fallback",
+		`<title emoji="🧪" code="NOTIFICATIONS">Fix notification bell</title>`: "🧪 NTFCTNS: Fix notification bell",
+		`<title emoji="🧪" code="ABCDEFGHIJKL">Sort the long alphabet</title>`: "🧪 ABCDFGHJ: Sort the long alphabet",
+		`<title>🧪 PROVIDER: Fix provider fallback</title>`:                    "🧪 PROVIDER: Fix provider fallback",
+		`<title emoji="🧪">PROVIDER Fix provider fallback</title>`:             "🧪 PROVIDER: Fix provider fallback",
 	} {
 		got, ok := ParseCardTitleReply(reply, TitleIconsEmoji, "", nil)
 		if !ok || got != want {

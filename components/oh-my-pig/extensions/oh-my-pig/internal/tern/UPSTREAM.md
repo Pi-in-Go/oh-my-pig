@@ -80,3 +80,5 @@ Only the files below were re-checked; the rest of this file is as of `v19.1.1`.
 - `SetProgramInherited` turns the Tern checks (`IsTernProgram`, the native title) off for a pane whose terminal did not answer. Nothing calls it yet; see the pig-tern `Options.OnHello` hook.
 - Tests cover the inherited `TERM_PROGRAM` cases and the new order.
 
+
+Second pass: `title_card.go` takes title card codes of up to 8 characters and fits longer ones (`session/session-title.ts` at `v19.8.8`).
