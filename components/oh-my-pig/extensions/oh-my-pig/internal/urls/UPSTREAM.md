@@ -83,3 +83,10 @@ See `urls_test.go` and `conflict_test.go` (ported test groups carry `// upstream
 | `agent://`, `history://`, `proc://`, `cfg://`, `ssh://`, `issue://`, `pr://`, `mr://` | Owned by other lanes (`agents`, `shell`, `settings`, `ssh`, `git`) and registered via `urls.Register(h)`. See `internal/ssh/UPSTREAM.md` for `ssh://`. |
 | `InternalUrlFilesystem` (`url-filesystem.ts`) | Rust `pi-natives` shell VFS bridge (`ShellFsOp`); PiG's bash tool does not mount a native shell VFS callback. |
 | `Router.WriteTier` / `Router.ReadTier` approval ranking | Depends on omp's `ToolApprovalDecision` / `TIER_RANK` approval engine outside `internal/urls`. |
+
+## Re-checked at omp `v19.8.8`
+
+- `internal-urls/out-protocol.ts` and `prompts/internal-urls/out.md` were deleted upstream. `OutHandler`, `prompts/out.md`, `MaxOutReplyBytes` and the `out` entry of the scheme order are removed. `OutPolicy`, `SetOutPolicyProvider`, `ResetOutPolicyForTests` and `SchemeHost.OutReplies` remain as no-ops because code outside this package names them. The rows above about `out://` and `out.enabled` describe behaviour that no longer exists.
+- `prompts/internal-urls/git-reference.md` (`470c0210ea`): re-synced verbatim; `read` applies JSON selectors to `git://show` files (`internal/files`).
+- `prompts/tools/read-sources.md`: the JSON line names `git://show` files only. Upstream also names archive members, located internal files and SSH files, which the port does not support.
+- Every other embedded prompt here was compared with `v19.8.8`: none of the rest changed upstream between `v19.6.0` and `v19.8.8`, so their recorded differences stand. Handler code was not re-checked.

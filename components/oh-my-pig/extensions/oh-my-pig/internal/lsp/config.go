@@ -928,33 +928,58 @@ func serverHandlesFile(cfg ServerConfig, filePath string) bool {
 	return false
 }
 
-func nestedRootMarkerDir(filePath, cwd string, markers []string) string {
-	root, err := filepath.Abs(cwd)
-	if err != nil {
-		root = filepath.Clean(cwd)
-	}
-	absFile, err := filepath.Abs(filePath)
-	if err != nil {
-		absFile = filepath.Clean(filePath)
-	}
-	dir := filepath.Dir(absFile)
-	prefix := root + string(filepath.Separator)
-	for dir != root && strings.HasPrefix(dir, prefix) {
+// nearestRootMarkerDir returns the nearest directory from filePath upward to
+// the filesystem root that holds one of markers, or "" when none does. The
+// session cwd and its ancestors count: a marker created there after the config
+// loaded, or above a cwd that is a project subdirectory.
+// upstream: packages/coding-agent/src/lsp/config.ts:nearestRootMarkerDir
+func nearestRootMarkerDir(filePath string, markers []string) string {
+	dir := filepath.Dir(filePath)
+	for {
 		if hasRootMarkers(dir, markers) {
 			return dir
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			break
+			return ""
 		}
 		dir = parent
 	}
-	return ""
+}
+
+// isInsideDir reports whether path is dir or lies below it (lexically).
+func isInsideDir(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// resolveAgainstConfigCwd makes file absolute: relative paths resolve against
+// the session cwd the config was loaded for.
+func resolveAgainstConfigCwd(cfg *LspConfig, file string) string {
+	if filepath.IsAbs(file) {
+		return filepath.Clean(file)
+	}
+	if cfg != nil && cfg.Nested != nil && cfg.Nested.cwd != "" {
+		if root, err := filepath.Abs(cfg.Nested.cwd); err == nil {
+			return filepath.Join(root, file)
+		}
+	}
+	if abs, err := filepath.Abs(file); err == nil {
+		return abs
+	}
+	return filepath.Clean(file)
 }
 
 // activateNestedServersLocked must be called with configCacheMu held.
 func activateNestedServersLocked(cfg *LspConfig, filePath string) {
 	if cfg == nil || cfg.Nested == nil || len(cfg.Nested.servers) == 0 {
+		return
+	}
+	root, err := filepath.Abs(cfg.Nested.cwd)
+	if err != nil {
+		root = filepath.Clean(cfg.Nested.cwd)
+	}
+	if !isInsideDir(filePath, root) {
 		return
 	}
 	activated := make(map[string]ServerConfig)
@@ -968,12 +993,26 @@ func activateNestedServersLocked(cfg *LspConfig, filePath string) {
 		if !serverHandlesFile(srvCfg, filePath) {
 			continue
 		}
-		markerDir := nestedRootMarkerDir(filePath, cfg.Nested.cwd, srvCfg.RootMarkers)
+		markerDir := nearestRootMarkerDir(filePath, srvCfg.RootMarkers)
 		if markerDir == "" {
 			continue
 		}
+		// A marker above the cwd lies outside the workspace the trust decision
+		// covers. Without trust it must not start a server that would not have
+		// started before (omp counts it regardless; the port is stricter).
+		if !cfg.trusted && !isInsideDir(markerDir, root) {
+			continue
+		}
 		delete(cfg.Nested.servers, name)
-		resolved, skippedLocal := resolveCommandWithTrust(srvCfg.Command, cfg.Nested.cwd, cfg.trusted, markerDir, cfg.Nested.cwd)
+		// Project-local binaries come from the marker's project first, then the cwd.
+		// A marker above the cwd only enables the server: that directory is outside
+		// the workspace the trust decision covers, so its bin directories never run
+		// (omp also searches them; the port stays narrower).
+		localRoots := []string{cfg.Nested.cwd}
+		if isInsideDir(markerDir, root) {
+			localRoots = []string{markerDir, cfg.Nested.cwd}
+		}
+		resolved, skippedLocal := resolveCommandWithTrust(srvCfg.Command, cfg.Nested.cwd, cfg.trusted, localRoots...)
 		if skippedLocal {
 			cfg.ProjectConfigSkipped = true
 		}
@@ -1013,6 +1052,7 @@ func GetServersForFile(cfg *LspConfig, filePath string) []NamedServer {
 	if cfg == nil {
 		return nil
 	}
+	filePath = resolveAgainstConfigCwd(cfg, filePath)
 	configCacheMu.Lock()
 	activateNestedServersLocked(cfg, filePath)
 	order := cfg.ServerOrder
@@ -1049,6 +1089,7 @@ func GetServersForFile(cfg *LspConfig, filePath string) []NamedServer {
 // describeMissingServers explains why no server handles filePath, preserving
 // configuration order (matching lsp/config.ts:591-606).
 func describeMissingServers(cfg *LspConfig, filePath string) string {
+	filePath = resolveAgainstConfigCwd(cfg, filePath)
 	ext := filepath.Ext(filePath)
 	if ext == "" {
 		ext = filepath.Base(filePath)
@@ -1079,8 +1120,12 @@ func describeMissingServers(cfg *LspConfig, filePath string) string {
 					continue
 				}
 				if serverHandlesFile(srvCfg, filePath) {
-					reasons = append(reasons, fmt.Sprintf("%s: no %s in the file's directory or its parents",
-						name, strings.Join(srvCfg.RootMarkers, ", ")))
+					reason := fmt.Sprintf("%s: no %s in the file's directory or its parents",
+						name, strings.Join(srvCfg.RootMarkers, ", "))
+					if !cfg.trusted {
+						reason += " (a marker above the workspace counts only when the project is trusted and local binaries are allowed)"
+					}
+					reasons = append(reasons, reason)
 				}
 			}
 		}

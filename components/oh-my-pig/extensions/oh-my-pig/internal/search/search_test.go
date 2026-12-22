@@ -240,6 +240,44 @@ func TestGrepSnapshotTagsReMinted(t *testing.T) {
 	}
 }
 
+// Outside the hashline edit mode grep shows no snapshot tag and no `N:` anchors.
+// upstream: packages/coding-agent/src/tools/grep.ts (baseDisplayMode.hashLines)
+func TestGrepOmitsAnchorsOutsideHashlineMode(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.txt"), "needle one\nfiller\n")
+	writeFile(t, filepath.Join(dir, "b.txt"), "needle two\n")
+	prev := hashline.AnchorsEnabled
+	t.Cleanup(func() { hashline.AnchorsEnabled = prev })
+
+	hashline.AnchorsEnabled = func(sdk.Context) bool { return false }
+	plain := runToolText(t, runGrep, dir, map[string]any{"pattern": "needle", "path": "."})
+	if regexp.MustCompile(`(?m)^#+ a\.txt#[0-9A-F]{4}$`).MatchString(plain) || !strings.Contains(plain, "needle one") {
+		t.Fatalf("plain grep still tags files:\n%s", plain)
+	}
+
+	hashline.AnchorsEnabled = func(sdk.Context) bool { return true }
+	tagged := runToolText(t, runGrep, dir, map[string]any{"pattern": "needle", "path": "."})
+	if !regexp.MustCompile(`(?m)^#+ a\.txt#[0-9A-F]{4}$`).MatchString(tagged) {
+		t.Fatalf("hashline grep lost its tag:\n%s", tagged)
+	}
+}
+
+// upstream: packages/coding-agent/test/tools/grep-path-lists.test.ts: "grep keeps a missing `;` entry whole instead of re-splitting it on whitespace (#23568)"
+func TestGrepKeepsMissingSemicolonEntryWhole(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "one.md"), "MARK one\n")
+	writeFile(t, filepath.Join(dir, "wanted.md"), "MARK root\n")
+	writeFile(t, filepath.Join(dir, "notes", "wanted.md"), "MARK notes-wanted\n")
+	writeFile(t, filepath.Join(dir, "notes", "unrelated.md"), "MARK notes-unrelated\n")
+	text := runToolText(t, runGrep, dir, map[string]any{"pattern": "MARK", "path": "one.md;notes/ wanted.md"})
+	if !strings.Contains(text, "MARK one") || strings.Contains(text, "MARK root") || strings.Contains(text, "MARK notes-") {
+		t.Fatalf("missing `;` entry was re-split on whitespace:\n%s", text)
+	}
+	if !strings.Contains(text, "notes/ wanted.md") {
+		t.Fatalf("missing entry not reported whole:\n%s", text)
+	}
+}
+
 // upstream: crates/xfs/src/grep/engine.rs: "invalid_regex_falls_back_to_literal", "stray_parenthesis_preserves_surrounding_regex",
 // "escapes_non_quantifier_braces", "preserves_valid_quantifiers"
 func TestGrepRegexRepairsAndLiteralFallback(t *testing.T) {
@@ -722,6 +760,63 @@ func TestGrepLongLineWindowingASCIIAndUTF8(t *testing.T) {
 
 // upstream: glob.test.ts: "rejects bare root search path /",
 // "rejects a limit above the schema's maximum and an undeclared argument instead of dropping them"
+// upstream: packages/coding-agent/test/tools/glob.test.ts: "GlobTool `!glob` exclusions"
+func TestGlobBangExclusions(t *testing.T) {
+	files := []string{"src/a.ts", "src/a.test.ts", "src/gen/b.ts", "gen/c.ts", "docs/x.md"}
+	workspace := func(t *testing.T, names []string) string {
+		dir := t.TempDir()
+		for _, name := range names {
+			writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), "")
+		}
+		return dir
+	}
+	globbed := func(t *testing.T, dir, path string) []string {
+		t.Helper()
+		details, _ := runToolResult(t, runGlob, dir, map[string]any{"path": path}).Details.(map[string]any)
+		var got []string
+		switch list := details["files"].(type) {
+		case []string:
+			got = append(got, list...)
+		case []any:
+			for _, item := range list {
+				got = append(got, fmt.Sprint(item))
+			}
+		}
+		slices.Sort(got)
+		return got
+	}
+	cases := []struct {
+		path string
+		want []string
+	}{
+		{"**/*.ts;!**/*.test.ts", []string{"gen/c.ts", "src/a.ts", "src/gen/b.ts"}},
+		{"**/*.ts !**/*.test.ts", []string{"gen/c.ts", "src/a.ts", "src/gen/b.ts"}},
+		// A slashless name matches at any depth; `./gen` is anchored to cwd and leaves `src/gen` alone.
+		{"**/*.ts;!gen", []string{"src/a.test.ts", "src/a.ts"}},
+		{"**/*.ts;!./gen", []string{"src/a.test.ts", "src/a.ts", "src/gen/b.ts"}},
+		// Rebased onto a deeper search root.
+		{"src/**/*.ts;!src/gen", []string{"src/a.test.ts", "src/a.ts"}},
+		// Only exclusions: the whole workspace minus them.
+		{"!src;!gen", []string{"docs/", "docs/x.md"}},
+	}
+	for _, tc := range cases {
+		dir := workspace(t, files)
+		if got := globbed(t, dir, tc.path); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.path, got, tc.want)
+		}
+	}
+	// An absolute exclusion applies to the roots it lies under.
+	dir := workspace(t, files)
+	if got := globbed(t, dir, "**/*.ts;!"+filepath.Join(dir, "src", "gen")); !slices.Equal(got, []string{"gen/c.ts", "src/a.test.ts", "src/a.ts"}) {
+		t.Errorf("absolute exclusion: got %v", got)
+	}
+	// An existing path whose name starts with `!` is globbed, not excluded.
+	dir = workspace(t, []string{"!keep/a.md", "b.md"})
+	if got := globbed(t, dir, "!keep"); !slices.Equal(got, []string{"!keep/a.md"}) {
+		t.Errorf("bang directory: got %v", got)
+	}
+}
+
 func TestGlobValidationAndRootRejection(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "a.ts"), "export {};\n")
@@ -2543,7 +2638,150 @@ func TestFind22613StrongestFirstAndUnansweredCutoff(t *testing.T) {
 	if len(res3.hits) != 1 || res3.hits[0].Rel != "token.ts" {
 		t.Fatalf("expected token.ts hit despite Wave 1 budget timeout, got %+v", res3.hits)
 	}
-	if res3.coverage != "partial" || res3.stats.Failed == 0 {
-		t.Fatalf("expected partial coverage with failed=1, got coverage=%q failed=%d", res3.coverage, res3.stats.Failed)
+	// A request cut off by its wave's time share is a slow judge, not a failed one.
+	// upstream: jfind.test.ts: "reports a judge too slow for every wave as a timeout, not as failed requests"
+	if res3.coverage != "partial" || res3.stats.Failed != 0 || res3.stats.Expired != 1 {
+		t.Fatalf("expected partial coverage with failed=0 expired=1, got coverage=%q failed=%d expired=%d", res3.coverage, res3.stats.Failed, res3.stats.Expired)
+	}
+}
+
+// upstream: crates/xfs/src/pattern/tests.rs: "empty_alternative_matches_the_bare_path"
+func TestGlobEmptyBraceAlternativeMatchesBarePath(t *testing.T) {
+	g, err := compileGlob("routes/{,sub/}index.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		"routes/index.ts":       true,
+		"routes/sub/index.ts":   true,
+		"routes/other/index.ts": false,
+	} {
+		if got := g.re.MatchString(path); got != want {
+			t.Errorf("%s: match = %v, want %v", path, got, want)
+		}
+	}
+	for pattern, paths := range map[string][]string{
+		"a{,.bak}":      {"a", "a.bak"},
+		"{,a/}*.rs":     {"x.rs", "a/x.rs"},
+		"a{,/x{,/y}}/b": {"a/b", "a/x/b", "a/x/y/b"},
+	} {
+		g, err := compileGlob(pattern)
+		if err != nil {
+			t.Fatalf("%s: %v", pattern, err)
+		}
+		for _, path := range paths {
+			if !g.re.MatchString(path) {
+				t.Errorf("%s does not match %s", pattern, path)
+			}
+		}
+	}
+}
+
+// upstream: jfind.test.ts: "shares judge request slots across concurrent searches"
+func TestFindSharesJudgeSlotsAcrossConcurrentSearches(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 200 {
+		writeFile(t, filepath.Join(dir, "pkg", fmt.Sprintf("token%d.ts", i)), fmt.Sprintf("export const token%d = %d;\n", i, i))
+	}
+	var inFlight, peak atomic.Int32
+	judge := funcFindJudge{fn: func(_ context.Context, req judgeRequest) (judgeResponse, error) {
+		cur := inFlight.Add(1)
+		for {
+			old := peak.Load()
+			if cur <= old || peak.CompareAndSwap(old, cur) {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+		defer inFlight.Add(-1)
+		answers := make(map[string]float64, len(req.QuestionKeys))
+		for _, k := range req.QuestionKeys {
+			answers[k] = 0.9
+		}
+		return judgeResponse{Answers: answers}, nil
+	}}
+	slots := make(chan struct{}, 3)
+	var wg sync.WaitGroup
+	coverage := make([]string, 2)
+	for i := range coverage {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := runFindCascade(context.Background(), findCascadeOptions{
+				root:      findSearchRoot{path: dir, isDir: true},
+				query:     "token",
+				judge:     judge,
+				slots:     slots,
+				threshold: findDefaultThreshold,
+				deadline:  20 * time.Second,
+			})
+			if err != nil {
+				t.Errorf("cascade %d: %v", i, err)
+				return
+			}
+			coverage[i] = res.coverage
+		}()
+	}
+	wg.Wait()
+	if got := peak.Load(); got != 3 {
+		t.Fatalf("peak judge requests in flight = %d, want the 3 shared slots", got)
+	}
+	for i, c := range coverage {
+		if c != "complete" {
+			t.Fatalf("cascade %d coverage = %q", i, c)
+		}
+	}
+}
+
+// The space-separated list form the glob description names, and its limits.
+// upstream: packages/coding-agent/src/tools/path-utils.ts (tryDelimitedPathSplit, "whitespace"); omp #12179
+func TestGlobSpaceSeparatedLists(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.ts", "b.md", "c.go", "src/x.ts", "test/y.ts", "lib/z.ts", "notes/my deep research v2.md", "notes/research-plan.md", "two words/k.ts", "{rule}one.md", "ruleone.md", "star[x].md", "starx.md"} {
+		writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), "")
+	}
+	run := func(path string) (string, sdk.ToolResult) {
+		res := runToolResult(t, runGlob, dir, map[string]any{"path": path})
+		details, _ := res.Details.(map[string]any)
+		var got []string
+		switch list := details["files"].(type) {
+		case []string:
+			got = append(got, list...)
+		case []any:
+			for _, item := range list {
+				got = append(got, fmt.Sprint(item))
+			}
+		}
+		slices.Sort(got)
+		return strings.Join(got, ","), res
+	}
+	for _, tc := range []struct{ path, want string }{
+		// Globs that each start with a glob token, or with a directory, split.
+		{"*.go *.md", "b.md,c.go,notes/my deep research v2.md,notes/research-plan.md,ruleone.md,star[x].md,starx.md,{rule}one.md"},
+		{"src/*.ts test/*.ts", "src/x.ts,test/y.ts"},
+		{"src test", "src/x.ts,test/y.ts"},
+		// A bare glob part opening with literal text is the tail of a spaced name.
+		{"notes/*deep research*.md", "notes/my deep research v2.md"},
+		// An existing name with a space stays whole.
+		{"two words", "two words/k.ts"},
+		{"two words/*.ts", "two words/k.ts"},
+		// Every part must name something real, or the entry stays whole.
+		{"src/*.ts nope/*.ts", ""},
+		// Braces without a comma are literal; a class makes a glob token literal.
+		{"{rule}*.md", "{rule}one.md"},
+		{"star[[]x].md", "star[x].md"},
+		{"star[[]?].md", "star[x].md"},
+		{"{src,test}/*.ts", "src/x.ts,test/y.ts"},
+	} {
+		if got, _ := run(tc.path); got != tc.want {
+			t.Errorf("glob %q = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+	// An empty result after a space split says the path was split.
+	if _, res := run("src/*.zz test/*.zz"); !strings.Contains(res.Content, "`path` was split into 2 entries: `src/*.zz`, `test/*.zz`; to match a space inside one name, use `?`") {
+		t.Errorf("no split note: %q", res.Content)
+	}
+	if _, res := run("src/*.zz;test/*.zz"); strings.Contains(res.Content, "was split") {
+		t.Errorf("split note for a `;` list: %q", res.Content)
 	}
 }

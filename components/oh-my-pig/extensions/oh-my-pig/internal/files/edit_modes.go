@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
@@ -14,11 +15,18 @@ import (
 
 // upstream: packages/coding-agent/src/edit/index.ts:299-330
 
+// DefaultEditMode is the edit mode used when `edit.mode` is unset or not a
+// known mode, and the mode whose description and schema Register gives the
+// `edit` tool. omp's default is "sloppy"; the port keeps "hashline" until the
+// integrator sets this before calling Register.
+// upstream: packages/coding-agent/src/edit/settings.ts (cfgEditMode default)
+var DefaultEditMode = "hashline"
+
 // EditMode returns the active `edit.mode` setting ("hashline", "replace",
-// "patch", "apply_patch", "sloppy", "magic"). Defaults to "hashline".
+// "patch", "apply_patch", "sloppy", "magic"). Defaults to DefaultEditMode.
 func EditMode(ctx sdk.Context) string {
 	if Setting == nil {
-		return "hashline"
+		return DefaultEditMode
 	}
 	if s, ok := Setting(ctx, "edit.mode").(string); ok {
 		switch strings.ToLower(strings.TrimSpace(s)) {
@@ -26,8 +34,33 @@ func EditMode(ctx sdk.Context) string {
 			return strings.ToLower(strings.TrimSpace(s))
 		}
 	}
-	return "hashline"
+	return DefaultEditMode
 }
+
+// EditDescriptionForMode returns the model-facing `edit` tool description for
+// an edit mode: the crate's prompt for that mode, verbatim. The port's "magic"
+// mode takes sloppy payloads (and SEARCH/REPLACE blocks), so it is described
+// as sloppy; omp's own magic mode (changes in words, patched by an auxiliary
+// model) is not ported.
+// upstream: crates/edit/src/lib.rs (description), packages/coding-agent/src/edit/index.ts (resolveEditToolDescription)
+func EditDescriptionForMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "replace":
+		return strings.TrimSpace(editReplaceDescription)
+	case "patch":
+		return strings.TrimSpace(editPatchDescription)
+	case "apply_patch":
+		return strings.TrimSpace(editApplyPatchDescription)
+	case "sloppy", "magic":
+		return strings.TrimSpace(editSloppyDescription)
+	default:
+		return strings.TrimSpace(editDescription)
+	}
+}
+
+// sloppyInputDescription is the `input` parameter text of the sloppy schema.
+// upstream: packages/coding-agent/src/edit/schemas.ts (sloppyEditSchema)
+const sloppyInputDescription = "Under `@@:open path`, put literal old lines under `@@:find`, then literal new lines under `@@:rep` (one match) or `@@:repn` (all matches; whole words for a bare identifier). No diff prefixes. No new rows deletes; one blank row replaces with a blank line. To insert beside the Find text, use `@@:before` or `@@:after` instead."
 
 // EditSchemaForMode returns omp's exact JSON schema for the given edit.mode.
 // upstream: packages/coding-agent/src/edit/index.ts:299-314
@@ -67,7 +100,16 @@ func EditSchemaForMode(mode string) sdk.Schema {
 			"required":             []string{"path", "edits"},
 			"additionalProperties": false,
 		}
-	default: // hashline, apply_patch, sloppy, magic
+	case "sloppy", "magic":
+		return sdk.Schema{
+			"type": "object",
+			"properties": map[string]any{
+				"input": map[string]any{"type": "string", "description": sloppyInputDescription},
+			},
+			"required":             []string{"input"},
+			"additionalProperties": false,
+		}
+	default: // hashline, apply_patch
 		return sdk.Schema{
 			"type": "object",
 			"properties": map[string]any{
@@ -108,17 +150,40 @@ func executeEditDispatch(ctx sdk.Context, store *hashline.Store, cwd string, par
 	if mode == "apply_patch" || strings.HasPrefix(strings.TrimSpace(input), "*** Begin Patch") {
 		return executeEditApplyPatch(ctx, store, cwd, input)
 	}
-	if mode == "sloppy" || mode == "magic" {
-		if isRetiredOrSloppyV1951Payload(input) {
-			return executeSloppyV1951(ctx, store, cwd, input)
-		}
+	if mode == "magic" {
+		// Port-only: `magic` (a fast model writing the patch) is not ported;
+		// it accepts SEARCH/REPLACE blocks and otherwise reads sloppy.
 		if res, handled, err := tryExecuteSloppyOrMagic(ctx, store, cwd, input); handled {
 			return res, err
 		}
-		return executeSloppyV1951(ctx, store, cwd, input)
+	}
+	if mode == "sloppy" || mode == "magic" {
+		return executeSloppy(ctx, store, cwd, input)
 	}
 	return executeEdit(ctx, store, cwd, input)
 }
+
+// editURLTargetRE matches a target written as a URL (`ssh://host/x`,
+// `local://x`). The replace, patch and apply_patch modes write local paths
+// only; resolved as one, a URL would become a file under `<cwd>/<scheme>:/`.
+var editURLTargetRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
+// refuseURLEditTarget returns the refusal for a URL target, or "" for a path.
+// omp refuses a create, delete or move of a remote URL and updates it in
+// place through a mirror; the port has no mirror in these modes, so every
+// operation on a URL is refused.
+// upstream: packages/coding-agent/src/edit/index.ts (updateOnlyRefusal, #remoteOperation)
+func refuseURLEditTarget(rawPath, operation string) string {
+	target := strings.TrimSpace(rawPath)
+	if !editURLTargetRE.MatchString(target) {
+		return ""
+	}
+	return fmt.Sprintf("edit cannot %s %s: this edit mode takes local file paths, not URLs.", operation, target)
+}
+
+// applyPatchHeaderRE matches an apply_patch entry header, indented or not.
+// upstream: packages/coding-agent/src/edit/index.ts (PATCH_FILE_HEADER)
+var applyPatchHeaderRE = regexp.MustCompile(`^(\s*)\*\*\* (Add|Update|Delete) File: (.*)$`)
 
 func resolveEditPath(cwd, rawPath string) string {
 	p := strings.TrimSpace(rawPath)
@@ -130,6 +195,9 @@ func resolveEditPath(cwd, rawPath string) string {
 
 // executeEditReplace implements `edit.mode = "replace"`.
 func executeEditReplace(ctx sdk.Context, store *hashline.Store, cwd, rawPath, oldStr, newStr string, replaceAll bool) (sdk.ToolResult, error) {
+	if refusal := refuseURLEditTarget(rawPath, "update"); refusal != "" {
+		return editErrorResult("policy", refusal), nil
+	}
 	absPath := resolveEditPath(cwd, rawPath)
 	if err := gate.Check(ctx, gate.Request{Tool: "edit", Path: absPath}); err != nil {
 		return editErrorResult("policy", err.Error()), nil
@@ -179,6 +247,19 @@ func executeEditPatchMode(ctx sdk.Context, store *hashline.Store, cwd, rawPath s
 	list, ok := rawEdits.([]any)
 	if !ok || len(list) == 0 {
 		return editErrorResult("invalid", "patch mode requires a non-empty edits array"), nil
+	}
+	if refusal := refuseURLEditTarget(rawPath, "edit"); refusal != "" {
+		return editErrorResult("policy", refusal), nil
+	}
+	// Refuse a URL rename target before any entry is written.
+	for _, raw := range list {
+		if entry, ok := raw.(map[string]any); ok {
+			if renameTo, _ := entry["rename"].(string); renameTo != "" {
+				if refusal := refuseURLEditTarget(renameTo, "move a file to"); refusal != "" {
+					return editErrorResult("policy", refusal), nil
+				}
+			}
+		}
 	}
 	absPath := resolveEditPath(cwd, rawPath)
 	if err := gate.Check(ctx, gate.Request{Tool: "edit", Path: absPath}); err != nil {
@@ -281,21 +362,22 @@ func executeEditApplyPatch(ctx sdk.Context, store *hashline.Store, cwd, input st
 		if trimmed == "*** End Patch" {
 			break
 		}
-		if !inPatch && !strings.HasPrefix(line, "*** ") {
+		// An entry header is read as omp's parser reads it: trimmed at the top
+		// level, but an indented header-shaped row inside an update is a
+		// context line. Without this an indented `*** Add File:` row was
+		// skipped and its target never checked.
+		// upstream: packages/coding-agent/src/edit/index.ts (entryHeaders)
+		header := applyPatchHeaderRE.FindStringSubmatch(line)
+		if header != nil && header[1] != "" && cur != nil && cur.kind == "update" {
+			header = nil
+		}
+		if !inPatch && header == nil && !strings.HasPrefix(line, "*** ") {
 			continue
 		}
 		switch {
-		case strings.HasPrefix(line, "*** Add File: "):
+		case header != nil:
 			inPatch = true
-			ops = append(ops, fileOp{kind: "add", path: strings.TrimSpace(strings.TrimPrefix(line, "*** Add File: "))})
-			cur = &ops[len(ops)-1]
-		case strings.HasPrefix(line, "*** Update File: "):
-			inPatch = true
-			ops = append(ops, fileOp{kind: "update", path: strings.TrimSpace(strings.TrimPrefix(line, "*** Update File: "))})
-			cur = &ops[len(ops)-1]
-		case strings.HasPrefix(line, "*** Delete File: "):
-			inPatch = true
-			ops = append(ops, fileOp{kind: "delete", path: strings.TrimSpace(strings.TrimPrefix(line, "*** Delete File: "))})
+			ops = append(ops, fileOp{kind: strings.ToLower(header[2]), path: strings.TrimSpace(header[3])})
 			cur = &ops[len(ops)-1]
 		case strings.HasPrefix(line, "*** Move to: ") && cur != nil:
 			cur.moveTo = strings.TrimSpace(strings.TrimPrefix(line, "*** Move to: "))
@@ -310,6 +392,16 @@ func executeEditApplyPatch(ctx sdk.Context, store *hashline.Store, cwd, input st
 	}
 	if len(ops) == 0 {
 		return editErrorResult("invalid", "apply_patch input contained no file operations"), nil
+	}
+	// Check every target before the first write: the loop below is not atomic.
+	for _, op := range ops {
+		operation := map[string]string{"add": "create", "delete": "delete", "update": "update"}[op.kind]
+		if refusal := refuseURLEditTarget(op.path, operation); refusal != "" {
+			return editErrorResult("policy", refusal), nil
+		}
+		if refusal := refuseURLEditTarget(op.moveTo, "move a file to"); refusal != "" {
+			return editErrorResult("policy", refusal), nil
+		}
 	}
 	var diffs []string
 	var touched []string
@@ -547,4 +639,24 @@ func applyUnifiedDiffHunks(orig, diffText string) (string, error) {
 		content = content[:pos] + newBlock + content[pos+len(oldBlock):]
 	}
 	return content, nil
+}
+
+// isRetiredSloppyDirective detects retired v19.4.x directives such as
+// `*** Insert Before Block:`, `*** Edit File:`, `*** Find`, which apply_patch
+// input must not carry.
+func isRetiredSloppyDirective(line string) bool {
+	t := strings.TrimSpace(line)
+	if !strings.HasPrefix(t, "***") {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(t, "***")))
+	for _, prefix := range []string{
+		"edit file:", "find", "replace", "replace block:", "delete block:", "cut", "cut block:",
+		"paste before", "paste after", "insert before", "insert after",
+	} {
+		if lower == prefix || strings.HasPrefix(lower, prefix+" ") || strings.HasPrefix(lower, prefix+"\t") || strings.HasPrefix(lower, prefix+":") {
+			return true
+		}
+	}
+	return false
 }

@@ -753,6 +753,20 @@ func (s *Store) RecordNoop(absPath string, payload uint64) (uint32, bool) {
 	return count, count >= NoopHardLimit
 }
 
+// PeekNoop reports the count RecordNoop would return for the same call,
+// without recording it (previews must not count as repeats).
+// upstream: crates/edit/src/store.rs:655
+func (s *Store) PeekNoop(absPath string, payload uint64) (uint32, bool) {
+	key := CanonicalPathKey(absPath)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var count uint32 = 1
+	if entry, ok := s.noop[key]; ok && entry.payload == payload {
+		count = entry.count + 1
+	}
+	return count, count >= NoopHardLimit
+}
+
 // ResetNoop clears one path's no-op counter.
 // upstream: crates/edit/src/store.rs:572
 func (s *Store) ResetNoop(absPath string) {

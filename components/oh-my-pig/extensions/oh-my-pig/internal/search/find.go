@@ -22,6 +22,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
 )
 
@@ -112,9 +113,12 @@ type FindTimeout struct {
 // FindStats records search accounting reported alongside hits.
 // upstream: packages/tui/src/tools/find.ts:86-108
 type FindStats struct {
-	Listed        int      `json:"listed"`
-	Requests      int      `json:"requests"`
-	Failed        int      `json:"failed"`
+	Listed   int `json:"listed"`
+	Requests int `json:"requests"`
+	Failed   int `json:"failed"`
+	// Expired counts judge requests a wave's time share cut off before they
+	// answered: a slow judge, not a failing one.
+	Expired       int      `json:"expired"`
 	Unanswered    int      `json:"unanswered"`
 	Judged        int      `json:"judged"`
 	FilesRead     int      `json:"filesRead"`
@@ -1870,6 +1874,9 @@ type findCascadeOptions struct {
 	extraKeywords []string
 	judge         findJudge
 	verifyJudge   findJudge // optional override for Wave 3 verification
+	// slots are judge request slots shared with the session's other concurrent
+	// searches, so parallel find calls cannot multiply the load on the judge.
+	slots         chan struct{}
 	includeHidden bool
 	threshold     float64
 	deadline      time.Duration
@@ -2017,11 +2024,20 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 			return judgeResponse{}, err
 		}
 		if err := phaseCtx.Err(); err != nil {
-			statsMu.Lock()
-			stats.Requests++
-			stats.Failed++
-			statsMu.Unlock()
+			// Never sent, so not counted as a request.
 			return judgeResponse{}, errors.New("ranking budget expired")
+		}
+		if opts.slots != nil {
+			select {
+			case opts.slots <- struct{}{}:
+				defer func() { <-opts.slots }()
+			case <-phaseCtx.Done():
+				if deadlineCtx.Err() != nil {
+					return judgeResponse{}, deadlineCtx.Err()
+				}
+				// The wave's time ran out before a slot freed: never sent.
+				return judgeResponse{}, errors.New("ranking budget expired")
+			}
 		}
 		started := time.Now()
 		type judgeOutcome struct {
@@ -2039,10 +2055,11 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 			if deadlineCtx.Err() != nil {
 				return judgeResponse{}, deadlineCtx.Err()
 			}
+			// A wave's time share running out says the judge is slow, not that it failed.
 			elapsed := float64(time.Since(started).Milliseconds())
 			statsMu.Lock()
 			stats.Requests++
-			stats.Failed++
+			stats.Expired++
 			stats.APIMs += elapsed
 			statsMu.Unlock()
 			return judgeResponse{}, errors.New("ranking budget expired")
@@ -2057,9 +2074,11 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 			stats.APIMs += elapsed
 			errOut := out.err
 			if errOut != nil {
-				stats.Failed++
 				if phaseCtx.Err() != nil {
+					stats.Expired++
 					errOut = errors.New("ranking budget expired")
+				} else {
+					stats.Failed++
 				}
 			} else {
 				stats.InputTokens += out.resp.Usage.InputTokens
@@ -2552,9 +2571,9 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 	})
 
 	coverage := "complete"
-	if finalStats.Failed > 0 && finalStats.Failed == finalStats.Requests && timeout == nil {
+	if finalStats.Failed > 0 && finalStats.Failed+finalStats.Expired == finalStats.Requests && timeout == nil {
 		coverage = "unavailable"
-	} else if finalStats.Failed > 0 || timeout != nil || scanPartial {
+	} else if finalStats.Failed > 0 || finalStats.Expired > 0 || timeout != nil || scanPartial {
 		coverage = "partial"
 	}
 
@@ -2839,6 +2858,7 @@ func runFindWithJudge(
 		query:         query,
 		extraKeywords: extraKeywords,
 		judge:         judge,
+		slots:         findJudgeSlots(urlCtx.SDK),
 		includeHidden: false,
 		threshold:     threshold,
 		deadline:      deadline,
@@ -2881,9 +2901,18 @@ func runFindWithJudge(
 	var out []string
 	switch {
 	case res.coverage == "unavailable":
-		out = append(out, fmt.Sprintf("find unavailable for %q%s: all %d judge requests failed, nothing was judged. This is not evidence of absence; use grep.", query, where, res.stats.Requests))
-	case res.timeout != nil && res.timeout.Passages == 0:
-		out = append(out, fmt.Sprintf("find timed out after %s at %q, before any passage was verified. This is not evidence of absence; narrow `path`, or use grep.", deadlineStr, res.lastPhase))
+		failed := fmt.Sprintf("all %d judge requests failed", res.stats.Requests)
+		if res.stats.Expired > 0 {
+			failed = fmt.Sprintf("%d judge requests failed and %d ran out of time", res.stats.Failed, res.stats.Expired)
+		}
+		out = append(out, fmt.Sprintf("find unavailable for %q%s: %s, nothing was judged. This is not evidence of absence; use grep.", query, where, failed))
+	case res.timeout != nil && res.timeout.Verified == 0:
+		// Every request sent ran out of its wave's time: the judge is slow, so a narrower scope alone may not help.
+		slow := ""
+		if res.stats.Requests > 0 && res.stats.Expired == res.stats.Requests {
+			slow = " (the judge answered no request in time)"
+		}
+		out = append(out, fmt.Sprintf("find timed out after %s at %q, before any passage was verified%s. This is not evidence of absence; narrow `path`, or use grep.", deadlineStr, res.lastPhase, slow))
 	case res.stats.Listed == 0:
 		loc := where
 		if loc == "" {
@@ -2896,11 +2925,14 @@ func runFindWithJudge(
 		out = append(out, fmt.Sprintf("%d hit(s) for %q%s (τ %.2f), strongest first", len(hits), query, where, res.threshold))
 	}
 
-	if res.timeout != nil && res.timeout.Passages > 0 {
+	if res.timeout != nil && res.timeout.Verified > 0 {
 		out = append(out, fmt.Sprintf("partial: timed out after %s with %d of %d passages verified; unverified files may still match. Narrow `path` for a complete search.", deadlineStr, res.timeout.Verified, res.timeout.Passages))
 	}
 	if res.coverage == "partial" && res.stats.Failed > 0 {
 		out = append(out, fmt.Sprintf("partial: %d of %d judge requests failed; unjudged files may still match", res.stats.Failed, res.stats.Requests))
+	}
+	if res.coverage == "partial" && res.stats.Expired > 0 && (res.timeout == nil || res.timeout.Verified != 0) {
+		out = append(out, fmt.Sprintf("partial: %d of %d judge requests ran out of time; unjudged files may still match", res.stats.Expired, res.stats.Requests))
 	}
 
 	if len(hits) > 0 {
@@ -2969,4 +3001,22 @@ func runFindWithJudge(
 		Details: details,
 		IsError: res.coverage == "unavailable",
 	}, nil
+}
+
+// findJudgeSlotsBySession holds one pool of findParallel judge request slots
+// per session, so concurrent find calls share them instead of each sending
+// findParallel requests at once.
+// upstream: packages/coding-agent/src/tools/jfind/index.ts (kJudgeSlots)
+var findJudgeSlotsBySession sync.Map // session id -> chan struct{}
+
+func findJudgeSlots(ctx sdk.Context) chan struct{} {
+	if !hashline.HasSessionID(ctx) {
+		return nil
+	}
+	sid, err := ctx.GetSessionID()
+	if err != nil || sid == "" {
+		return nil
+	}
+	slots, _ := findJudgeSlotsBySession.LoadOrStore(sid, make(chan struct{}, findParallel))
+	return slots.(chan struct{})
 }

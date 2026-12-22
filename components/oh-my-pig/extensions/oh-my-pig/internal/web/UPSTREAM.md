@@ -105,3 +105,11 @@ func Fetch(ctx context.Context, rawURL string, raw bool) (string, error)
 | `html-to-markdown-rs` 3.18.3 `hiddenContent: "reachable"` exact parity | `html2md.go` is a pure-stdlib Go converter rather than Rust `html-to-markdown-rs` 3.18.3; matches core markdown and front-matter structure without cgo/Rust FFI. |
 | URL line selectors (`:50-100`, `:raw`), head truncation/artifact persistence (`executeReadUrl`, `materializeReadUrlToFile`) | Owned by the `read` tool in the files lane; `Fetch` exposes the core URL-to-text primitive. |
 | Custom TUI tool call/result renderers (`packages/tui/src/tools/web-search.ts`) | Frontend/renderer concern outside `internal/web`. |
+
+## Re-checked at omp `v19.8.8`
+
+- `crates/web/src/sniff.rs` (`e36c83399f`): script and config media types are text (`fetch.go`, `isNonTextMime`).
+- `crates/web/src/reader.rs`, `strategy.rs` (`fa18e012c4`): not applicable. The port follows no meta refresh and has no `llms.txt` lookup, so there is no delayed cross-host refresh to refuse and no ancestor `llms.txt` to drop.
+- `crates/web/src/sites/gitlab.rs`, `packages/coding-agent/src/utils/gitlab.ts`, `tools/fetch.ts` (`68b98e6e83`): gitlab.com project pages, files, directories, issues and merge requests read through GitLab's API (`gitlab.go`), nested groups included, with upstream's tests. The token is a `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN` or `OAUTH_TOKEN` variable, else `glab`'s login for gitlab.com, refreshed with one `glab api` call when within two minutes of expiry; a lookup is shared, never cancelled, and bounded for the caller. Narrower than upstream on purpose: the token is attached only to `https://gitlab.com/api/v4/` requests (`gitlabTokenAllowed`), checked where the request is built, so a `readme_url` elsewhere, an `http:` URL or another port never receives it, and the shared redirect policy drops it across origins.
+- `crates/web/src/sites/github.rs` (`pull_diff`): `pull/N.diff` and `pull/N.patch` read through the GitHub API (`scrapers.go`).
+- Not ported from `93d11cca87`: converting PDF and Office payloads by MIME type or `%PDF-` magic when the URL has no usable extension, and stripping RFC 2047 filename suffixes. Not re-checked: the other site handlers.

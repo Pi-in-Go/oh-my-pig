@@ -915,6 +915,18 @@ func globFragment(pattern string, ignoreDialect bool) (string, error) {
 				i++
 			} else {
 				alts := splitBraceAlternatives(p[i+1 : end])
+				if len(alts) == 1 {
+					// A closed group without a top-level `,` is literal text, as in
+					// shell brace expansion: `{rule}*.md` names files starting `{rule}`.
+					// upstream: crates/xfs/src/glob.rs (escape_literal_braces)
+					sub, err := globFragment(alts[0], false)
+					if err != nil {
+						return "", err
+					}
+					b.WriteString(`\{` + sub + `\}`)
+					i = end + 1
+					continue
+				}
 				b.WriteString("(?:")
 				for idx, alt := range alts {
 					if idx > 0 {

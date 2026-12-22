@@ -23,7 +23,7 @@ func RegistrationDiagnostics() []string {
 }
 
 // RegisterExtension installs the built-in URL protocol handlers owned by this
-// package (skill://, rule://, out://, local://, git://, mcp://, omp://, help://,
+// package (skill://, rule://, local://, git://, mcp://, omp://, help://,
 // attachment://, conflict://) in omp's registration order and attaches session
 // lifecycle hooks (skill snapshot caching on before_agent_start; per-session
 // cleanup via internal/lifecycle and session_shutdown).
@@ -41,7 +41,6 @@ func RegisterExtension(e *sdk.Extension) {
 	builtins := []Handler{
 		SkillHandler{},
 		RuleHandler{},
-		OutHandler{},
 		LocalHandler{},
 		GitHandler{},
 		MCPHandler{},

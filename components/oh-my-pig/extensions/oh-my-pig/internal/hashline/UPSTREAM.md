@@ -98,8 +98,19 @@ Measured offline against the real `omp` 19.1.1 binary via `python3 -B internal/h
 | Tree-sitter `native_block_context` (`diff_string.rs:455-492`) for languages outside Python/YAML/Markdown and non-bracketed constructs | Indentation/heading boundary context IS ported for Python, YAML, and Markdown (`FindBlockContextLinesForPath`, matching omp's `mod.py` oracle reply verbatim) alongside lexical bracket context for brace languages; other non-bracketed grammars (Ruby, Lua, Bash, HTML/JSX) fall back to lexical brackets only, so edit replies omit their non-bracketed enclosing-block rows. |
 | Tree-sitter syntax-probed checks in `apply.rs` (`boundary_fix_rejection`, `landing_rejection`, `trailing_comma_replacement_message`, `ambiguous_boundary_placement_message`, `edit_broke_parse_warning`, and parse-based acceptance of boundary echoes at `apply.rs:451-458`) and `session.rs` (`parse_regressed` warning, blackbox recording, auto-repair) | Require tree-sitter (`omp_ast::summary::parse_code_status` and `node_chain_at`). Because `parsesCleanly` always returns `false`, boundary echoes are refused rather than parse-accepted. `annotationEcho` uses `@`/`#[` prefix matching rather than grammar node kinds, so C# `[Attr]` and CSS `@import` behave differently. |
 | Tree-sitter `enclosing_context` check in `recovery.rs` (`context_preserved`) and parse-regression refusal on shifted recovery | Require tree-sitter; text-diff line map, neighbor context validation, duplicate-line guard, and `aimed_at_authored_lines` similarity check ARE ported. |
-| Non-hashline edit modes (`replace`, `patch`, `apply_patch`, `sloppy`, `magic`) and Lark custom wire grammar (`customFormat`) | Only default `hashline` mode is ported. |
+| Non-hashline edit modes and Lark custom wire grammar (`customFormat`) | `sloppy` is ported in full in `internal/files` (see its `UPSTREAM.md`). `replace`, `patch` and `apply_patch` are simplified reimplementations in `internal/files/edit_modes.go`. No custom wire grammar. |
 | Compact edit prompt variant (`packages/coding-agent/src/edit/hashline-compact.md`) | Only default `crates/edit/prompts/hashline.md` is embedded in `internal/files/edit.md`. |
 | Streaming argument delta previews (`openArgStream` / `ArgStream`) | Engine-level `PreviewPatch` and `ParsePatchStreaming` are ported, but PiG extension tool calls receive complete arguments. |
 | Unique-suffix missing-path recovery (`FileCache::take_recovery_misses`) and remote SSH mirror writes (`remote-mirror.ts`) | Deferred; tag-based sandbox path recovery (`recoverTarget`) IS ported and wired with `urls.SandboxRoots(...)` in `internal/files/edit.go`. |
 | LSP format-on-write and ACP bridge writethrough | Deferred; LSP diagnostics run via `SetDiagnosticsHook` and post-write `did not change on disk` verification IS ported in `internal/files/edit.go`. |
+
+## Re-checked at omp `v19.8.8`
+
+`crates/edit/src/modes/hashline/` changed in two files between `v19.6.0` and `v19.8.8`; both are ported:
+
+- `patcher.rs` (`apply_with_recovery`): a head or tail edit under a tag the session never issued for the file gets the mismatch reply (`patcher.go`).
+- `messages.rs` (`literal_op_row_warning`): new wording (`messages.go`, `testdata/fixtures/parity_leniency.json`).
+
+`crates/edit/grammars/hashline.lark` dropped `*** End Patch` from the grammar; the tokenizer still accepts the closer and never required it, so nothing changed here. `crates/edit/src/fuzzy.rs` and `path_policy.rs` changed by refactor only.
+
+Port additions used by the sloppy engine in `internal/files`: `StagedFile.PathHeader` (a tagless `[path]` header, upstream `HeaderKind::Path`), `StagedFile.Rejection` (operations rejected beside applied ones), `Store.PeekNoop`, and `AnchorsEnabled`/`UsesAnchors` (`display.go`), the hook that tells grep and the ast tools whether the session's edit mode consumes anchors.

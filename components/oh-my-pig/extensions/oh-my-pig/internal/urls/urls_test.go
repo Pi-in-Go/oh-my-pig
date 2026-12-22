@@ -427,7 +427,6 @@ func TestRouterSelectorsAndPeelWrite(t *testing.T) {
 		{"ssh://host:2222", "ssh://host:2222", ""},
 		{"ssh://host:2222/etc/hosts:1-10", "ssh://host:2222/etc/hosts", "1-10"},
 		{"mcp://server:1234/item:1-5", "mcp://server:1234/item:1-5", ""},
-		{"out://reply:1-5", "out://reply:1-5", ""},
 		{"plain.txt:1-5", "plain.txt:1-5", ""},
 	}
 	for _, tc := range splitCases {
@@ -454,7 +453,7 @@ func TestRouterDescribeAndReferenceSchemeOrder(t *testing.T) {
 	resetAll(t)
 	RegisterExtension(nil)
 	// Register other lanes' schemes AFTER builtins — Describe/Reference must still
-	// order agent/history between out and local, and proc/issue after local.
+	// order agent/history between rule and local, and proc/issue after local.
 	_ = Register(fixturePromptDoc{fixtureHandler: fixtureHandler{scheme: "agent", spec: Spec{Backing: BackingFile, Selectors: SelectorsLines}}, doc: "agent://doc"})
 	_ = Register(fixturePromptDoc{fixtureHandler: fixtureHandler{scheme: "history", spec: Spec{Backing: BackingVirtual, Selectors: SelectorsLines}}, doc: "history://doc"})
 	_ = Register(fixturePromptDoc{fixtureHandler: fixtureHandler{scheme: "proc", spec: Spec{Backing: BackingDevice, Selectors: SelectorsNone}}, doc: "proc://doc", ref: "proc://ref"})
@@ -466,7 +465,7 @@ func TestRouterDescribeAndReferenceSchemeOrder(t *testing.T) {
 		scheme, _, _ := strings.Cut(l, "://")
 		prefixes = append(prefixes, scheme)
 	}
-	want := []string{"skill", "rule", "out", "agent", "history", "local", "proc", "issue", "git", "omp"}
+	want := []string{"skill", "rule", "agent", "history", "local", "proc", "issue", "git", "omp"}
 	if strings.Join(prefixes, ",") != strings.Join(want, ",") {
 		t.Fatalf("Describe order = %v, want %v", prefixes, want)
 	}
@@ -955,84 +954,6 @@ func TestRuleHandler(t *testing.T) {
 }
 
 // =============================================================================
-// Out handler tests (test/internal-urls/out-protocol.test.ts)
-// =============================================================================
-
-// upstream: test/internal-urls/out-protocol.test.ts: "is advertised only where replies reach the user", "accepts Markdown as an elidable result and rejects disabled, blank, and oversize replies"
-func TestOutHandler(t *testing.T) {
-	resetAll(t)
-	RegisterExtension(nil)
-
-	hasOut := func(outReplies bool) bool {
-		for _, line := range Describe(SchemeHost{OutReplies: outReplies}) {
-			if strings.HasPrefix(line, "out://") {
-				return true
-			}
-		}
-		return false
-	}
-	if !hasOut(true) || hasOut(false) {
-		t.Fatalf("unexpected out:// Describe gating")
-	}
-
-	// Closed by default when no policy provider is installed.
-	if _, err := Write(Context{}, "out://", "## Status"); err == nil || !strings.Contains(err.Error(), "out.enabled") {
-		t.Fatalf("expected out:// closed by default, got %v", err)
-	}
-
-	if _, err := Resolve(Context{}, "out://"); err == nil || !strings.Contains(err.Error(), "write-only") {
-		t.Fatalf("expected write-only error, got %v", err)
-	}
-
-	SetOutPolicyProvider(func(c Context) OutPolicy {
-		switch c.Cwd {
-		case "/sub":
-			return OutPolicy{Enabled: true, Subagent: true}
-		case "/off":
-			return OutPolicy{Enabled: false}
-		default:
-			return OutPolicy{Enabled: true}
-		}
-	})
-
-	res, err := Write(Context{}, "out://", "## Status\n\nhalfway")
-	if err != nil || res == nil || res.Text != "Shown to the user." || !res.Useless {
-		t.Fatalf("unexpected out:// write result: %+v err=%v", res, err)
-	}
-
-	if _, err := Write(Context{}, "out://", " \n "); err == nil || !strings.Contains(err.Error(), "non-empty") {
-		t.Fatalf("expected non-empty error, got %v", err)
-	}
-	if _, err := Write(Context{}, "out://", strings.Repeat("x", MaxOutReplyBytes+1)); err == nil || !strings.Contains(err.Error(), "64 KiB") {
-		t.Fatalf("expected 64 KiB error, got %v", err)
-	}
-	if _, err := Write(Context{Cwd: "/sub"}, "out://", "hi"); err == nil || !strings.Contains(err.Error(), "Subagents") {
-		t.Fatalf("expected subagent refusal, got %v", err)
-	}
-	if _, err := Write(Context{Cwd: "/off"}, "out://", "hi"); err == nil || !strings.Contains(err.Error(), "out.enabled") {
-		t.Fatalf("expected disabled refusal, got %v", err)
-	}
-
-	// Verify out:// does NOT call SendMessage on the host (no conversation re-injection).
-	ext := sdk.New("urls-out-nosend-test")
-	var writeErr error
-	ext.OnEvent(sdk.EventAgentStart, func(ctx sdk.Context, _ map[string]any) (any, error) {
-		_, writeErr = Write(Context{SDK: ctx}, "out://", "progress update")
-		return nil, nil
-	})
-	host := startFakeHost(t, ext, fakeHostOpts{SessionID: "sess-out"})
-	host.fireEvent(sdk.EventAgentStart, map[string]any{})
-	if writeErr != nil {
-		t.Fatalf("out:// Write failed: %v", writeErr)
-	}
-	for _, call := range host.recordedCalls() {
-		if call.Method == "sendMessage" {
-			t.Fatalf("out:// must not call sendMessage; got %+v", call)
-		}
-	}
-}
-
-// =============================================================================
 // Help handler tests (test/tools/help-selectors.test.ts)
 // =============================================================================
 
@@ -1194,7 +1115,7 @@ func TestMultiSessionIsolationAndLifecycle(t *testing.T) {
 	if diags := RegistrationDiagnostics(); len(diags) != 0 {
 		t.Fatalf("expected 0 registration diagnostics, got %v", diags)
 	}
-	for _, want := range []string{"skill", "rule", "out", "local", "mcp", "help", "attachment", "conflict"} {
+	for _, want := range []string{"skill", "rule", "local", "mcp", "help", "attachment", "conflict"} {
 		if _, ok := Lookup(want); !ok {
 			t.Fatalf("built-in scheme %q not registered", want)
 		}

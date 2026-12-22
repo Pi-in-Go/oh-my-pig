@@ -1101,3 +1101,24 @@ func TestPass2Fixes(t *testing.T) {
 		}
 	})
 }
+
+// upstream: crates/web/src/sniff.rs: "script_and_config_media_types_read_as_text_unless_the_body_is_binary"
+func TestScriptAndConfigMediaTypesReadAsText(t *testing.T) {
+	for _, mime := range []string{
+		"application/x-sh", "application/x-shellscript", "application/x-csh", "application/x-perl",
+		"application/x-python", "application/x-ruby", "application/x-httpd-php", "application/yaml",
+		"application/x-yaml", "application/toml", "application/sql", "application/x-tex",
+		"application/ecmascript", "application/vnd.example+yaml",
+	} {
+		if isNonTextMime(mime) {
+			t.Errorf("%s classified as binary", mime)
+		}
+	}
+	if !isNonTextMime("application/x-executable") || !isNonTextMime("application/octet-stream") {
+		t.Error("executable media types must stay binary")
+	}
+	// A binary body under a script label is still a blob.
+	if !sampleLooksBinary("#!/bin/sh\x00\x7fELF") {
+		t.Error("binary body not detected by the sample check")
+	}
+}

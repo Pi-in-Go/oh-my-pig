@@ -335,6 +335,31 @@ func TestUntaggedHeadAndTailInsertsDoNotApply(t *testing.T) {
 	}
 }
 
+// upstream: crates/edit/tests/hashline_patcher.rs: "head_and_tail_inserts_need_a_tag_this_session_issued_for_the_file"
+func TestHeadAndTailInsertsNeedTagThisSessionIssued(t *testing.T) {
+	const src = "alpha\nbeta\ngamma\n"
+	w := newTestWorkspace(t)
+	w.writeFile("a.txt", src)
+	// A tag the session never issued (made up, or a `[path#TAG]` row copied
+	// from text the model read) does not reach a file it never saw.
+	for _, op := range []string{"PUT >$:", "PUT <1:"} {
+		if _, _, err := w.apply(fmt.Sprintf("[a.txt#0000]\n%s\n+pwned\n", op)); err == nil {
+			t.Fatalf("%s: an unissued tag applied", op)
+		}
+		if got, _ := os.ReadFile(filepath.Join(w.dir, "a.txt")); string(got) != src {
+			t.Fatalf("%s: file changed to %q", op, got)
+		}
+	}
+	// A tag it issued for an earlier version still appends past the drift.
+	stale := w.snapshot("a.txt", "alpha\n", nil)
+	if _, _, err := w.apply(fmt.Sprintf("[a.txt#%s]\nPUT >$:\n+delta\n", stale)); err != nil {
+		t.Fatalf("a stale tag from this session must apply head/tail edits: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(w.dir, "a.txt")); string(got) != src+"delta\n" {
+		t.Fatalf("file = %q", got)
+	}
+}
+
 // upstream: crates/edit/tests/hashline_patcher.rs: "header_only_input_gets_the_current_tag"
 func TestHeaderOnlyInputGetsCurrentTag(t *testing.T) {
 	const src = "alpha\nbeta\ngamma\n"

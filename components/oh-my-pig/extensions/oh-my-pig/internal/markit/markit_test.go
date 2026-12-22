@@ -313,6 +313,26 @@ func TestXlsxConverter(t *testing.T) {
 	}
 }
 
+// upstream: packages/coding-agent/test/xlsx-converter.test.ts: "reads parts that bind the SpreadsheetML and relationship namespaces to other prefixes (issue #23567)"
+func TestXlsxConverterNamespacePrefixes(t *testing.T) {
+	const ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+	const relNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+	zipBytes := buildTestZip(t, map[string][]byte{
+		"xl/workbook.xml":            []byte(`<x:workbook xmlns:x="` + ns + `" xmlns:rel="` + relNS + `"><x:sheets><x:sheet name="Demo" sheetId="1" rel:id="rId1"/></x:sheets></x:workbook>`),
+		"xl/_rels/workbook.xml.rels": []byte(`<pr:Relationships xmlns:pr="http://schemas.openxmlformats.org/package/2006/relationships"><pr:Relationship Id="rId1" Type="` + relNS + `/worksheet" Target="worksheets/sheet1.xml"/></pr:Relationships>`),
+		"xl/sharedStrings.xml":       []byte(`<s:sst xmlns:s="` + ns + `"><s:si><s:t>shared</s:t></s:si></s:sst>`),
+		// `row` declares a default namespace: its unprefixed descendants inherit it, prefixed ones keep `x:`.
+		"xl/worksheets/sheet1.xml": []byte(`<x:worksheet xmlns:x="` + ns + `"><x:sheetData><row xmlns="` + ns + `" r="1"><c t="inlineStr"><is><t>HELLO</t></is></c><x:c t="s"><x:v>0</x:v></x:c></row></x:sheetData></x:worksheet>`),
+	})
+	res, err := ConvertBuffer(context.Background(), zipBytes, ".xlsx")
+	if err != nil {
+		t.Fatalf("ConvertBuffer(.xlsx): %v", err)
+	}
+	if want := "## Demo\n\n| HELLO | shared |\n| --- | --- |"; res.Markdown != want {
+		t.Errorf("XLSX mismatch\ngot:  %q\nwant: %q", res.Markdown, want)
+	}
+}
+
 func TestEpubConverterGoldenAndQuirks(t *testing.T) {
 	// Golden parity test matching real omp EpubConverter.
 	goldenZip := buildTestZip(t, map[string][]byte{

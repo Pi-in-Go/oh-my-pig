@@ -95,16 +95,9 @@ func TestConflictExcerptReadTagsBackingFileAndAllowsEdit(t *testing.T) {
 // upstream: packages/coding-agent/src/tools/approval.ts:594-598,
 //
 //	internal-urls/out-protocol.ts:57-64, internal-urls/router.ts:414-419
-func TestWriteRefusedOutAndReadOnlyURLUseToolPolicyPrefix(t *testing.T) {
+func TestWriteReadOnlyURLUsesToolPolicyPrefix(t *testing.T) {
 	urls.ResetForTests()
-	urls.ResetOutPolicyForTests()
-	t.Cleanup(func() {
-		urls.ResetOutPolicyForTests()
-		urls.ResetForTests()
-	})
-	if err := urls.Register(urls.OutHandler{}); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(urls.ResetForTests)
 	if err := urls.Register(&fakeReadOnlyHandler{
 		scheme: "roscheme",
 		res:    &urls.Resource{URL: "roscheme://x", Content: "v", Value: true},
@@ -116,31 +109,21 @@ func TestWriteRefusedOutAndReadOnlyURLUseToolPolicyPrefix(t *testing.T) {
 	store := hashline.NewStore()
 	msg := "hello"
 
-	// 1. Disabled out:// write returns tool-policy denial prefix.
-	_, err := executeWrite(sdk.Context{}, store, dir, "out://", &msg)
-	if err == nil {
-		t.Fatalf("expected out:// denial")
+	// out:// was removed in omp v19.8.8: it is no longer a registered scheme.
+	urls.RegisterExtension(sdk.New("test-out-removed"))
+	if _, ok := urls.Lookup("out"); ok {
+		t.Fatal("out:// is still registered")
 	}
-	wantDisabledPrefix := "Tool \"write\" is blocked by tool policy.\nReason: out:// is off in this session"
-	if !strings.HasPrefix(err.Error(), wantDisabledPrefix) {
-		t.Fatalf("out:// disabled error = %q, want prefix %q", err.Error(), wantDisabledPrefix)
-	}
-
-	// 2. Subagent out:// write returns tool-policy denial prefix.
-	urls.SetOutPolicyProvider(func(urls.Context) urls.OutPolicy {
-		return urls.OutPolicy{Enabled: false, Subagent: true}
-	})
-	_, err = executeWrite(sdk.Context{}, store, dir, "out://", &msg)
-	if err == nil {
-		t.Fatalf("expected subagent out:// denial")
-	}
-	wantSubPrefix := "Tool \"write\" is blocked by tool policy.\nReason: Subagents cannot reply"
-	if !strings.HasPrefix(err.Error(), wantSubPrefix) {
-		t.Fatalf("out:// subagent error = %q, want prefix %q", err.Error(), wantSubPrefix)
+	urls.ResetForTests()
+	if err := urls.Register(&fakeReadOnlyHandler{
+		scheme: "roscheme",
+		res:    &urls.Resource{URL: "roscheme://x", Content: "v", Value: true},
+	}); err != nil {
+		t.Fatal(err)
 	}
 
-	// 3. Read-only URL scheme returns tool-policy denial prefix + omp's reason wording.
-	_, err = executeWrite(sdk.Context{}, store, dir, "roscheme://x", &msg)
+	// Read-only URL scheme returns tool-policy denial prefix + omp's reason wording.
+	_, err := executeWrite(sdk.Context{}, store, dir, "roscheme://x", &msg)
 	if err == nil {
 		t.Fatalf("expected read-only URL denial")
 	}
@@ -1026,9 +1009,6 @@ func TestReadMaxBytesDisplayTargetAndOutTouchesNoFiles(t *testing.T) {
 	if err := urls.Register(urls.LocalHandler{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := urls.Register(urls.OutHandler{}); err != nil {
-		t.Fatal(err)
-	}
 	localRoot := t.TempDir()
 	if resolved, err := filepath.EvalSymlinks(localRoot); err == nil {
 		localRoot = resolved
@@ -1055,17 +1035,12 @@ func TestReadMaxBytesDisplayTargetAndOutTouchesNoFiles(t *testing.T) {
 		t.Fatalf("local://note.md:-1 displayTarget = %#v, want %q", dTail["displayTarget"], wantTarget)
 	}
 
-	// 3. write to enabled out:// emits details: {"touchesNoFiles": true} (never nil).
-	urls.SetOutPolicyProvider(func(urls.Context) urls.OutPolicy {
-		return urls.OutPolicy{Enabled: true}
-	})
+	// 3. out:// was removed in omp v19.8.8: a write to it is refused and touches nothing.
 	reply := "Progress update from print mode."
-	wOut, err := executeWrite(sdk.Context{}, store, dir, "out://", &reply)
-	if err != nil {
-		t.Fatalf("write out://: %v", err)
+	if _, err := executeWrite(sdk.Context{}, store, dir, "out://", &reply); err == nil {
+		t.Fatal("write out:// succeeded after the scheme was removed")
 	}
-	dOut, ok := wOut.Details.(map[string]any)
-	if !ok || len(dOut) != 1 || dOut["touchesNoFiles"] != true {
-		t.Fatalf("write out:// details = %#v, want map[touchesNoFiles:true]", wOut.Details)
+	if entries, _ := os.ReadDir(filepath.Join(dir, "out:")); len(entries) != 0 {
+		t.Fatalf("out:// write created local files: %v", entries)
 	}
 }

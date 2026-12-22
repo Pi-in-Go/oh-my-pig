@@ -2,14 +2,13 @@ package files
 
 import (
 	"fmt"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-
-	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 )
 
 func withSloppyEditMode(t *testing.T) {
@@ -24,7 +23,7 @@ func withSloppyEditMode(t *testing.T) {
 	t.Cleanup(func() { Setting = prev })
 }
 
-func TestSloppyV1951OperationsAndFormatting(t *testing.T) {
+func TestSloppyDispatchOperationsAndFormatting(t *testing.T) {
 	withSloppyEditMode(t)
 	dir := t.TempDir()
 	var zero sdk.Context
@@ -35,7 +34,6 @@ func TestSloppyV1951OperationsAndFormatting(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := strings.Join([]string{
-		"@@:begin",
 		"@@:open a.ts",
 		"@@:find",
 		"  old();",
@@ -45,7 +43,6 @@ func TestSloppyV1951OperationsAndFormatting(t *testing.T) {
 		"new();",
 		"@@:after",
 		"after();",
-		"@@:end",
 	}, "\n")
 	res, err := executeEditDispatch(zero, nil, dir, map[string]any{"input": input})
 	if err != nil || res.IsError {
@@ -103,7 +100,7 @@ func TestSloppyV1951OperationsAndFormatting(t *testing.T) {
 }
 
 // upstream: crates/edit/tests/sloppy_parse.rs (retired_actions_are_not_recovered_on_any_target_spelling, malformed_raw_pairs_never_commit_an_earlier_file)
-func TestSloppyV1951RetiredActionsAndAtomicity(t *testing.T) {
+func TestSloppyDispatchRetiredActionsAndAtomicity(t *testing.T) {
 	withSloppyEditMode(t)
 	dir := t.TempDir()
 	var zero sdk.Context
@@ -218,11 +215,47 @@ func TestSloppyV1951RetiredActionsAndAtomicity(t *testing.T) {
 	if err != nil || !res.IsError {
 		t.Fatalf("expected ambiguous error result, got err=%v res=%+v", err, res)
 	}
-	if details, _ := res.Details.(map[string]any); details["errorKind"] != "ambiguous" {
-		t.Fatalf("expected errorKind=ambiguous, got %#v", res.Details)
+	if details, _ := res.Details.(map[string]any); details["errorKind"] != "no_match" || !strings.Contains(res.Content, "is ambiguous: 2 ordered tuples match") {
+		t.Fatalf("expected a no_match ambiguity, got %#v\n%s", res.Details, res.Content)
 	}
 	if b, _ := os.ReadFile(dupPath); string(b) != "dup\nmiddle\ndup\n" {
 		t.Fatalf("dup.txt modified on ambiguous error: %q", string(b))
+	}
+
+	// v19.8.8 retired the @@:begin / @@:end framing rows: both are unknown headers.
+	for _, framed := range []string{
+		"@@:begin\n@@:open dup.txt\n@@:find\nmiddle\n@@:rep\nMIDDLE\n",
+		"@@:open dup.txt\n@@:find\nmiddle\n@@:rep\nMIDDLE\n@@:end\n",
+	} {
+		res, err = executeEditDispatch(zero, nil, dir, map[string]any{"input": framed})
+		if err != nil || !res.IsError {
+			t.Fatalf("retired framing accepted: err=%v res=%+v", err, res)
+		}
+		if b, _ := os.ReadFile(dupPath); string(b) != "dup\nmiddle\ndup\n" {
+			t.Fatalf("dup.txt modified by retired framing: %q", string(b))
+		}
+	}
+
+	// Rejected operations beside applied ones: the diff lands and the result is an error.
+	res, err = executeEditDispatch(zero, nil, dir, map[string]any{
+		"input": "@@:open dup.txt\n@@:find\nmiddle\n@@:rep\nMIDDLE\n@@:find\nabsent line\n@@:rep\nx\n",
+	})
+	if err != nil || !res.IsError {
+		t.Fatalf("partial apply must be an error result: err=%v res=%+v", err, res)
+	}
+	details, _ := res.Details.(map[string]any)
+	rejected, _ := details["rejected"].(string)
+	if !strings.Contains(rejected, "Operation 2 did not match dup.txt") || !strings.Contains(res.Content, "Rejected the operations below") {
+		t.Fatalf("partial apply details = %#v\n%s", details, res.Content)
+	}
+	if !strings.HasPrefix(res.Content, "[dup.txt]\n") {
+		t.Fatalf("sloppy result must lead with a tagless [path] header:\n%s", res.Content)
+	}
+	if b, _ := os.ReadFile(dupPath); string(b) != "dup\nMIDDLE\ndup\n" {
+		t.Fatalf("applied operation did not land: %q", string(b))
+	}
+	if err := os.WriteFile(dupPath, []byte("dup\nmiddle\ndup\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
 	// Retired block directive inside *** Begin Patch apply_patch must also fail cleanly.
@@ -239,43 +272,85 @@ func TestSloppyV1951RetiredActionsAndAtomicity(t *testing.T) {
 	}
 }
 
-func TestReadToolSchemaAndExecuteRevParameter(t *testing.T) {
-	_, repoDir := setupReadRevRepo(t)
-	sid := "sess-read-rev-schema-test"
-	t.Cleanup(func() { lifecycle.End(sid) })
-
-	ext := sdk.New("test-files-rev")
-	Register(ext)
-	host := startFilesHost(t, ext, repoDir, sid)
-
-	readTool, ok := host.tools["read"]
-	if !ok {
-		t.Fatalf("missing registered read tool")
+// Outside the hashline edit mode nothing can consume `[path#TAG]` headers or
+// `LINE:` anchors, so read and write show plain text.
+// upstream: packages/coding-agent/src/utils/file-display-mode.ts
+func TestReadAndWriteArePlainOutsideHashlineMode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(path, []byte("one\ntwo\nthree\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	props, _ := readTool.Parameters["properties"].(map[string]any)
-	revSchema, _ := props["rev"].(map[string]any)
-	if revSchema["type"] != "string" {
-		t.Fatalf("expected read.parameters.properties.rev.type=string, got %#v", props["rev"])
+	var zero sdk.Context
+	settings := map[string]any{"edit.mode": "sloppy"}
+	prev := Setting
+	Setting = func(_ sdk.Context, key string) any { return settings[key] }
+	defer func() { Setting = prev }()
+
+	store := hashline.NewStore()
+	res, err := executeReadWithCtx(zero, store, dir, "a.txt")
+	if err != nil || res.Content != "one\ntwo\nthree" {
+		t.Fatalf("plain read = %q, err=%v", res.Content, err)
+	}
+	if details, _ := res.Details.(map[string]any); details["rowPrefixes"] != false {
+		t.Fatalf("rowPrefixes = %v", details["rowPrefixes"])
+	}
+	res, err = executeReadWithCtx(zero, store, dir, "a.txt:2-3,1")
+	if err != nil || strings.Contains(res.Content, "#") || strings.Contains(res.Content, "2:") {
+		t.Fatalf("plain multi-range read = %q, err=%v", res.Content, err)
 	}
 
-	// Non-string rev is rejected cleanly by parameter validation.
-	res, errMsg := host.callTool("read", map[string]any{
-		"path": "feature.ts",
-		"rev":  123,
-	})
-	if errMsg == "" && !res.IsError {
-		t.Fatalf("expected non-string rev error, got res=%+v", res)
+	settings["readLineNumbers"] = true
+	res, err = executeReadWithCtx(zero, store, dir, "a.txt:2-3")
+	if err != nil || !strings.Contains(res.Content, "2|two\n3|three") || strings.Contains(res.Content, "[a.txt#") {
+		t.Fatalf("numbered read = %q, err=%v", res.Content, err)
+	}
+	res, err = executeReadWithCtx(zero, store, dir, "a.txt:raw")
+	if err != nil || res.Content != "one\ntwo\nthree\n" {
+		t.Fatalf("raw read = %q, err=%v", res.Content, err)
+	}
+	settings["readLineNumbers"] = false
+
+	content := "fresh\n"
+	res, err = executeWrite(zero, store, dir, "b.txt", &content)
+	if err != nil || strings.Contains(res.Content, "[b.txt#") || !strings.Contains(res.Content, "Successfully wrote") {
+		t.Fatalf("plain write = %q, err=%v", res.Content, err)
 	}
 
-	// Valid rev returns committed branch content via registered read tool.
-	res, errMsg = host.callTool("read", map[string]any{
-		"path": "feature.ts",
-		"rev":  "feat/unified-selector",
-	})
-	if errMsg != "" || res.IsError {
-		t.Fatalf("read(feature.ts, rev=feat/unified-selector) failed: err=%q res=%+v", errMsg, res)
+	settings["edit.mode"] = "hashline"
+	res, err = executeReadWithCtx(zero, store, dir, "a.txt")
+	if err != nil || !strings.HasPrefix(res.Content, "[a.txt#") || !strings.Contains(res.Content, "\n1:one\n") {
+		t.Fatalf("hashline read = %q, err=%v", res.Content, err)
 	}
-	if !strings.Contains(res.Content, "export const feature = 1;") {
-		t.Fatalf("expected feat/unified-selector content, got:\n%s", res.Content)
+}
+
+// upstream: packages/coding-agent/src/prompts/tools/read.md, crates/edit/prompts/*.md
+func TestToolDescriptionsFollowTheEditMode(t *testing.T) {
+	hash := ReadDescriptionForMode(FileDisplayMode{HashLines: true})
+	plain := ReadDescriptionForMode(FileDisplayMode{})
+	numbered := ReadDescriptionForMode(FileDisplayMode{LineNumbers: true})
+	if !strings.Contains(hash, "[FILENAME#TAG]") || !strings.Contains(hash, "without anchors/prefixes") {
+		t.Fatalf("hashline read description:\n%s", hash)
+	}
+	if strings.Contains(plain, "#TAG") || strings.Contains(plain, "anchors") || !strings.Contains(plain, "- :raw verbatim (skips") {
+		t.Fatalf("plain read description still describes anchors:\n%s", plain)
+	}
+	if strings.Contains(numbered, "#TAG") || !strings.Contains(numbered, "without line prefixes") {
+		t.Fatalf("numbered read description:\n%s", numbered)
+	}
+	// v19.8.8 removed the `rev` parameter.
+	if strings.Contains(hash, "`rev`") {
+		t.Fatal("read description still documents rev")
+	}
+	if got := EditDescriptionForMode("sloppy"); !strings.HasPrefix(got, "Start with `@@:open path`.") || strings.Contains(got, "@@:begin") {
+		t.Fatalf("sloppy edit description:\n%s", got)
+	}
+	if got := EditDescriptionForMode("hashline"); !strings.HasPrefix(got, "Hashline patches existing files") {
+		t.Fatalf("hashline edit description:\n%s", got)
+	}
+	props, _ := EditSchemaForMode("sloppy")["properties"].(map[string]any)
+	input, _ := props["input"].(map[string]any)
+	if desc, _ := input["description"].(string); !strings.Contains(desc, "@@:repn") {
+		t.Fatalf("sloppy schema input description = %q", desc)
 	}
 }

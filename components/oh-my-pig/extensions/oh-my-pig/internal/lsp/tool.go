@@ -108,7 +108,7 @@ func selectClientForAction(
 	trusted bool,
 	idleTimeoutMs int,
 	candidates []NamedServer,
-	action, cwd string,
+	action, cwd, filePath string,
 ) (*selectedClient, []string, error) {
 	var prov *actionProvider
 	if p, ok := actionProviders[action]; ok {
@@ -117,7 +117,7 @@ func selectClientForAction(
 	var notes []string
 	var fallback *selectedClient
 	for _, cand := range candidates {
-		client, err := m.GetOrCreateClientForSessionWithTrust(ctx, sessionID, trusted, idleTimeoutMs, cand.Config, cwd, 0)
+		client, err := m.GetClientForFile(ctx, sessionID, trusted, idleTimeoutMs, cand.Config, cwd, filePath, 0)
 		if err != nil {
 			if len(candidates) == 1 || ctx.Err() != nil {
 				return nil, nil, err
@@ -257,6 +257,15 @@ func executeLspTool(ctx context.Context, sdkCtx sdk.Context, m *ClientManager, c
 				text = text + "\n" + note
 			}
 		}
+		if params.File != "" && params.File != "*" && !strings.ContainsAny(params.File, "*?[{") {
+			if note := untrustedCheckoutNote(cwd, resolveToCwd(params.File, cwd)); note != "" {
+				if text == "" {
+					text = note
+				} else {
+					text = text + "\n" + note
+				}
+			}
+		}
 		reqCopy := params
 		return sdk.ToolResult{
 			Content: text,
@@ -316,7 +325,7 @@ func executeLspTool(ctx context.Context, sdkCtx sdk.Context, m *ClientManager, c
 		m.ClearInitFailure(candidates[0].Config, cwd)
 	}
 
-	selected, unsupportedNotes, err := selectClientForAction(callCtx, m, ownerID, trusted, idleTimeoutMs, candidates, params.Action, cwd)
+	selected, unsupportedNotes, err := selectClientForAction(callCtx, m, ownerID, trusted, idleTimeoutMs, candidates, params.Action, cwd, resolvedFile)
 	if err != nil {
 		if tErr := checkTimeoutErr(err, serverName); tErr != nil {
 			return sdk.ToolResult{}, tErr
@@ -653,7 +662,7 @@ func executeDiagnostics(
 				continue
 			}
 
-			client, clientErr := m.GetOrCreateClientForSessionWithTrust(ctx, sessionID, trusted, idleTimeoutMs, srv.Config, cwd, 0)
+			client, clientErr := m.GetClientForFile(ctx, sessionID, trusted, idleTimeoutMs, srv.Config, cwd, resolved, 0)
 			if clientErr != nil {
 				if tErr := checkTimeoutErr(clientErr, srv.Name); tErr != nil {
 					return sdk.ToolResult{}, tErr
@@ -1275,7 +1284,7 @@ func executeRawRequest(
 		reqParams = map[string]any{}
 	}
 
-	client, err := m.GetOrCreateClientForSessionWithTrust(ctx, sessionID, trusted, idleTimeoutMs, chosen.Config, cwd, 0)
+	client, err := m.GetClientForFile(ctx, sessionID, trusted, idleTimeoutMs, chosen.Config, cwd, resolvedTarget, 0)
 	if err != nil {
 		if tErr := checkTimeoutErr(err, chosen.Name); tErr != nil {
 			return sdk.ToolResult{}, tErr
@@ -1889,21 +1898,34 @@ func handleDocumentSymbols(ctx context.Context, c *Client, resolvedFile, uri, cw
 }
 
 func handleRename(ctx context.Context, sdkCtx sdk.Context, m *ClientManager, c *Client, uri string, pos Position, cwd string, params LspParams) (string, error) {
-	raw, err := c.SendRequest(ctx, "textDocument/rename", map[string]any{
-		"textDocument": map[string]string{"uri": uri},
-		"position":     pos,
-		"newName":      params.NewName,
-	}, 0)
-	if err != nil {
-		return "", err
-	}
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
-		return "Rename returned no edits", nil
-	}
+	// Ranges for a file the server does not have open come from its index, which
+	// may predate an edit made outside the agent. Open those files and ask again
+	// until every edited file's ranges are computed against its disk text.
 	var edit WorkspaceEdit
-	if err := json.Unmarshal(raw, &edit); err != nil {
-		return "", err
+	for {
+		raw, err := c.SendRequest(ctx, "textDocument/rename", map[string]any{
+			"textDocument": map[string]string{"uri": uri},
+			"position":     pos,
+			"newName":      params.NewName,
+		}, 0)
+		if err != nil {
+			return "", err
+		}
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed == "" || trimmed == "null" {
+			return "Rename returned no edits", nil
+		}
+		edit = WorkspaceEdit{}
+		if err := json.Unmarshal(raw, &edit); err != nil {
+			return "", err
+		}
+		opened, err := c.OpenEditedDocuments(ctx, m, &edit)
+		if err != nil {
+			return "", err
+		}
+		if !opened {
+			break
+		}
 	}
 	shouldApply := params.Apply == nil || *params.Apply
 	if shouldApply {

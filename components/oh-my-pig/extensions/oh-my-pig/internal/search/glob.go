@@ -300,9 +300,25 @@ func runGlobWithURLs(bgCtx context.Context, cwd string, urlCtx urls.Context, tim
 	if len(scopedPaths) == 0 {
 		scopedPaths = []string{"."}
 	}
-	rawEntries := expandDelimitedPathEntries(scopedPaths, cwd, urlfs, false)
-	if len(rawEntries) == 0 {
+	expandedEntries := expandDelimitedPathEntries(scopedPaths, cwd, urlfs, true)
+	if len(expandedEntries) == 0 {
 		return nil, fmt.Errorf("`path` must contain non-empty globs or paths")
+	}
+	// `!glob` entries exclude; the rest are what to glob (all of cwd when only
+	// exclusions were given). A file or folder whose name really starts with
+	// `!` is still globbed.
+	// upstream: packages/coding-agent/src/tools/glob.ts (isExclusionEntry, exclusionsForRoot)
+	var rawExclusions []string
+	var rawEntries []string
+	for _, entry := range expandedEntries {
+		if isExclusionEntry(entry, cwd) {
+			rawExclusions = append(rawExclusions, entry[1:])
+		} else {
+			rawEntries = append(rawEntries, entry)
+		}
+	}
+	if len(rawEntries) == 0 {
+		rawEntries = []string{"."}
 	}
 
 	for _, entry := range rawEntries {
@@ -369,6 +385,10 @@ func runGlobWithURLs(bgCtx context.Context, cwd string, urlCtx urls.Context, tim
 		if !parsed.isURL && isRootOnlyPath(parsed.basePath) {
 			return nil, fmt.Errorf("Searching from root directory '/' is not allowed")
 		}
+		excludes, exErr := rebaseExclusionsForRoot(rawExclusions, cwd, parsed.basePath, parsed.isURL)
+		if exErr != nil {
+			return nil, exErr
+		}
 
 		includeNodeModules := pathMentionsSegment(parsed.basePath, "node_modules") ||
 			pathMentionsSegment(parsed.globPattern, "node_modules")
@@ -409,7 +429,7 @@ func runGlobWithURLs(bgCtx context.Context, cwd string, urlCtx urls.Context, tim
 			}
 
 			if node.kind == urlNodeVirtualDir {
-				vEntries, vErr := urlfs.walkVirtualDir(bgCtx, node, includeMatcher, nil, parsed.recursive, true, parsed.directoryOnly)
+				vEntries, vErr := urlfs.walkVirtualDir(bgCtx, node, includeMatcher, excludes, parsed.recursive, true, parsed.directoryOnly)
 				for _, ve := range vEntries {
 					display := ve.url
 					if ve.isDir && !strings.HasSuffix(display, "/") {
@@ -440,6 +460,7 @@ func runGlobWithURLs(bgCtx context.Context, cwd string, urlCtx urls.Context, tim
 				followLinks:        isSkillURL(node.url),
 				includeSymlinks:    true,
 				include:            includeMatcher,
+				excludes:           excludes,
 				includeDir:         true,
 				dirOnly:            parsed.directoryOnly,
 				includeNodeModules: includeNodeModules,
@@ -493,6 +514,7 @@ func runGlobWithURLs(bgCtx context.Context, cwd string, urlCtx urls.Context, tim
 			recursive:          parsed.recursive,
 			includeSymlinks:    true,
 			include:            includeMatcher,
+			excludes:           excludes,
 			includeDir:         true,
 			dirOnly:            parsed.directoryOnly,
 			includeNodeModules: includeNodeModules,
@@ -563,6 +585,23 @@ func runGlobWithURLs(bgCtx context.Context, cwd string, urlCtx urls.Context, tim
 		var parts []string
 		if !timedOut {
 			parts = append(parts, "No files found matching pattern")
+		}
+		// An empty result after delimiter recovery split one entry must say so, or
+		// a parsing effect reads as proof of absence (omp #12179).
+		if len(expandedEntries) > len(scopedPaths) {
+			spaced := false
+			for _, entry := range scopedPaths {
+				if strings.ContainsAny(entry, " \t\n") {
+					spaced = true
+				}
+			}
+			if spaced {
+				quoted := make([]string, len(expandedEntries))
+				for i, entry := range expandedEntries {
+					quoted[i] = "`" + entry + "`"
+				}
+				parts = append(parts, fmt.Sprintf("`path` was split into %d entries: %s; to match a space inside one name, use `?`", len(expandedEntries), strings.Join(quoted, ", ")))
+			}
 		}
 		if timeoutNotice != "" {
 			parts = append(parts, timeoutNotice)

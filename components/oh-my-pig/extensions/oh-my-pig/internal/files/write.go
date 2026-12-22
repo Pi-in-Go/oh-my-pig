@@ -167,7 +167,6 @@ func executeWrite(ctx sdk.Context, store *hashline.Store, cwd, rawPath string, c
 				}
 			}
 			touchesNoFiles := spec.Write.Scope == "coordination" ||
-				spec.Write.Scope == "reply" ||
 				(spec.Write.Cancels != nil && spec.Write.Cancels(u))
 			if !touchesNoFiles {
 				if err := gate.Check(ctx, gate.Request{Tool: "write", Op: gate.OpWrite, URL: unwrapped}); err != nil {
@@ -382,9 +381,13 @@ func executeWrite(ctx sdk.Context, store *hashline.Store, cwd, rawPath string, c
 		_, bomStripped := hashline.StripBOM(writeContent)
 		normalized := normalizeCRLFToLF(bomStripped)
 		tag := store.RecordSnapshot(absPath, normalized)
-		header := hashline.FormatHeader(displayPath, tag)
 		writeLine := fmt.Sprintf("Successfully wrote %d bytes to %s", len(writeContent), displayPath)
-		resultText = header + "\n" + writeLine
+		resultText = writeLine
+		// Only the hashline edit mode can use the snapshot tag.
+		// upstream: packages/coding-agent/src/tools/write-content.ts (hashlineWriteHeader)
+		if ResolveFileDisplayMode(ctx).HashLines {
+			resultText = hashline.FormatHeader(displayPath, tag) + "\n" + writeLine
+		}
 		if stripped {
 			resultText += "\nNote: auto-stripped hashline display prefixes from content before writing."
 		}

@@ -208,7 +208,7 @@ func expandDelimitedPathEntries(entries []string, cwd string, urlfs *searchURLFS
 
 func splitDelimitedPathEntry(entry, cwd string, urlfs *searchURLFS, allowExclusions bool) []string {
 	if !strings.Contains(entry, ";") {
-		return nil
+		return splitWhitespacePathEntry(entry, cwd)
 	}
 	parts := splitTopLevelSemicolon(entry)
 	if len(parts) <= 1 {
@@ -247,6 +247,79 @@ func splitDelimitedPathEntry(entry, cwd string, urlfs *searchURLFS, allowExclusi
 	peeled, _, hasSel := splitHostPathAndSelector(entry)
 	if hasSel && probeLiteralPathExists(peeled, cwd) != "missing" {
 		return nil
+	}
+	return parts
+}
+
+// splitTopLevelWhitespace splits entry on whitespace outside `{...}` braces;
+// a backslash keeps the next character.
+// upstream: packages/coding-agent/src/utils/render-utils.ts (splitTopLevelDelimitedPath, mode "whitespace")
+func splitTopLevelWhitespace(entry string) []string {
+	var parts []string
+	start, braceDepth := 0, 0
+	for i := 0; i < len(entry); i++ {
+		switch c := entry[i]; {
+		case c == '\\' && i+1 < len(entry):
+			i++
+		case c == '{':
+			braceDepth++
+		case c == '}':
+			if braceDepth > 0 {
+				braceDepth--
+			}
+		case braceDepth == 0 && (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'):
+			parts = append(parts, entry[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, entry[start:])
+}
+
+// splitWhitespacePathEntry recovers a list written with spaces (`*.ts *.md`,
+// `src/*.ts test/*.ts`, `**/*.ts !**/*.test.ts`). It is a heuristic, so it
+// yields to anything real: an entry that exists stays whole, every part must
+// name an existing base, and a bare glob part splits off only when it opens
+// with a glob token: one that opens with literal text (`research*.md`) is the
+// tail of a spaced name (`notes/*deep research*.md`, omp #12179).
+// upstream: packages/coding-agent/src/tools/path-utils.ts (tryDelimitedPathSplit, mode "whitespace", requirement "all")
+func splitWhitespacePathEntry(entry, cwd string) []string {
+	if !strings.ContainsAny(entry, " \t\n\r\v\f") || isRegisteredURL(entry) {
+		return nil
+	}
+	if probeLiteralPathExists(entry, cwd) != "missing" {
+		return nil
+	}
+	if peeled, _, hasSel := splitHostPathAndSelector(entry); hasSel && probeLiteralPathExists(peeled, cwd) != "missing" {
+		return nil
+	}
+	rawParts := splitTopLevelWhitespace(entry)
+	if len(rawParts) < 2 {
+		return nil
+	}
+	var parts []string
+	for _, raw := range rawParts {
+		if part := normalizePathLikeInput(raw); part != "" {
+			parts = append(parts, part)
+		}
+	}
+	if len(parts) < 2 {
+		return nil
+	}
+	for _, part := range parts {
+		if isRegisteredURL(part) {
+			return nil
+		}
+		if hasGlobChars(part) && !strings.ContainsAny(part, `/\\`) && !strings.ContainsAny(part[:1], "*?[{") {
+			return nil
+		}
+		peeled, _, _ := splitHostPathAndSelector(part)
+		base := peeled
+		if hasGlobChars(peeled) {
+			base = parseHostGlobParts(peeled, filepath.ToSlash(peeled), cwd, false).basePath
+		}
+		if _, err := os.Stat(resolvePath(base, cwd)); err != nil {
+			return nil
+		}
 	}
 	return parts
 }

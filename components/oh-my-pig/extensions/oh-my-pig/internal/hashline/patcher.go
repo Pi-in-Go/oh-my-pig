@@ -95,6 +95,13 @@ type StagedFile struct {
 	HasTextOverride  bool
 	RecordSnapshot   bool
 	ClipboardAfter   *Clipboard
+	// PathHeader renders the response header as `[path]` with no snapshot tag
+	// (upstream HeaderKind::Path: every mode but hashline).
+	PathHeader bool
+	// Rejection holds the operations of this file the engine rejected while
+	// others applied (sloppy), as told to the model.
+	// upstream: crates/edit/src/engine.rs:189
+	Rejection string
 }
 
 // StageOptions configures StagePatch.
@@ -1155,6 +1162,13 @@ func applyWithRecovery(
 		return ApplyResult{}, mismatchForSection(section, canonical, normalized, expected, store)
 	}
 	if !hasAnchorScopedEdit(resolved) {
+		// A head/tail edit applies past drift, but only under a tag this session
+		// issued for this file: one it never issued (made up, or copied from
+		// text the model read) is no evidence the caller ever saw the file.
+		// upstream: crates/edit/src/modes/hashline/patcher.rs (apply_with_recovery)
+		if stored == nil {
+			return ApplyResult{}, mismatchForSection(section, canonical, normalized, expected, store)
+		}
 		res, err := ApplyEdits(normalized, resolved, ApplyOptions{
 			Clipboard:    clipboard,
 			Path:         canonical,
@@ -1521,6 +1535,9 @@ func FormatStagedFileText(file *StagedFile, responseTag string) string {
 		headerPath = file.MoveTo.Display
 	}
 	header := FormatHeader(headerPath, responseTag)
+	if file.PathHeader {
+		header = "[" + headerPath + "]"
+	}
 
 	var body string
 	if file.Op == EngineFileOpDelete {

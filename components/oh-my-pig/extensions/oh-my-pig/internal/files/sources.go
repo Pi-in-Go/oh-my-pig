@@ -34,12 +34,12 @@ const (
 
 // readNotebook parses a Jupyter .ipynb file into omp's editable cell projection.
 // upstream: packages/coding-agent/src/tools/read.ts:2746
-func readNotebook(raw []byte, store *hashline.Store, absPath, displayPath string, parsed ParsedSelector, immutable, unbounded bool) (sdk.ToolResult, error) {
+func readNotebook(raw []byte, store *hashline.Store, absPath, displayPath string, parsed ParsedSelector, immutable, unbounded bool, dm FileDisplayMode) (sdk.ToolResult, error) {
 	text, err := hashline.NotebookToEditableText(string(raw), displayPath)
 	if err != nil {
 		return sdk.ToolResult{}, err
 	}
-	res, err := renderInMemoryText(text, displayPath, "notebook", parsed, store, absPath, 0, unbounded, immutable)
+	res, err := renderInMemoryText(text, displayPath, "notebook", parsed, store, absPath, 0, unbounded, immutable, dm)
 	if err != nil {
 		return sdk.ToolResult{}, err
 	}
@@ -61,6 +61,7 @@ func readMarkitDocument(
 	parsed ParsedSelector,
 	immutable bool,
 	suffixRes *SuffixResolution,
+	dm FileDisplayMode,
 ) (sdk.ToolResult, error) {
 	ext := strings.ToLower(filepath.Ext(absPath))
 	conv, err := markit.ConvertFile(ctx, absPath)
@@ -104,7 +105,7 @@ func readMarkitDocument(
 	}
 	// Route through renderInMemoryText with store+absPath (and unbounded=false),
 	// matching omp's buildInMemorySelectorResult in read.ts:2770-2777.
-	res, err := renderInMemoryText(conv.Markdown, displayPath, "document", parsed, store, absPath, 0, false, immutable)
+	res, err := renderInMemoryText(conv.Markdown, displayPath, "document", parsed, store, absPath, 0, false, immutable, dm)
 	if err != nil {
 		return sdk.ToolResult{}, err
 	}
@@ -371,7 +372,7 @@ func formatArchiveEntryLines(entries []archiveDirEntry) []string {
 	return lines
 }
 
-func readArchive(archiveAbs, archiveDisplay, readPath, memberPath string, parsed ParsedSelector, suffixRes *SuffixResolution) (sdk.ToolResult, error) {
+func readArchive(archiveAbs, archiveDisplay, readPath, memberPath string, parsed ParsedSelector, suffixRes *SuffixResolution, dm FileDisplayMode) (sdk.ToolResult, error) {
 	lower := strings.ToLower(archiveAbs)
 	isTar := strings.HasSuffix(lower, ".tar") || strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz")
 	isGzip := strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz")
@@ -495,7 +496,7 @@ func readArchive(archiveAbs, archiveDisplay, readPath, memberPath string, parsed
 			}, nil
 		}
 	}
-	res, err := renderInMemoryText(string(data), display, "file", parsed, nil, "", 0, false, true)
+	res, err := renderInMemoryText(string(data), display, "file", parsed, nil, "", 0, false, true, dm)
 	if err != nil {
 		return sdk.ToolResult{}, err
 	}
@@ -678,6 +679,7 @@ func renderInMemoryText(
 	sourceStartLine int,
 	unbounded bool,
 	immutable bool,
+	dm FileDisplayMode,
 ) (sdk.ToolResult, error) {
 	if entityLabel == "" {
 		entityLabel = "resource"
@@ -697,6 +699,8 @@ func renderInMemoryText(
 	}
 	totalLines := len(allLines)
 	rawMode := parsed.IsRaw()
+	rows := dm.rows(rawMode, immutable)
+	hashRows := rows == rowPrefixHash
 
 	// When sourceStartLine is set (e.g. conflict://N excerpts), an excerpt must
 	// NEVER replace the backing file's full edit snapshot: hash and record the
@@ -713,14 +717,14 @@ func renderInMemoryText(
 
 	var header string
 	var tag string
-	if !rawMode && !immutable && absPath != "" && store != nil && haveSnapshotText {
+	if hashRows && absPath != "" && store != nil && haveSnapshotText {
 		tag = hashline.FileHash(snapshotText)
 		header = hashline.FormatHeader(displayPath, tag)
 	}
 
 	resolvedSel := parsed.ResolveTail(totalLines)
 	if resolvedSel.IsMultiRange() {
-		text, displayedLines, dispContent, colCut := renderMultiRangeWithOffset(allLines, resolvedSel, displayPath, header, hasTrailingNL, !immutable, 0, sourceOffset)
+		text, displayedLines, dispContent, colCut := renderMultiRangeWithOffset(allLines, resolvedSel, displayPath, header, hasTrailingNL, rows, 0, sourceOffset)
 		if !immutable && absPath != "" && store != nil && haveSnapshotText {
 			if !rawMode || len(displayedLines) > 0 {
 				store.RecordReadLines(absPath, snapshotText, displayedLines)
@@ -732,7 +736,7 @@ func renderInMemoryText(
 		// upstream: read.ts:3601-3604 never appends resource.notes to text output.
 		details := map[string]any{
 			"totalLines":  totalLines,
-			"rowPrefixes": !rawMode && !immutable,
+			"rowPrefixes": rows.any(),
 		}
 		if rawMode {
 			details["raw"] = true
@@ -798,7 +802,7 @@ func renderInMemoryText(
 	maxBytesForRead := DefaultMaxBytes
 	if !unbounded {
 		prefixWidth := 0
-		if !rawMode && !immutable {
+		if rows.any() {
 			prefixWidth = len(fmt.Sprintf("%d", startIdx+maxLinesToCollect)) + 1
 		}
 		reserve := min(maxLinesToCollect*prefixWidth, DefaultSpillThreshold/2)
@@ -861,7 +865,7 @@ func renderInMemoryText(
 	// Empty-window byte overflow.
 	if len(collected) == 0 && stoppedByByteLimit && startIdx < totalLines {
 		firstBytes := len(allLines[startIdx])
-		if !rawMode && !immutable {
+		if hashRows {
 			return sdk.ToolResult{
 				Content: fmt.Sprintf("[Line %d is %s, exceeds %s limit. Hashline output requires full lines; cannot emit an editable numbered preview for a truncated line.]",
 					startLineDisplay, formatBytes(int64(firstBytes)), formatBytes(int64(maxBytesForRead))),
@@ -874,7 +878,7 @@ func renderInMemoryText(
 
 	var out string
 	var dispContent map[string]any
-	addPrefixes := !rawMode && !immutable
+	addPrefixes := rows.any()
 	endIdx := startIdx + len(collected)
 	selectedWindowLines := totalLines - startIdx
 	if rawMode && hasLimit {
@@ -907,7 +911,7 @@ func renderInMemoryText(
 			"lineNumbers": contiguousLineNumAny(startLineDisplay, len(collected)),
 		}
 		if addPrefixes {
-			body := hashline.FormatNumberedLines(plainJoined, startLineDisplay)
+			body := rows.lines(plainJoined, startLineDisplay)
 			if header != "" {
 				out = header + "\n" + body
 			} else {
