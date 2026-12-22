@@ -2352,6 +2352,10 @@ func validateAndNormalizeArgsOpts(toolName string, schema sdk.Schema, params map
 			b.WriteString(formatOmpErrorMessage(iss))
 		}
 	}
+	if hint := expectedParametersHint(root, result.issues); hint != "" {
+		b.WriteString("\n\nExpected parameters: ")
+		b.WriteString(hint)
+	}
 	b.WriteString("\n\nReceived arguments:\n")
 	if changed {
 		// Emit `original` before `normalized` (validation.ts:2177-2181),
@@ -3122,10 +3126,22 @@ func formatOmpErrorMessage(iss validationIssue) string {
 	if len(iss.path) > 0 {
 		at = formatDotPath(iss.path) + " "
 	}
-	if actual == "" {
-		return fmt.Sprintf("%smust be %s", at, iss.expected)
+	// For a missing field omp prints the raw expectation, and a raw
+	// expectation of three or more " or " parts is written as a list,
+	// "a, b or c". The field's description is that raw expectation, so one
+	// that happens to hold two " or " comes out rewritten. A wrong-typed
+	// value prints the description as it is.
+	// upstream: packages/omptype/src/errors.ts (OmpError.expected); seen in the v19.8.8 corpus
+	expected := iss.expected
+	if _, isMissing := iss.actual.(missingSentinelType); isMissing {
+		if parts := strings.Split(expected, " or "); len(parts) >= 3 {
+			expected = joinOrList(parts)
+		}
 	}
-	return fmt.Sprintf("%smust be %s (was %s)", at, iss.expected, actual)
+	if actual == "" {
+		return fmt.Sprintf("%smust be %s", at, expected)
+	}
+	return fmt.Sprintf("%smust be %s (was %s)", at, expected, actual)
 }
 
 // upstream: packages/omptype/src/errors.ts:173-198
@@ -3729,4 +3745,69 @@ func sameShallow(a, b any) bool {
 	default:
 		return a == b
 	}
+}
+
+// requirementComposingKeywords are the root keywords whose subschemas can
+// require a property the root `required` list leaves out.
+// upstream: packages/ai/src/utils/validation.ts (REQUIREMENT_COMPOSING_KEYWORDS)
+var requirementComposingKeywords = []string{"allOf", "anyOf", "oneOf", "not", "if", "dependentRequired", "dependentSchemas", "dependencies", "$ref"}
+
+// expectedParametersHint lists every parameter of the tool when a root
+// argument is missing or unknown: the model usually used another name for it,
+// and the list lets one retry fix them all. Empty when no issue is of that kind.
+// upstream: packages/ai/src/utils/validation.ts (argumentNameIssue, formatToolParameters)
+func expectedParametersHint(schema map[string]any, issues []validationIssue) string {
+	nameIssue := false
+	for _, iss := range issues {
+		if len(iss.path) != 1 {
+			continue
+		}
+		if _, missing := iss.actual.(missingSentinelType); missing || iss.expected == "removed" {
+			nameIssue = true
+			break
+		}
+	}
+	if !nameIssue || schema == nil {
+		return ""
+	}
+	names, _ := schemaPropKeys(schema["properties"])
+	if len(names) == 0 {
+		return ""
+	}
+	required := map[string]bool{}
+	for _, name := range toStringSliceAny(schema["required"]) {
+		required[name] = true
+	}
+	optional := " (optional)"
+	for _, keyword := range requirementComposingKeywords {
+		if v, ok := schema[keyword]; ok && v != nil {
+			optional = ""
+			break
+		}
+	}
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		if required[name] {
+			parts = append(parts, name+" (required)")
+		} else {
+			parts = append(parts, name+optional)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+func toStringSliceAny(v any) []string {
+	switch x := v.(type) {
+	case []string:
+		return x
+	case []any:
+		out := make([]string, 0, len(x))
+		for _, e := range x {
+			if s, ok := e.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
 }

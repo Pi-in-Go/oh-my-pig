@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Michael Kinsy
-# Drives omp v19.1.1 (MIT, Can Bölük / Stencil Labs) from $OMP_SRC; embeds no omp source code.
+# Drives omp v19.8.8 (MIT, Can Bölük / Stencil Labs) from $OMP_SRC; embeds no omp source code.
 """Build <nm_dir>/@oh-my-pi/*: a NODE_PATH directory that resolves omp's workspace packages
-to the v19.1.1 source tree (read-only, no node_modules of its own) by symlink, honouring
+to the v19.8.8 source tree (read-only, no node_modules of its own) by symlink, honouring
 each package's `exports` map, and stubs @oh-my-pi/pi-natives (the Rust addon is not built
 in the source export; argument validation never calls into it).
 
 Usage:
-    OMP_SRC=/path/to/omp-v19.1.1 python3 mknm.py [nm_dir]
+    OMP_SRC=/path/to/omp-v19.8.8 python3 mknm.py [nm_dir]
 """
 import glob
 import json
@@ -17,9 +17,9 @@ import re
 import shutil
 import sys
 
-EXPECTED_TAG = "v19.1.1"
-EXPECTED_VERSION = "19.1.1"
-EXPECTED_COMMIT = "31ffee513f27a01bba7d4dfbe12bae239cdc646a"
+EXPECTED_TAG = "v19.8.8"
+EXPECTED_VERSION = "19.8.8"
+EXPECTED_COMMIT = "70577af35713198c959a130d1bc7b650e6d0d3ad"
 
 
 def verify_omp_src(omp_src: str) -> str:

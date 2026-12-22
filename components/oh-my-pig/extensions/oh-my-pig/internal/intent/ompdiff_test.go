@@ -1,10 +1,10 @@
 package intent_test
 
-// Differential tests against omp v19.1.1's real argument validation
+// Differential tests against omp v19.8.8's real argument validation
 // (`validateAgentToolArguments` -> `validateToolArguments`).
 //
 //   - TestOmpDifferentialReduced runs by default against the checked-in reduced
-//     corpus (`testdata/omp_diff_reduced.jsonl`, 1,199 cases covering all 24
+//     corpus (`testdata/omp_diff_reduced.jsonl`, 1,229 cases covering all 24
 //     tools and every defect/residual class) and asserts:
 //       * port rejects / omp accepts == 0 (strict tools)
 //       * port accepts / omp rejects == 0 (strict tools)
@@ -12,7 +12,7 @@ package intent_test
 //         conversion to `{}` for PiG host) == 0 (strict tools)
 //       * text differ == 0 (strict tools, bar Received-arguments key order)
 //     To regenerate `testdata/omp_diff_reduced.jsonl` from the repo:
-//       OMP_SRC=/path/to/omp-v19.1.1 DIFF_OUT=/tmp/omp-intent-diff \
+//       OMP_SRC=/path/to/omp-v19.8.8 DIFF_OUT=/tmp/omp-intent-diff \
 //         piglets/oh-my-pig/proof/diff/intent/make-corpus.sh
 //       PIG_SRC=/path/to/pig-080-link13 DIFF_OUT=/tmp/omp-intent-diff \
 //         piglets/oh-my-pig/proof/diff/intent/measure.sh
@@ -462,7 +462,7 @@ func ompDiffClassify(c ompDiffCase, p ompDiffPort, schema json.RawMessage) strin
 	case ompAccepts && !p.OK:
 		// omp 19.5.1 added optional `rev` to `read`, so `read` no longer satisfies
 		// `singleRequiredStringKey` (keys.length === 1 in packages/ai/src/utils/validation.ts:1338)
-		// against the v19.1.1 single-string-remap corpus cases.
+		// against the v19.8.8 single-string-remap corpus cases.
 		if c.Tool == "read" && c.Tag == "single-string-remap" {
 			return "equal (expected v19.5.1 read.rev single-string-remap shift)"
 		}
@@ -476,7 +476,7 @@ func ompDiffClassify(c ompDiffCase, p ompDiffPort, schema json.RawMessage) strin
 			return "equal (both reject, same text bar Received-arguments key order)"
 		case issues:
 			// omp 19.4.7 removed bash.cwd and omp 19.5.1 removed bash.async;
-			// the v19.1.1 corpus still includes cwd/async in Received arguments.
+			// the v19.8.8 corpus still includes cwd/async in Received arguments.
 			if c.Tool == "bash" {
 				_, ot, oSplit := strings.Cut(*c.Omp.Error, ompDiffReceived)
 				_, pt, pSplit := strings.Cut(p.Error, ompDiffReceived)
@@ -665,7 +665,7 @@ func runOmpDifferentialCorpus(t *testing.T, corpus string, strictFail bool) {
 	}
 
 	var report strings.Builder
-	fmt.Fprintf(&report, "\nomp v19.1.1 differential: %s\n", corpus)
+	fmt.Fprintf(&report, "\nomp v19.8.8 differential: %s\n", corpus)
 	sections := make([]string, 0, len(counts))
 	for s := range counts {
 		sections = append(sections, s)
@@ -712,7 +712,7 @@ func runOmpDifferentialCorpus(t *testing.T, corpus string, strictFail bool) {
 		}
 	}
 	if strictFail && strictFailing > 0 {
-		t.Fatalf("%d strict-tool cases differ from omp v19.1.1", strictFailing)
+		t.Fatalf("%d strict-tool cases differ from omp v19.8.8", strictFailing)
 	}
 }
 
