@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -68,6 +69,13 @@ type bridgeServer struct {
 
 	mu   sync.RWMutex
 	runs map[string]*bridgeRun // key: sessionID + ":" + runID
+
+	// Per-call abort bookkeeping, keyed by sessionID + ":" + runID + ":" + callID.
+	// calls holds the cancel func of each call being dispatched; aborted holds
+	// the calls whose abort arrived before their request did.
+	callMu  sync.Mutex
+	calls   map[string]context.CancelFunc
+	aborted map[string]bool
 }
 
 var (
@@ -105,9 +113,13 @@ func startBridgeServer() (*bridgeServer, error) {
 		token: token,
 		ln:    ln,
 		runs:  make(map[string]*bridgeRun),
+
+		calls:   make(map[string]context.CancelFunc),
+		aborted: make(map[string]bool),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/tool", b.handleTool)
+	mux.HandleFunc("/v1/cancel", b.handleCancel)
 	b.srv = &http.Server{Handler: mux}
 	go func() {
 		_ = b.srv.Serve(ln)
@@ -135,6 +147,14 @@ func (b *bridgeServer) register(sessionID, runID string, run *bridgeRun) func() 
 			delete(b.runs, key)
 		}
 		b.mu.Unlock()
+		// Aborts whose request never arrived die with the run.
+		b.callMu.Lock()
+		for k := range b.aborted {
+			if strings.HasPrefix(k, key+":") {
+				delete(b.aborted, k)
+			}
+		}
+		b.callMu.Unlock()
 	}
 }
 
@@ -150,6 +170,9 @@ type bridgeRequest struct {
 	Run     string          `json:"run"`
 	Name    string          `json:"name"`
 	Args    json.RawMessage `json:"args"`
+	// Call identifies one tool call of a run, so its caller can abort it with
+	// an explicit, acknowledged request (see handleCancel). Optional.
+	Call string `json:"call,omitempty"`
 }
 
 type bridgeResponse struct {
@@ -208,6 +231,27 @@ func (b *bridgeServer) handleTool(w http.ResponseWriter, r *http.Request) {
 	// JS client closes the request socket via per-call AbortSignal (#22369).
 	callCtx, cancelCall := context.WithCancel(run.ctx)
 	defer cancelCall()
+	if req.Call != "" {
+		callKey := req.Session + ":" + req.Run + ":" + req.Call
+		b.callMu.Lock()
+		if b.aborted[callKey] {
+			// The caller aborted before this request arrived: never start it.
+			delete(b.aborted, callKey)
+			b.callMu.Unlock()
+			writeJSON(w, http.StatusOK, bridgeResponse{
+				OK:    false,
+				Error: fmt.Sprintf("bridge call %q aborted by its caller", req.Name),
+			})
+			return
+		}
+		b.calls[callKey] = cancelCall
+		b.callMu.Unlock()
+		defer func() {
+			b.callMu.Lock()
+			delete(b.calls, callKey)
+			b.callMu.Unlock()
+		}()
+	}
 	callRun := *run
 	callRun.ctx = callCtx
 
@@ -239,6 +283,40 @@ func (b *bridgeServer) handleTool(w http.ResponseWriter, r *http.Request) {
 		cancelCall()
 		return
 	}
+}
+
+// handleCancel aborts one tool call of a run and answers only once the call's
+// context is cancelled. The JS kernel sends it when a per-call AbortSignal
+// fires and holds back later calls until it is acknowledged, so a call made
+// after an abort can never reach the host before the abort does. (Closing the
+// call's connection, the only signal before, is noticed on the server's own
+// schedule and races with a later call on another connection.) An abort that
+// overtakes its own request is remembered, and that request is refused.
+func (b *bridgeServer) handleCancel(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.Header.Get("Authorization") != "Bearer "+b.token {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
+	_ = r.Body.Close()
+	var req bridgeRequest
+	if err != nil || json.Unmarshal(body, &req) != nil || req.Session == "" || req.Run == "" || req.Call == "" {
+		writeJSON(w, http.StatusBadRequest, bridgeResponse{OK: false, Error: "Missing session/run/call"})
+		return
+	}
+	callKey := req.Session + ":" + req.Run + ":" + req.Call
+	b.callMu.Lock()
+	if cancel := b.calls[callKey]; cancel != nil {
+		cancel()
+	} else if _, live := b.lookup(req.Session, req.Run); live {
+		b.aborted[callKey] = true
+	}
+	b.callMu.Unlock()
+	writeJSON(w, http.StatusOK, bridgeResponse{OK: true})
 }
 
 func isEvalBridgeToolCallable(name string) bool {
@@ -277,6 +355,8 @@ func dispatchBridgeCall(run *bridgeRun, name string, rawArgs json.RawMessage) (a
 		return dispatchJudgeCall(run, rawArgs)
 	case "__judge_batch__":
 		return dispatchJudgeBatchCall(run, rawArgs)
+	case "__write__":
+		return dispatchWriteCall(rawArgs)
 	default:
 		return dispatchSessionToolCall(run, name, rawArgs)
 	}
@@ -679,6 +759,7 @@ func dispatchShellCall(run *bridgeRun, rawArgs json.RawMessage) (any, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("sh() failed to start: %w", err)
 	}
+	raiseChildOOMScore(cmd.Process.Pid)
 	done := make(chan error, 1)
 	go func() {
 		done <- cmd.Wait()
@@ -929,6 +1010,32 @@ func dispatchWaitCall(run *bridgeRun, rawArgs json.RawMessage) (any, error) {
 		}
 		return map[string]any{"items": snaps}, nil
 	})
+}
+
+// dispatchWriteCall is the host side of the eval `write()` helper's text
+// writes: the kernel resolves the helper path itself and hands the absolute
+// path here, so the write lands through the host.
+// upstream: packages/coding-agent/src/eval/write-bridge.ts runEvalWrite
+func dispatchWriteCall(rawArgs json.RawMessage) (any, error) {
+	var raw map[string]any
+	if err := json.Unmarshal(rawArgs, &raw); err != nil {
+		return nil, errors.New("write() expects a path and string content")
+	}
+	file, okPath := raw["path"].(string)
+	content, okContent := raw["content"].(string)
+	if !okPath || !okContent {
+		return nil, errors.New("write() expects a path and string content")
+	}
+	if !filepath.IsAbs(file) {
+		return nil, fmt.Errorf("write() bridge expects an absolute path: %s", file)
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+		return nil, err
+	}
+	return file, nil
 }
 
 func dispatchStatusCall(run *bridgeRun, rawArgs json.RawMessage) (any, error) {

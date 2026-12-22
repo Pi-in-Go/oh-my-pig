@@ -284,6 +284,7 @@ type sessionDeliveryState struct {
 	evicted      map[string]EvictedRecord // jobID -> tombstone
 	evictedOrder []string                 // oldest-first evicted job IDs
 	cleanupTimer *time.Timer
+	wave         *waveState
 }
 
 var (
@@ -413,7 +414,11 @@ func EnsureDeliveryListener() {
 	})
 	OnFinish(func(sessionID string, j Job) {
 		broadcastChange()
-		maybeDeliverJob(sessionID, j)
+		if j != nil && sessionID != "" && DeliveryGroupOf(j) != "" {
+			handleWaveSettle(sessionID, j)
+		} else {
+			maybeDeliverJob(sessionID, j)
+		}
 		deliveryMu.Lock()
 		hook := onFinishHandled
 		deliveryMu.Unlock()
@@ -440,6 +445,10 @@ func maybeDeliverJob(sessionID string, j Job) {
 		return
 	}
 	if IsConsumed(sessionID, j.ID()) {
+		return
+	}
+	// A held wave push goes out with the rest of its batch (see releaseWave).
+	if WaveHolds(sessionID, j) {
 		return
 	}
 	deliverWithRetry(sessionID, j)
@@ -1428,6 +1437,7 @@ func ClearSession(sessionID string) {
 		st.consumed = nil
 		st.claimed = nil
 		st.watched = nil
+		st.stopWaveTimersLocked()
 	}
 	deliveryMu.Unlock()
 }
@@ -1444,6 +1454,7 @@ func PurgeSessionState(sessionID string) {
 			st.cleanupTimer.Stop()
 			st.cleanupTimer = nil
 		}
+		st.stopWaveTimersLocked()
 		if !st.hasBinding {
 			delete(deliverySessions, sessionID)
 		} else {
@@ -1520,8 +1531,10 @@ func ResetDeliveryForTests() {
 		if st.cleanupTimer != nil {
 			st.cleanupTimer.Stop()
 		}
+		st.stopWaveTimersLocked()
 	}
 	deliverySessions = map[string]*sessionDeliveryState{}
+	waveHoldFn = DefaultWaveHold
 	deliverySink = nil
 	onSessionSwept = nil
 	onFinishHandled = nil

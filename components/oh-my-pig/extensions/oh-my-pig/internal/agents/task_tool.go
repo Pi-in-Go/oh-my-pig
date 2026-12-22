@@ -48,10 +48,14 @@ type AgentJob struct {
 	published    *bool
 	widget       *jobs.FallbackWidgetTracker
 	skipDelivery bool
+	// deliveryGroup is the wave key shared by the jobs one `task` call started
+	// with `wake: "all"`; set before the job is registered.
+	deliveryGroup string
 }
 
 // Compile-time assertions: AgentJob implements jobs.Job, jobs.JobDetailer, and jobs.WidgetProvider.
 var (
+	_ jobs.WaveMember     = (*AgentJob)(nil)
 	_ jobs.Job            = (*AgentJob)(nil)
 	_ jobs.JobDetailer    = (*AgentJob)(nil)
 	_ jobs.WidgetProvider = (*AgentJob)(nil)
@@ -72,6 +76,9 @@ func NewAgentJob(id, label string, cancel context.CancelFunc, initial AgentProgr
 		widget:     jobs.NewFallbackWidgetTracker(started),
 	}
 }
+
+// DeliveryGroup implements jobs.WaveMember.
+func (j *AgentJob) DeliveryGroup() string { return j.deliveryGroup }
 
 func (j *AgentJob) ID() string            { return j.id }
 func (j *AgentJob) Kind() jobs.Kind       { return jobs.KindAgent }
@@ -1004,12 +1011,14 @@ func TaskSchema(cfg Config, defaultAgent string) sdk.Schema {
 	if cfg.IsolationEnabled {
 		itemProps["isolated"] = map[string]any{"type": "boolean"}
 	}
+	itemProps["wake"] = map[string]any{"type": "string", "enum": []string{"each", "all"}}
 
 	if cfg.BatchEnabled {
 		return sdk.Schema{
 			"type": "object",
 			"properties": map[string]any{
 				"context": map[string]any{"type": "string"},
+				"wake":    map[string]any{"type": "string", "enum": []string{"each", "all"}},
 				"tasks": map[string]any{
 					"type": "array",
 					"items": map[string]any{
@@ -1103,6 +1112,10 @@ func RenderTaskDescription(cfg Config, discovered []AgentDefinition, parentSpawn
 	b.WriteString("  - Prefer one agent to investigate + edit.\n")
 	if cfg.BatchEnabled {
 		b.WriteString("- `context`: shared (`# Goal`, `# Contract` interfaces); NEVER repeat per task.\n")
+		// No `wake` guidance: omp v19.8.8's template guards those lines with
+		// `asyncEnabled`, which `task/index.ts` never passes, so the model
+		// never sees them (confirmed against the task description the 19.8.8
+		// binary sends). The field is in the schema either way.
 	}
 	if cfg.StepsEnabled {
 		b.WriteString("- `steps`: ordered stages for one agent; each is sent only after it finishes the previous one. Earlier stages' reports arrive as progress messages; the last stage's result is returned.\n")
@@ -1154,7 +1167,7 @@ func RenderTaskDescription(cfg Config, discovered []AgentDefinition, parentSpawn
 		b.WriteString(" and interfaces")
 	}
 	b.WriteString(".\n")
-	b.WriteString("Every task MUST skip build/lint/tests/formatters mid-flight; run once afterward.\n")
+	b.WriteString("Tasks NEVER run full builds or whole test suites mid-flight; you run those once at the join. A check scoped to the task's own files that finishes in seconds is fine.\n")
 
 	b.WriteString("\n# Available Agents\n")
 	if !policy.Enabled {
@@ -1242,6 +1255,9 @@ func DecodeTaskParams(raw map[string]any) TaskParams {
 	if v, ok := raw["inheritContext"].(bool); ok {
 		p.InheritContext = v
 	}
+	if v, ok := raw["wake"]; ok && v != nil {
+		p.Wake = wakeString(v)
+	}
 	if rawTasks, ok := raw["tasks"]; ok && rawTasks != nil {
 		p.HasTasks = true
 		if list, ok := rawTasks.([]any); ok {
@@ -1293,6 +1309,9 @@ func DecodeTaskParams(raw map[string]any) TaskParams {
 				if v, ok := m["inheritContext"].(bool); ok {
 					item.InheritContext = v
 				}
+				if v, ok := m["wake"]; ok && v != nil {
+					item.Wake = wakeString(v)
+				}
 				p.Tasks = append(p.Tasks, item)
 			}
 		}
@@ -1314,6 +1333,20 @@ func parseStringList(v any) []string {
 		return out
 	}
 	return nil
+}
+
+// wakeString renders a raw `wake` value for validation: a string as is, any
+// other JSON value as its JSON text (so the rejection can quote it).
+func wakeString(v any) string {
+	if s, ok := v.(string); ok {
+		if s == "each" || s == "all" {
+			return s
+		}
+		b, _ := json.Marshal(s)
+		return string(b)
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
 }
 
 func isBlankModel(v any) bool {
@@ -1393,6 +1426,14 @@ func ValidateTaskParams(cfg Config, p TaskParams) string {
 		return fmt.Sprintf("%s has an invalid `effort` value %s. Use \"lo\", \"med\", or \"hi\".", label, string(b))
 	}
 
+	// Reject an unknown `wake` policy on calls that bypass the wire schema.
+	validateWake := func(wake, label string) string {
+		if wake == "" || wake == "each" || wake == "all" {
+			return ""
+		}
+		return fmt.Sprintf("%s has an invalid `wake` value %s. Use \"each\" or \"all\".", label, wake)
+	}
+
 	validateModel := func(hasModel bool, model any, label string) string {
 		if !hasModel {
 			return ""
@@ -1434,6 +1475,9 @@ func ValidateTaskParams(cfg Config, p TaskParams) string {
 			if err := validateModel(item.HasModel, item.Model, label); err != "" {
 				return err
 			}
+			if err := validateWake(item.Wake, label); err != "" {
+				return err
+			}
 			if n := strings.TrimSpace(item.Name); n != "" {
 				key := strings.ToLower(n)
 				if prev, dup := seenNames[key]; dup {
@@ -1448,7 +1492,7 @@ func ValidateTaskParams(cfg Config, p TaskParams) string {
 		if !p.HasContext || strings.TrimSpace(p.Context) == "" {
 			return "Missing `context`. Provide the shared background for this batch — goal, constraints, and any contract the tasks share."
 		}
-		return ""
+		return validateWake(p.Wake, "The call")
 	}
 
 	if cfg.BatchEnabled && !p.HasTask && !p.HasSteps {
@@ -1950,12 +1994,28 @@ func (rt *Runtime) ExecuteTask(ctx sdk.Context, rawParams map[string]any) (sdk.T
 	initialDetails := buildDetails()
 
 	started := make([]startedEntry, 0, len(asyncPlans))
+	// Items whose `wake` (else the call's) is "all" form one wave per call: their
+	// results that land close together deliver as one batch (jobs.WaveMember).
+	// The key is fresh per call: a provider may reuse a tool-call id while an
+	// earlier wave is still open.
+	var waveKey [16]byte
+	_, _ = rand.Read(waveKey[:])
+	wave := "wave:" + hex.EncodeToString(waveKey[:])
+	waveCount := 0
 	for _, sp := range asyncPlans {
 		sp := sp
 		jobCtx, jobCancel := context.WithCancel(context.Background())
 		rt.trackCancel(sessKey, jobCancel)
 
 		job := NewAgentJob(sp.agentID, sp.agentID, jobCancel, sp.progress)
+		itemWake := sp.spec.item.Wake
+		if itemWake == "" {
+			itemWake = p.Wake
+		}
+		if itemWake == "all" {
+			job.deliveryGroup = wave
+			waveCount++
+		}
 		jobs.Add(sessKey, job)
 		started = append(started, startedEntry{agentID: sp.agentID, jobID: sp.agentID})
 
@@ -2145,6 +2205,12 @@ func (rt *Runtime) ExecuteTask(ctx sdk.Context, rawParams map[string]any) (sdk.T
 			for _, st := range started {
 				fmt.Fprintf(&b, "- `%s` (job `%s`)\n", st.agentID, st.jobID)
 			}
+		}
+		if waveCount > 1 {
+			if !strings.HasSuffix(b.String(), "\n") {
+				b.WriteByte('\n')
+			}
+			fmt.Fprintf(&b, "%d of them share one wave (`wake: \"all\"`): results that land close together deliver as one batch.\n", waveCount)
 		}
 		if showLifecycle {
 			// Match omp's `prompts/tools/task-spawn-feedback.md`: always one blank

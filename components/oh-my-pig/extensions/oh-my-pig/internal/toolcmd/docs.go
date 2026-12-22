@@ -57,6 +57,9 @@ type ToolDescriptor struct {
 	CustomWireName string
 	BuiltIn        bool
 	LoadMode       LoadMode
+	// MCP marks a tool an MCP server serves: its arguments resolve on the
+	// server, so the shell cwd guard skips its path-named fields.
+	MCP bool
 }
 
 // CommandEntry is one `{name, summary, dynamic}` triple for prompt templates and `/tools`.

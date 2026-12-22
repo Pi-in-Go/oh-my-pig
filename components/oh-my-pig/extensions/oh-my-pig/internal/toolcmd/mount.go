@@ -922,6 +922,7 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 			Parameters:     json.RawMessage(info.Parameters),
 			BuiltIn:        isBuiltin,
 			LoadMode:       lm,
+			MCP:            !isBuiltin && (isMCPTool(info.Name, info.Source) || isMCPTool("", info.SourceInfo.Source)),
 		}
 	}
 
@@ -1722,9 +1723,11 @@ func appendLine(output, text string) string {
 // resolving both mounted catalog commands and registered special commands,
 // and capturing the last executed dispatch metadata for the caller to record.
 type sessionCliHost struct {
-	rt            *cmdRuntime
-	sess          *sessionState
-	sdkCtx        sdk.Context
+	rt     *cmdRuntime
+	sess   *sessionState
+	sdkCtx sdk.Context
+	// shellCwd is the directory of the shell that ran the command; empty when unknown.
+	shellCwd      string
 	lastHasIntent bool
 	lastDispatch  *DispatchRecord
 }
@@ -1761,6 +1764,18 @@ func (h *sessionCliHost) Call(ctx context.Context, name string, args map[string]
 	tool := h.lookup(name)
 	if tool == nil {
 		return ToolCliResult{}, errors.New("command is no longer available")
+	}
+	// After `cd`, a relative path argument would resolve against the session
+	// directory, not the shell's: forward the shell cwd where the tool asks for
+	// it, refuse otherwise (exec/tool-command-host.ts applyShellCwd).
+	if h.shellCwd != "" {
+		sessionCwd := h.sdkCtx.Cwd()
+		if what, refused := applyShellCwd(args, tool.Parameters, tool.MCP, h.shellCwd, sessionCwd); refused {
+			return ToolCliResult{
+				Stderr:   fmt.Sprintf("%s: `%s` would resolve against the session directory `%s`, not the shell's `%s`; pass an absolute path or cd back first\n", name, what, sessionCwd, h.shellCwd),
+				ExitCode: 2,
+			}, nil
+		}
 	}
 	execRes, err := h.rt.executeMountedTool(ctx, h.sdkCtx, tool.Name, args)
 	if err != nil {
@@ -1811,9 +1826,10 @@ func (r *cmdRuntime) runAndRecordCli(
 	rec, idx := sess.reserveDispatch(outerCallID)
 	fb := fallbackDispatch(req)
 	host := &sessionCliHost{
-		rt:     r,
-		sess:   sess,
-		sdkCtx: sdkCtx,
+		rt:       r,
+		sess:     sess,
+		sdkCtx:   sdkCtx,
+		shellCwd: req.Cwd,
 	}
 	res, err := RunToolCli(runCtx, req, host)
 	if err != nil {

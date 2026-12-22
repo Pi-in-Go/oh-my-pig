@@ -154,7 +154,7 @@ func (j *managedJob) ensureCancelledErrorText() {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.status == JobStatusCancelled && j.errorText == "" && j.resultText == "" {
-		j.errorText = "[Command cancelled]\n"
+		j.errorText = "[" + cancelledNoticeBody + "]\n"
 	}
 }
 
@@ -614,6 +614,17 @@ func (m *JobManager) promoteToBackground(jobID string) {
 		}
 		m.scheduleEviction(jobID, delay)
 	}
+}
+
+// isForeground reports whether the call that started jobID still waits on it.
+func (m *JobManager) isForeground(jobID string) bool {
+	job := m.jobByID(jobID)
+	if job == nil {
+		return false
+	}
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	return job.foreground
 }
 
 // releaseForegroundJob removes a foreground job that settled inline before

@@ -132,11 +132,20 @@ func (rt *Runtime) ExecuteWait(ctx sdk.Context) (sdk.ToolResult, error) {
 	settledAtEntry := map[string]bool{}
 	var running []jobs.Job
 	var undelivered []jobs.Job
+	// Settled `wake: "all"` members their wave still holds: not news yet, and
+	// watched with the running jobs so their release cannot push them while
+	// this wait reports them (tools/wait.ts waitedJobs).
+	var held []jobs.Job
+	heldAtEntry := map[string]bool{}
 
 	for _, j := range all {
 		st := j.Status()
 		if st == "running" {
 			running = append(running, j)
+		} else if jobs.WaveHolds(sessKey, j) {
+			settledAtEntry[j.ID()] = true
+			heldAtEntry[j.ID()] = true
+			held = append(held, j)
 		} else {
 			settledAtEntry[j.ID()] = true
 			if (st == "completed" || st == "failed") && !jobs.IsConsumed(sessKey, j.ID()) {
@@ -166,11 +175,14 @@ func (rt *Runtime) ExecuteWait(ctx sdk.Context) (sdk.ToolResult, error) {
 			}
 		}
 		if len(claimed) > 0 {
-			combined := append(claimed, running...)
-			return rt.buildWaitResult(waitCtx, sessKey, combined, settledAtEntry, callStartedAt, claimedSet), nil
+			// Every member of a waited wave, held ones too: a wave that closes
+			// during these reads is reported whole.
+			combined := append(append(claimed, running...), held...)
+			return rt.buildWaitResult(waitCtx, sessKey, reportableJobs(sessKey, combined), settledAtEntry, callStartedAt, claimedSet, heldAtEntry), nil
 		}
 	}
-	if len(running) == 0 {
+	waited := append(append([]jobs.Job(nil), running...), held...)
+	if len(waited) == 0 {
 		return sdk.ToolResult{
 			Content: "Nothing to wait for: no background job or service you started is running, and no agent you messaged this run owes a reply. Other agents' results and messages arrive on their own.",
 			Details: CoordinationDetails{Op: "wait", Jobs: []JobSnapshot{}},
@@ -183,8 +195,8 @@ func (rt *Runtime) ExecuteWait(ctx sdk.Context) (sdk.ToolResult, error) {
 	// internal/jobs dispatches the listener's normal retry-backed delivery for
 	// any watched job that settled unclaimed and unconsumed (e.g. abort/steer
 	// during the settle window, matching omp `tools/wait.ts:466,637`).
-	watchedIDs := make([]string, len(running))
-	for i, j := range running {
+	watchedIDs := make([]string, len(waited))
+	for i, j := range waited {
 		watchedIDs[i] = j.ID()
 	}
 	unwatch := jobs.Watch(waitCtx, sessKey, watchedIDs)
@@ -213,7 +225,7 @@ func (rt *Runtime) ExecuteWait(ctx sdk.Context) (sdk.ToolResult, error) {
 		windowMs = int(idleDur.Milliseconds())
 	} else if idleMode == "none" {
 		windowMs = 0
-	} else if prevStreak != nil || (endTurn && len(running) > 0) {
+	} else if prevStreak != nil || (endTurn && len(waited) > 0) {
 		windowMs = topMs
 	}
 	// Emit initial progress snapshot.
@@ -256,18 +268,47 @@ func (rt *Runtime) ExecuteWait(ctx sdk.Context) (sdk.ToolResult, error) {
 	progTicker := time.NewTicker(waitProgressStepMs * time.Millisecond)
 	defer progTicker.Stop()
 
+	// A member its wave holds is not news yet: the wait wakes once something is
+	// reportable (a job outside a wave settles, or a wave releases a member).
+	hasNews := func() bool {
+		for _, j := range waited {
+			if j.Status() != "running" && !heldAtEntry[j.ID()] && !jobs.WaveHolds(sessKey, j) {
+				return true
+			}
+			if heldAtEntry[j.ID()] && !jobs.WaveHolds(sessKey, j) {
+				return true
+			}
+		}
+		return false
+	}
+
 	doneCh := ctx.Done()
 	wake := ""
 	for wake == "" {
+		changeCh := jobs.ChangeSignal()
+		if hasNews() {
+			wake = "job"
+			break
+		}
+		var holdC <-chan time.Time
+		var holdTimer *time.Timer
+		if until, ok := jobs.NextWaveRelease(sessKey, watchedIDs); ok {
+			holdTimer = time.NewTimer(max(time.Until(until), time.Millisecond))
+			holdC = holdTimer.C
+		}
 		select {
 		case <-jobSettledCh:
-			wake = "job"
+		case <-changeCh:
+		case <-holdC:
 		case <-windowC:
 			wake = "timeout"
 		case <-doneCh:
 			wake = "abort"
 		case <-progTicker.C:
 			emitProgress()
+		}
+		if holdTimer != nil {
+			holdTimer.Stop()
 		}
 	}
 
@@ -309,7 +350,7 @@ func (rt *Runtime) ExecuteWait(ctx sdk.Context) (sdk.ToolResult, error) {
 		}, nil
 	}
 
-	res := rt.buildWaitResult(waitCtx, sessKey, running, settledAtEntry, callStartedAt, nil)
+	res := rt.buildWaitResult(waitCtx, sessKey, reportableJobs(sessKey, waited), settledAtEntry, callStartedAt, nil, heldAtEntry)
 	if wake == "timeout" {
 		waitedMs := int64(windowMs)
 		if prevStreak != nil {
@@ -341,6 +382,20 @@ func (rt *Runtime) ExecuteWait(ctx sdk.Context) (sdk.ToolResult, error) {
 		}
 	}
 	return res, nil
+}
+
+// reportableJobs drops the settled `wake: "all"` members their wave still
+// holds: their results go out with the rest of their wave (job-control.ts
+// buildJobResult holdOpenWaves).
+func reportableJobs(sessionID string, list []jobs.Job) []jobs.Job {
+	out := make([]jobs.Job, 0, len(list))
+	for _, j := range list {
+		if j.Status() != "running" && jobs.WaveHolds(sessionID, j) {
+			continue
+		}
+		out = append(out, j)
+	}
+	return out
 }
 
 func anyStillRunning(list []jobs.Job) bool {
@@ -447,7 +502,7 @@ func (rt *Runtime) snapshotJobListWithClaims(sessionID string, list []jobs.Job, 
 // BEFORE snapshotting/reporting so the delivery listener and wait never both hand
 // over the same job; every claimed job is marked consumed before returning.
 // upstream: packages/coding-agent/src/async/job-control.ts:371
-func (rt *Runtime) buildWaitResult(waitCtx context.Context, sessionID string, list []jobs.Job, settledAtEntry map[string]bool, callStartedAt time.Time, preClaimed map[string]bool) sdk.ToolResult {
+func (rt *Runtime) buildWaitResult(waitCtx context.Context, sessionID string, list []jobs.Job, settledAtEntry map[string]bool, callStartedAt time.Time, preClaimed map[string]bool, heldAtEntry map[string]bool) sdk.ToolResult {
 	claimed := map[string]bool{}
 	for id, ok := range preClaimed {
 		if ok {
@@ -518,6 +573,8 @@ func (rt *Runtime) buildWaitResult(waitCtx context.Context, sessionID string, li
 			if j.Status != "cancelled" {
 				if alreadyConsumed[j.ID] {
 					lines = append(lines, "Delivery: already delivered or recovered.")
+				} else if heldAtEntry[j.ID] {
+					lines = append(lines, "Delivery: delivered by this wait with the rest of its wave.")
 				} else if !settledAtEntry[j.ID] {
 					lines = append(lines, "Delivery: delivered by this wait — it finished while you were waiting.")
 				} else {

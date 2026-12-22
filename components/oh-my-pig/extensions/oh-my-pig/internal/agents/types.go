@@ -27,10 +27,13 @@ const (
 // AgentDefinition is a bundled or discovered subagent definition.
 // upstream: packages/coding-agent/src/task/types.ts (AgentDefinition)
 type AgentDefinition struct {
-	Name           string      `json:"name"`
-	Description    string      `json:"description"`
-	SystemPrompt   string      `json:"systemPrompt"`
-	Tools          []string    `json:"tools,omitempty"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	SystemPrompt string   `json:"systemPrompt"`
+	Tools        []string `json:"tools,omitempty"`
+	// Mcp is the frontmatter `mcp:` declaration: the MCP servers the agent's
+	// sessions see. The zero value is every server the parent has.
+	Mcp            McpScope    `json:"mcp,omitzero"`
 	Spawns         *SpawnsSpec `json:"spawns,omitempty"`
 	Model          []string    `json:"model,omitempty"`
 	ThinkingLevel  string      `json:"thinkingLevel,omitempty"`
@@ -88,6 +91,8 @@ type TaskItem struct {
 	Model          any      `json:"model,omitempty"`
 	HasModel       bool     `json:"-"`
 	InheritContext bool     `json:"inheritContext,omitempty"`
+	// Wake is "each", "all" or "" (the call's default); see TaskParams.Wake.
+	Wake string `json:"wake,omitempty"`
 }
 
 // TaskParams is the decoded input to the `task` tool (batch or flat).
@@ -114,7 +119,11 @@ type TaskParams struct {
 	Model          any        `json:"model,omitempty"`
 	HasModel       bool       `json:"-"`
 	InheritContext bool       `json:"inheritContext,omitempty"`
-	HasSchema      bool       `json:"-"` // stale `schema` field rejected by validateShapeParams
+	// Wake is the delivery policy of the call's background results: "each"
+	// (default) delivers each as it lands; "all" holds each briefly for its
+	// siblings and delivers them as one follow-up (jobs.WaveMember).
+	Wake      string `json:"wake,omitempty"`
+	HasSchema bool   `json:"-"` // stale `schema` field rejected by validateShapeParams
 }
 
 // UsageCost mirrors pi-ai Usage.cost.
