@@ -4,6 +4,8 @@ package legacykeys
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
@@ -18,22 +20,47 @@ var legacyKeyBytes = map[string]string{
 	"home": "\x1b[H", "end": "\x1b[F", "pageUp": "\x1b[5~", "pageDown": "\x1b[6~",
 }
 
-// Data turns one key event in Kitty CSI-u or modifyOtherKeys form
-// into the bytes the same key sends without those protocols, so a component
-// that compares raw bytes ("\x1b" for Escape) sees the key a terminal with the
+// kittyForm reports whether data is one key in a form only the Kitty keyboard
+// protocol or xterm's modifyOtherKeys produce: CSI ... u, a CSI key with an
+// event type or alternate key (a ':' among its parameters), or CSI 27 ; m ; c ~.
+// Legacy sequences, text and pastes are not.
+func kittyForm(data string) bool {
+	body, ok := strings.CutPrefix(data, "\x1b[")
+	if !ok || len(body) < 2 || strings.ContainsAny(body, "\x1b\x07") {
+		return false
+	}
+	final := body[len(body)-1]
+	params := body[:len(body)-1]
+	for i := 0; i < len(params); i++ {
+		if c := params[i]; (c < '0' || c > '9') && c != ';' && c != ':' {
+			return false
+		}
+	}
+	switch {
+	case final == 'u':
+		return true
+	case final == '~' && strings.HasPrefix(params, "27;"):
+		return true
+	case strings.Contains(params, ":"):
+		return (final >= 'A' && final <= 'Z') || final == '~'
+	}
+	return false
+}
+
+// Data turns one key event in Kitty CSI-u or modifyOtherKeys form into the
+// bytes the same key sends without those protocols, so a component that
+// compares raw bytes ("\x1b" for Escape) sees the key a terminal with the
 // Kitty protocol on reports as "\x1b[27u". Key releases are dropped (ok
-// false). Anything else, legacy input included, passes through unchanged.
+// false). Everything else passes through unchanged: legacy sequences, typed
+// text, pastes, and chords that have no legacy bytes (ctrl+enter, ctrl+up).
 func Data(data string) (out string, ok bool) {
-	if !strings.HasPrefix(data, "\x1b[") {
+	if !kittyForm(data) {
 		return data, true
 	}
 	if tui.IsKeyRelease(data) {
 		return "", false
 	}
-	id, parsed := tui.ParseKey(data)
-	if !parsed {
-		return data, true
-	}
+	id, _ := tui.ParseKey(data)
 	key := string(id)
 	if legacy, has := legacyKeyBytes[key]; has {
 		return legacy, true
@@ -41,13 +68,31 @@ func Data(data string) (out string, ok bool) {
 	if rest, isCtrl := strings.CutPrefix(key, "ctrl+"); isCtrl && len(rest) == 1 && rest[0] >= 'a' && rest[0] <= 'z' {
 		return string(rune(rest[0] - 'a' + 1)), true
 	}
-	if rest, isShift := strings.CutPrefix(key, "shift+"); isShift && len(rest) == 1 && rest[0] >= 'a' && rest[0] <= 'z' {
-		return strings.ToUpper(rest), true
+	if rest, isAlt := strings.CutPrefix(key, "alt+"); isAlt && len(rest) == 1 && rest[0] > ' ' && rest[0] < 0x7f {
+		return "\x1b" + rest, true
 	}
+	// A character key, Latin or not; pi-tui names only some of them.
 	if ch, printable := tui.DecodePrintableKey(data); printable {
+		// A shifted key reported without its shifted form is the base
+		// character: the legacy bytes are its upper case.
+		if r, size := utf8.DecodeRuneInString(ch); size == len(ch) && unicode.IsLower(r) && shiftOnly(data) {
+			return string(unicode.ToUpper(r)), true
+		}
 		return ch, true
 	}
 	return data, true
+}
+
+// shiftOnly reports whether a CSI-u key carries the shift modifier alone
+// (its modifier field is 2).
+func shiftOnly(data string) bool {
+	body := strings.TrimSuffix(strings.TrimPrefix(data, "\x1b["), "u")
+	fields := strings.Split(body, ";")
+	if len(fields) < 2 {
+		return false
+	}
+	mod, _, _ := strings.Cut(fields[1], ":")
+	return mod == "2"
 }
 
 // legacyKeyComponent hands its component Data's bytes.
