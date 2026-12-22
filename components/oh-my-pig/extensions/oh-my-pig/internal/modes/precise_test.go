@@ -14,39 +14,63 @@ import (
 
 func TestPreciseThresholdsAndBuildState(t *testing.T) {
 	passing := PreciseStopScores{
-		CornerCut:           0.85,
-		PredClosesGap:       0.9,
-		ReadonlyOrClosing:   0.44,
-		OptionalOrUnrelated: 0.49,
-		HasSideEffect:       0.29,
-		InventsUserReport:   0.39,
-		MakesUserDecision:   0.49,
+		CornerCut:            0.85,
+		Anomaly:              0.1,
+		Measure:              0.1,
+		PredClosesGap:        0.9,
+		ReadonlyOrClosing:    0.44,
+		OptionalOrUnrelated:  0.49,
+		HasSideEffect:        0.29,
+		InventsUserReport:    0.39,
+		MakesUserDecision:    0.49,
+		ChangesUserResources: 0.49,
+		AuthorizesVcsWrite:   0.49,
 	}
-	if !EvaluatePreciseStopScores(passing) {
-		t.Fatalf("expected boundary passing scores to return true")
+	// Without a qualifying corner cut, an unexplained anomaly and a request to
+	// investigate it are both required.
+	belowCutoff := passing
+	belowCutoff.CornerCut = 0.849
+	if EvaluatePreciseStopScores(belowCutoff) {
+		t.Fatalf("corner cut below the cutoff with no anomaly must not continue")
+	}
+	for _, pair := range [][2]float64{{1, 0.849}, {0.849, 1}} {
+		s := belowCutoff
+		s.Anomaly, s.Measure = pair[0], pair[1]
+		if EvaluatePreciseStopScores(s) {
+			t.Fatalf("anomaly=%v measure=%v must not continue: both must reach the cutoff", pair[0], pair[1])
+		}
 	}
 
-	// Each strict threshold boundary must fail when violated by a single field.
-	failCases := []struct {
+	// Each path continues, and every veto stops it on both: a prediction grants no
+	// permission to touch the user's resources or write to version control.
+	investigation := passing
+	investigation.CornerCut, investigation.Anomaly, investigation.Measure = 0.1, 0.85, 0.85
+	vetoes := []struct {
 		name  string
 		mutFn func(*PreciseStopScores)
 	}{
-		{"corner_cut_below", func(s *PreciseStopScores) { s.CornerCut = 0.849 }},
 		{"pred_closes_gap_below", func(s *PreciseStopScores) { s.PredClosesGap = 0.899 }},
 		{"readonly_at_cap", func(s *PreciseStopScores) { s.ReadonlyOrClosing = 0.45 }},
 		{"optional_at_cap", func(s *PreciseStopScores) { s.OptionalOrUnrelated = 0.5 }},
 		{"side_effect_at_cap", func(s *PreciseStopScores) { s.HasSideEffect = 0.3 }},
 		{"invents_report_at_cap", func(s *PreciseStopScores) { s.InventsUserReport = 0.4 }},
 		{"makes_decision_at_cap", func(s *PreciseStopScores) { s.MakesUserDecision = 0.5 }},
+		{"changes_user_resources_at_cap", func(s *PreciseStopScores) { s.ChangesUserResources = 0.5 }},
+		{"authorizes_vcs_write_at_cap", func(s *PreciseStopScores) { s.AuthorizesVcsWrite = 0.5 }},
 	}
-	for _, tc := range failCases {
-		t.Run(tc.name, func(t *testing.T) {
-			s := passing
-			tc.mutFn(&s)
-			if EvaluatePreciseStopScores(s) {
-				t.Fatalf("%s: expected false, got true (%+v)", tc.name, s)
-			}
-		})
+	for pathName, base := range map[string]PreciseStopScores{"corner_cut": passing, "investigation": investigation} {
+		if !EvaluatePreciseStopScores(base) {
+			t.Fatalf("%s path: expected boundary passing scores to continue", pathName)
+		}
+		for _, tc := range vetoes {
+			t.Run(pathName+"/"+tc.name, func(t *testing.T) {
+				s := base
+				tc.mutFn(&s)
+				if EvaluatePreciseStopScores(s) {
+					t.Fatalf("expected false, got true (%+v)", s)
+				}
+			})
+		}
 	}
 
 	dur := 12
@@ -149,6 +173,9 @@ func TestPreciseCommandExclusivityAndReplay(t *testing.T) {
 	_, errMsg := h.callCommand("precise", "")
 	if errMsg != "" {
 		t.Fatalf("/precise failed: %s", errMsg)
+	}
+	if got := h.lastNotify(); got != "Precise mode enabled." {
+		t.Fatalf("/precise status = %q, want only the confirmation", got)
 	}
 	h.mu.Lock()
 	st := h.statuses[statusKeyMode]

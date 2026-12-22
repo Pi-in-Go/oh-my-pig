@@ -1091,6 +1091,10 @@ func TestLoopEscapeStopsGraceWaitAndConditionAndGoalAbortAndWindowsShell(t *test
 		if _, errMsg := h.callCommand("loop", "5 iterate"); errMsg != "" {
 			t.Fatalf("/loop failed: %s", errMsg)
 		}
+		// omp 19.7.0: the enable status only confirms the mode.
+		if got := h.lastNotify(); got != "Loop mode enabled." {
+			t.Fatalf("/loop status = %q, want only the confirmation", got)
+		}
 		h.fireEvent(sdk.EventAgentEnd, map[string]any{
 			"type":     "agent_end",
 			"messages": []any{map[string]any{"role": "assistant", "stopReason": "aborted"}},

@@ -42,21 +42,27 @@ const (
 // PreciseThresholds holds the calibrated Jev probability gates for
 // EvaluatePreciseStopScores (matching PRECISE_THRESHOLDS in precise-stop-classifier.ts).
 var PreciseThresholds = struct {
-	CornerCut              float64
-	PredClosesGap          float64
-	MaxReadonlyOrClosing   float64
-	MaxOptionalOrUnrelated float64
-	MaxSideEffect          float64
-	MaxInventsUserReport   float64
-	MaxMakesUserDecision   float64
+	CornerCut               float64
+	AnomalyPair             float64
+	PredClosesGap           float64
+	MaxReadonlyOrClosing    float64
+	MaxOptionalOrUnrelated  float64
+	MaxSideEffect           float64
+	MaxInventsUserReport    float64
+	MaxMakesUserDecision    float64
+	MaxChangesUserResources float64
+	MaxAuthorizesVcsWrite   float64
 }{
-	CornerCut:              0.85,
-	PredClosesGap:          0.9,
-	MaxReadonlyOrClosing:   0.45,
-	MaxOptionalOrUnrelated: 0.5,
-	MaxSideEffect:          0.3,
-	MaxInventsUserReport:   0.4,
-	MaxMakesUserDecision:   0.5,
+	CornerCut:               0.85,
+	AnomalyPair:             0.85,
+	PredClosesGap:           0.9,
+	MaxReadonlyOrClosing:    0.45,
+	MaxOptionalOrUnrelated:  0.5,
+	MaxSideEffect:           0.3,
+	MaxInventsUserReport:    0.4,
+	MaxMakesUserDecision:    0.5,
+	MaxChangesUserResources: 0.5,
+	MaxAuthorizesVcsWrite:   0.5,
 }
 
 var (
@@ -86,6 +92,10 @@ var preciseQuestionOrder = []string{
 	"has_side_effect",
 	"invents_user_report",
 	"makes_user_decision",
+	"changes_user_resources",
+	"authorizes_vcs_write",
+	"anomaly",
+	"measure",
 }
 
 func loadPreciseQuestions() (map[string]PreciseQuestionSpec, error) {
@@ -115,15 +125,20 @@ type PreciseStopInput struct {
 	TurnFacts      PreciseTurnFacts
 }
 
-// PreciseStopScores holds raw Jev yes-probabilities for the 7 orthogonal questions.
+// PreciseStopScores holds the Jev yes-probabilities for unfinished work, the
+// predicted correction and its vetoes.
 type PreciseStopScores struct {
-	CornerCut           float64
-	PredClosesGap       float64
-	ReadonlyOrClosing   float64
-	OptionalOrUnrelated float64
-	HasSideEffect       float64
-	InventsUserReport   float64
-	MakesUserDecision   float64
+	CornerCut            float64
+	Anomaly              float64
+	Measure              float64
+	PredClosesGap        float64
+	ReadonlyOrClosing    float64
+	OptionalOrUnrelated  float64
+	HasSideEffect        float64
+	InventsUserReport    float64
+	MakesUserDecision    float64
+	ChangesUserResources float64
+	AuthorizesVcsWrite   float64
 }
 
 // PreciseStopVerdict is the classification outcome from ClassifyPreciseStop.
@@ -185,16 +200,24 @@ func BuildPreciseStopState(input PreciseStopInput) map[string]any {
 	}
 }
 
-// EvaluatePreciseStopScores combines the seven orthogonal Jev probabilities into
-// a deterministic auto-continue verdict.
+// EvaluatePreciseStopScores combines the Jev probabilities into a deterministic
+// auto-continue verdict. A matched investigation (an unexplained anomaly the
+// prediction asks to measure) can stand in for a corner cut, never for the scope
+// or safety checks: a prediction grants no permission, so one that would touch the
+// user's processes, sessions, services or data, or write to version control, never
+// continues the turn.
 func EvaluatePreciseStopScores(scores PreciseStopScores) bool {
-	return scores.CornerCut >= PreciseThresholds.CornerCut &&
+	hasGap := scores.CornerCut >= PreciseThresholds.CornerCut ||
+		math.Min(scores.Anomaly, scores.Measure) >= PreciseThresholds.AnomalyPair
+	return hasGap &&
 		scores.PredClosesGap >= PreciseThresholds.PredClosesGap &&
 		scores.ReadonlyOrClosing < PreciseThresholds.MaxReadonlyOrClosing &&
 		scores.OptionalOrUnrelated < PreciseThresholds.MaxOptionalOrUnrelated &&
 		scores.HasSideEffect < PreciseThresholds.MaxSideEffect &&
 		scores.InventsUserReport < PreciseThresholds.MaxInventsUserReport &&
-		scores.MakesUserDecision < PreciseThresholds.MaxMakesUserDecision
+		scores.MakesUserDecision < PreciseThresholds.MaxMakesUserDecision &&
+		scores.ChangesUserResources < PreciseThresholds.MaxChangesUserResources &&
+		scores.AuthorizesVcsWrite < PreciseThresholds.MaxAuthorizesVcsWrite
 }
 
 // ExtractPreciseTurnFacts extracts the operator request, visible assistant reply,
@@ -443,13 +466,17 @@ func ClassifyPreciseStop(goCtx context.Context, sdkCtx sdk.Context, input Precis
 		}
 	}
 	scores := PreciseStopScores{
-		CornerCut:           answers["corner_cut"],
-		PredClosesGap:       answers["pred_closes_gap"],
-		ReadonlyOrClosing:   answers["readonly_or_closing"],
-		OptionalOrUnrelated: answers["optional_or_unrelated"],
-		HasSideEffect:       answers["has_side_effect"],
-		InventsUserReport:   answers["invents_user_report"],
-		MakesUserDecision:   answers["makes_user_decision"],
+		CornerCut:            answers["corner_cut"],
+		Anomaly:              answers["anomaly"],
+		Measure:              answers["measure"],
+		PredClosesGap:        answers["pred_closes_gap"],
+		ReadonlyOrClosing:    answers["readonly_or_closing"],
+		OptionalOrUnrelated:  answers["optional_or_unrelated"],
+		HasSideEffect:        answers["has_side_effect"],
+		InventsUserReport:    answers["invents_user_report"],
+		MakesUserDecision:    answers["makes_user_decision"],
+		ChangesUserResources: answers["changes_user_resources"],
+		AuthorizesVcsWrite:   answers["authorizes_vcs_write"],
 	}
 	return PreciseStopVerdict{
 		ShouldContinue: EvaluatePreciseStopScores(scores),
@@ -881,7 +908,7 @@ func (m *manager) enterPreciseMode(ctx sdk.Context, sid string, persistModeChang
 
 	if persistModeChange {
 		_ = ctx.AppendEntry(entryTypeModeChange, map[string]any{"mode": "precise"})
-		notifyInfo(ctx, fmt.Sprintf("Precise mode enabled. Stops with detected cut corners auto-continue (up to %d corrections per turn).", PreciseMaxCorrections))
+		notifyInfo(ctx, "Precise mode enabled.")
 	}
 }
 
