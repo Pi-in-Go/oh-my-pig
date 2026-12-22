@@ -280,6 +280,12 @@ func ParseAgent(filePath, content string, source AgentSource) (AgentDefinition, 
 		def.Tools = NormalizeToolNames(parseStringListOrCSV(rawTools))
 	}
 
+	if rawMcp, ok := fm["mcp"]; ok {
+		// upstream: discovery/helpers.ts parseAgentMcp. A present but empty
+		// or malformed `mcp:` grants no server.
+		def.Mcp = ParseAgentMcp(rawMcp, true)
+	}
+
 	if rawSpawns, ok := fm["spawns"]; ok && rawSpawns != nil {
 		def.Spawns = parseSpawnsField(rawSpawns)
 	}

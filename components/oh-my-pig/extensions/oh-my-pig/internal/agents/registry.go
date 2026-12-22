@@ -168,6 +168,9 @@ type ChildSessionMeta struct {
 	// `toolNames` passed to `createAgentSession` (`task/executor.ts:4800-4830`,
 	// `tools/index.ts:863-869`). Nil when the child uses omp's default toolset.
 	ExplicitTools []string
+	// Mcp is the MCP server scope the child session runs under; its own
+	// children never get a wider one.
+	Mcp McpScope
 }
 
 // Registry is the process-wide registry of live, idle, and parked agents plus

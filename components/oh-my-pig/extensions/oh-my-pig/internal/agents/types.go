@@ -31,6 +31,9 @@ type AgentDefinition struct {
 	Description    string      `json:"description"`
 	SystemPrompt   string      `json:"systemPrompt"`
 	Tools          []string    `json:"tools,omitempty"`
+	// Mcp is the frontmatter `mcp:` declaration: the MCP servers the agent's
+	// sessions see. The zero value is every server the parent has.
+	Mcp McpScope `json:"mcp,omitzero"`
 	Spawns         *SpawnsSpec `json:"spawns,omitempty"`
 	Model          []string    `json:"model,omitempty"`
 	ThinkingLevel  string      `json:"thinkingLevel,omitempty"`

@@ -1073,6 +1073,8 @@ func RunSubagent(ctx context.Context, reg *Registry, req RunRequest) SingleResul
 	// (`task/executor.ts:4832-4835`: `toolNames === undefined || toolNames.includes("write")`).
 	childDepth := req.TaskDepth + 1
 	toolsList, excludeList := ResolveChildToolNames(req.Agent, childDepth, req.MaxDepth, structured)
+	mcpScope, knownMcpServers := childMcpScope(req, reg)
+	excludeList = append(excludeList, mcpScope.ExcludePatterns(knownMcpServers)...)
 	effectiveIRC := req.IRCEnabled && (toolsList == nil || slices.Contains(toolsList, "write"))
 	reqForPrompt := req
 	reqForPrompt.IRCEnabled = effectiveIRC
@@ -1262,7 +1264,9 @@ func RunSubagent(ctx context.Context, reg *Registry, req RunRequest) SingleResul
 	// handlers reliably observe IsSubagent(ctx), ParentSession(ctx), recursion
 	// depth, spawn policy, and the parent's local:// root.
 	if reg != nil && session.SessionID != "" {
-		reg.RegisterChildSession(session.SessionID, buildChildSessionMeta(req, childDepth, parentID, toolsList))
+		childMeta := buildChildSessionMeta(req, childDepth, parentID, toolsList)
+		childMeta.Mcp = mcpScope
+		reg.RegisterChildSession(session.SessionID, childMeta)
 	}
 	// `session_start` before the first Prompt (sdk/child_session.go:560).
 	if err := session.BindExtensions(); err != nil {
@@ -2940,6 +2944,8 @@ func makeReviveHandler(reg *Registry, ref *AgentRef, req RunRequest, structured 
 
 		childDepth := req.TaskDepth + 1
 		toolsList, excludeList := ResolveChildToolNames(req.Agent, childDepth, req.MaxDepth, structured)
+		mcpScope, knownMcpServers := childMcpScope(req, reg)
+		excludeList = append(excludeList, mcpScope.ExcludePatterns(knownMcpServers)...)
 		effectiveIRC := req.IRCEnabled && (toolsList == nil || slices.Contains(toolsList, "write"))
 		reqForPrompt := req
 		reqForPrompt.IRCEnabled = effectiveIRC
@@ -3030,7 +3036,9 @@ func makeReviveHandler(reg *Registry, ref *AgentRef, req RunRequest, structured 
 			parentID = MainAgentID
 		}
 		if reg != nil && session.SessionID != "" {
-			reg.RegisterChildSession(session.SessionID, buildChildSessionMeta(req, childDepth, parentID, toolsList))
+			childMeta := buildChildSessionMeta(req, childDepth, parentID, toolsList)
+		childMeta.Mcp = mcpScope
+		reg.RegisterChildSession(session.SessionID, childMeta)
 		}
 		if err := session.BindExtensions(); err != nil {
 			session.Dispose()
