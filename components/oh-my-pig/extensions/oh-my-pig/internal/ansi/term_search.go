@@ -743,6 +743,9 @@ func termFindResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 	if coverage == "partial" || coverage == "unavailable" {
 		meta = append(meta, p.fg("warning", coverage))
 	}
+	for _, w := range findRequestWarnings(asMap(details["stats"])) {
+		meta = append(meta, p.fg("warning", w))
+	}
 
 	hOpts := statusLineOpts{
 		title:       "Find",
@@ -1192,4 +1195,23 @@ func termAstEditResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolR
 		width:       width,
 	})
 	return termLinesNode(rows, width), nil
+}
+
+// findRequestWarnings names the judge requests of a find that failed or ran
+// out of time (`stats.failed`, and `stats.expired` from omp v19.8.8), as the
+// card's head shows them.
+// upstream: packages/coding-agent/src/ui/tools/find.tsx
+func findRequestWarnings(stats map[string]any) []string {
+	if stats == nil {
+		return nil
+	}
+	requests, _ := intField(stats, "requests")
+	var out []string
+	if failed, _ := intField(stats, "failed"); failed > 0 {
+		out = append(out, fmt.Sprintf("%d/%d requests failed", failed, requests))
+	}
+	if expired, _ := intField(stats, "expired"); expired > 0 {
+		out = append(out, fmt.Sprintf("%d/%d requests ran out of time", expired, requests))
+	}
+	return out
 }
