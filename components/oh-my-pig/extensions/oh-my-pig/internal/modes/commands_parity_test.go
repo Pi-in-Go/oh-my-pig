@@ -78,9 +78,30 @@ func TestCommandsParity_SamplingAndScheduleAndMarketplace(t *testing.T) {
 	if !strings.Contains(h.lastNotify(), "demo-plugin (enabled)") {
 		t.Fatalf("/plugins list = %q", h.lastNotify())
 	}
-	_, _ = h.callCommand("reload-plugins", "")
-	if !strings.Contains(h.lastNotify(), "Reloaded plugin skills") {
-		t.Fatalf("/reload-plugins = %q", h.lastNotify())
+	// omp 19.8.x: /reload (alias /refresh) replaces /reload-plugins; the old name
+	// still works.
+	for _, name := range []string{"reload", "refresh", "reload-plugins"} {
+		before := len(h.callsTo("refreshTools"))
+		_, _ = h.callCommand(name, "")
+		got := h.lastNotify()
+		if !strings.Contains(got, "Reloaded skills, slash commands and tools.") || strings.Contains(got, "has no effect here") {
+			t.Fatalf("/%s = %q", name, got)
+		}
+		if len(h.callsTo("refreshTools")) != before+1 {
+			t.Fatalf("/%s did not refresh the host's tools", name)
+		}
+	}
+	// `keep` and `tree` need host support this build lacks: accepted, and the
+	// reply says they did nothing instead of claiming a held cache or reloaded
+	// subagents.
+	_, _ = h.callCommand("reload", "tree keep")
+	if got := h.lastNotify(); !strings.Contains(got, "`keep` has no effect here") || !strings.Contains(got, "`tree` has no effect here") {
+		t.Fatalf("/reload tree keep = %q", got)
+	}
+	before := len(h.callsTo("refreshTools"))
+	_, _ = h.callCommand("reload", "everything")
+	if got := h.lastNotify(); got != "Usage: /reload [tree] [keep]" || len(h.callsTo("refreshTools")) != before {
+		t.Fatalf("/reload everything = %q", got)
 	}
 
 	// /extensions, /setup, /security, /local, /trace

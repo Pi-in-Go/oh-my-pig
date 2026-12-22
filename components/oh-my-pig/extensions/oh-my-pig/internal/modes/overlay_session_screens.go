@@ -790,6 +790,35 @@ type agentHubOverlay struct {
 	selected int
 	maxRows  int
 	heightFn func() int
+	// `/` search over the roster: searching is true while the query is edited.
+	searching bool
+	query     string
+}
+
+// agents returns the roster rows the search query keeps. A row matches when its
+// id and display name do, or when the task summary shown for it does.
+// upstream: packages/coding-agent/src/ui/overlays/pickers/agent-hub.tsx (v19.8.8)
+func (o *agentHubOverlay) agents() []surface.AgentHubItem {
+	terms := strings.Fields(strings.ToLower(o.query))
+	if len(terms) == 0 {
+		return o.snap.Agents
+	}
+	matches := func(text string) bool {
+		text = strings.ToLower(text)
+		for _, term := range terms {
+			if !strings.Contains(text, term) {
+				return false
+			}
+		}
+		return true
+	}
+	var out []surface.AgentHubItem
+	for _, ag := range o.snap.Agents {
+		if matches(ag.ID+" "+ag.DisplayName) || (ag.Task != "" && matches(ag.Task)) {
+			out = append(out, ag)
+		}
+	}
+	return out
 }
 
 func newAgentHubOverlay(theme sdk.UITheme, snap surface.AgentHubSnapshot) *agentHubOverlay {
@@ -810,6 +839,7 @@ func (o *agentHubOverlay) Render(width int) []string {
 		return []string{"Agent Hub"}
 	}
 	bodyH := max(1, resolveOverlayRows(o.heightFn, o.maxRows)-4)
+	agents := o.agents()
 	if o.tab == 0 {
 		// Agents tab: omp's two-pane split (Roster on left, Inspector on right).
 		leftW := (width * 60) / 100
@@ -823,13 +853,19 @@ func (o *agentHubOverlay) Render(width int) []string {
 		var leftRows []string
 		leftRows = append(leftRows, ansi.Bold(o.theme, "Roster")+" ·  "+ansi.Fg(o.theme, "accent", "Flat")+" / "+ansi.Fg(o.theme, "dim", "By parent"))
 		leftRows = append(leftRows, ansi.Fg(o.theme, "dim", fmt.Sprintf("Usage — · %d/%d measured", len(o.snap.Agents), len(o.snap.Agents))))
-		leftRows = append(leftRows, "")
-		if len(o.snap.Agents) == 0 {
+		if o.searching || o.query != "" {
+			leftRows = append(leftRows, overlayQueryRow(o.theme, "/"+o.query, "", leftInner))
+		} else {
+			leftRows = append(leftRows, "")
+		}
+		if len(o.snap.Agents) > 0 && len(agents) == 0 {
+			leftRows = append(leftRows, ansi.Fg(o.theme, "dim", "○ No agents match the search"))
+		} else if len(o.snap.Agents) == 0 {
 			leftRows = append(leftRows, ansi.Fg(o.theme, "dim", "○ No agents in this session"))
 			leftRows = append(leftRows, truncateVisibleEllipsis(ansi.Fg(o.theme, "dim", "Finished, parked, and killed subagents remain with the session that created them."), leftInner))
 			leftRows = append(leftRows, truncateVisibleEllipsis(ansi.Fg(o.theme, "dim", "Resume that session with --continue, or spawn a task here."), leftInner))
 		} else {
-			for i, ag := range o.snap.Agents {
+			for i, ag := range agents {
 				ptr := "  "
 				if i == o.selected {
 					ptr = ansi.Fg(o.theme, "accent", "❯ ")
@@ -846,10 +882,10 @@ func (o *agentHubOverlay) Render(width int) []string {
 		}
 
 		var rightRows []string
-		if len(o.snap.Agents) == 0 || o.selected >= len(o.snap.Agents) {
+		if len(agents) == 0 || o.selected >= len(agents) {
 			rightRows = append(rightRows, ansi.Fg(o.theme, "dim", "Select an agent to inspect"))
 		} else {
-			ag := o.snap.Agents[o.selected]
+			ag := agents[o.selected]
 			name := ag.DisplayName
 			if name == "" {
 				name = ag.ID
@@ -909,9 +945,47 @@ func (o *agentHubOverlay) Render(width int) []string {
 }
 
 func (o *agentHubOverlay) HandleInput(data string) (sdk.RemoteComponentResult, error) {
+	if o.searching {
+		switch data {
+		case "\x03":
+			return sdk.RemoteComponentResult{Done: true}, nil
+		case "\x1b":
+			// Escape leaves the search and shows the whole roster again.
+			o.searching = false
+			o.query = ""
+			o.selected = 0
+		case "\r", "\n":
+			o.searching = false
+		case "\x1b[B":
+			if n := len(o.agents()); n > 0 {
+				o.selected = min(n-1, o.selected+1)
+			}
+		case "\x1b[A":
+			o.selected = max(0, o.selected-1)
+		default:
+			if next, ok := handleTextEditKey(o.query, data); ok {
+				o.query = next
+				o.selected = 0
+			}
+		}
+		return sdk.RemoteComponentResult{}, nil
+	}
+	agents := o.agents()
 	switch data {
-	case "\x1b", "\x03":
+	case "\x03":
 		return sdk.RemoteComponentResult{Done: true}, nil
+	case "\x1b":
+		if o.query != "" {
+			o.query = ""
+			o.selected = 0
+			break
+		}
+		return sdk.RemoteComponentResult{Done: true}, nil
+	case "/":
+		if o.tab == 0 {
+			o.searching = true
+			o.selected = 0
+		}
 	case "1":
 		o.tab = 0
 		o.selected = 0
@@ -922,16 +996,16 @@ func (o *agentHubOverlay) HandleInput(data string) (sdk.RemoteComponentResult, e
 		o.tab = 1 - o.tab
 		o.selected = 0
 	case "\x1b[B", "j":
-		if len(o.snap.Agents) > 0 {
-			o.selected = min(len(o.snap.Agents)-1, o.selected+1)
+		if len(agents) > 0 {
+			o.selected = min(len(agents)-1, o.selected+1)
 		}
 	case "\x1b[A", "k":
 		o.selected = max(0, o.selected-1)
 	case "\x1b[H", "\x1b[1~", "\x1bOH":
 		o.selected = 0
 	case "\x1b[F", "\x1b[4~", "\x1bOF":
-		if len(o.snap.Agents) > 0 {
-			o.selected = len(o.snap.Agents) - 1
+		if len(agents) > 0 {
+			o.selected = len(agents) - 1
 		}
 	}
 	return sdk.RemoteComponentResult{}, nil

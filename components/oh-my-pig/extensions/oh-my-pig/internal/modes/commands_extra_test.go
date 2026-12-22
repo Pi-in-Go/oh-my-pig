@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -270,5 +271,51 @@ func TestQueueInputSyntaxAndCopyCandidatesAndEscapeChain(t *testing.T) {
 	}
 	if len(queued) != 2 || queued[0] != "follow up one" || queued[1] != "follow up two" {
 		t.Fatalf("queued messages = %#v", queued)
+	}
+}
+
+// Ported from packages/coding-agent/test/slash-commands/add-dir-path.test.ts (v19.8.8).
+func TestShellPathArg(t *testing.T) {
+	if got, want := shellPathArg(`/Users/me/Library/Mobile\ Documents/iCloud\~md\~obsidian/Documents/notes`, false),
+		"/Users/me/Library/Mobile Documents/iCloud~md~obsidian/Documents/notes"; got != want {
+		t.Fatalf("escaped path = %q, want %q", got, want)
+	}
+	if got := shellPathArg(` '/tmp/a\b c' `, false); got != `/tmp/a\b c` {
+		t.Fatalf("single-quoted path = %q", got)
+	}
+	if got := shellPathArg(`"/tmp/x y"`, false); got != "/tmp/x y" {
+		t.Fatalf("double-quoted path = %q", got)
+	}
+	// On Windows the backslash separates, so it stays.
+	if got := shellPathArg(`C:\Users\me\My\ Dir`, true); got != `C:\Users\me\My\ Dir` {
+		t.Fatalf("windows path = %q", got)
+	}
+	if got := shellPathArg(`/tmp/trailing\`, false); got != `/tmp/trailing\` {
+		t.Fatalf("trailing backslash = %q", got)
+	}
+}
+
+func TestAddDirAcceptsEscapedPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("backslash separates on Windows")
+	}
+	cwd := t.TempDir()
+	extra := filepath.Join(t.TempDir(), "My Notes")
+	if err := os.Mkdir(extra, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ext := sdk.New("oh-my-pig")
+	m := newManager()
+	registerWithManager(ext, m)
+	h := startHost(t, ext, hostOptions{SessionID: "sess-dirs-escaped", Cwd: cwd})
+	defer h.stop()
+
+	_, _ = h.callCommand("add-dir", strings.ReplaceAll(extra, " ", `\ `))
+	if got := h.lastNotify(); !strings.Contains(got, "Added ") || !strings.Contains(got, "My Notes") {
+		t.Fatalf("/add-dir with an escaped space = %q", got)
+	}
+	_, _ = h.callCommand("add-dir", `"`+extra+`"`)
+	if got := h.lastNotify(); !strings.Contains(got, "Already in the workspace:") {
+		t.Fatalf("/add-dir with a quoted path = %q", got)
 	}
 }

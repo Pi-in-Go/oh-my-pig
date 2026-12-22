@@ -7,6 +7,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/surface"
 )
 
 func stripANSI(s string) string {
@@ -325,5 +326,53 @@ func TestRewindOverlayOpensAtBottomWithLatestSelected(t *testing.T) {
 	res3, err := ov3.HandleInput("\x1b")
 	if err != nil || !res3.Done || res3.Value != nil {
 		t.Fatalf("Esc returned done=%v val=%v err=%v, want cancelled", res3.Done, res3.Value, err)
+	}
+}
+
+// omp 19.8.x: the Agent Hub `/` filter also searches the task summary on the row.
+func TestAgentHubOverlaySearchMatchesTaskSummary(t *testing.T) {
+	o := newAgentHubOverlay(sdk.UITheme{}, surface.AgentHubSnapshot{
+		Agents: []surface.AgentHubItem{
+			{ID: "Alpha", Task: "Check cache expiry"},
+			{ID: "Beta", DisplayName: "startup", Task: "Review startup time"},
+		},
+	})
+	ids := func() []string {
+		var out []string
+		for _, ag := range o.agents() {
+			out = append(out, ag.ID)
+		}
+		return out
+	}
+	for _, key := range []string{"/", "c", "a", "c", "h", "e", " ", "e", "x", "p"} {
+		if res, err := o.HandleInput(key); err != nil || res.Done {
+			t.Fatalf("HandleInput(%q) = %+v, %v", key, res, err)
+		}
+	}
+	if got := ids(); len(got) != 1 || got[0] != "Alpha" {
+		t.Fatalf("task summary search kept %v, want [Alpha]", got)
+	}
+	if out := strings.Join(o.Render(100), "\n"); !strings.Contains(out, "/cache exp") || strings.Contains(out, "Beta") {
+		t.Fatalf("render does not show the filtered roster:\n%s", out)
+	}
+	// Escape leaves the search first; the overlay stays open with the full roster.
+	if res, _ := o.HandleInput("\x1b"); res.Done {
+		t.Fatalf("Escape in search closed the overlay")
+	}
+	if got := ids(); len(got) != 2 {
+		t.Fatalf("roster after Escape = %v, want both agents", got)
+	}
+	for _, key := range []string{"/", "z", "z"} {
+		_, _ = o.HandleInput(key)
+	}
+	if got := ids(); len(got) != 0 {
+		t.Fatalf("unmatched query kept %v", got)
+	}
+	if out := strings.Join(o.Render(100), "\n"); !strings.Contains(out, "No agents match the search") {
+		t.Fatalf("empty result row missing:\n%s", out)
+	}
+	_, _ = o.HandleInput("\x1b")
+	if res, _ := o.HandleInput("\x1b"); !res.Done {
+		t.Fatalf("Escape outside search must close the overlay")
 	}
 }

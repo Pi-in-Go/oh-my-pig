@@ -250,6 +250,7 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 			{Value: "list ", Label: "list", Description: "List saved presets"},
 			{Value: "save ", Label: "save", Description: "Save the current role models and thinking level"},
 			{Value: "switch ", Label: "switch", Description: "Apply a saved preset"},
+			{Value: "clear", Label: "clear", Description: "Leave the current preset for the configured role models"},
 			{Value: "delete ", Label: "delete", Description: "Delete a saved preset"},
 		}),
 		Handler: m.handleModelPresetCommand,
@@ -437,8 +438,16 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 		Description: "View and manage installed plugins",
 		Handler:     m.handlePluginsCommand,
 	})
+	// omp 19.8.x: `/reload` (alias `/refresh`) replaces `/reload-plugins`. The old
+	// name stays registered so existing habits and scripts keep working.
+	for _, name := range []string{"reload", "refresh"} {
+		e.RegisterCommand(name, sdk.CommandOptions{
+			Description: "Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP)",
+			Handler:     m.handleReloadCommand,
+		})
+	}
 	e.RegisterCommand("reload-plugins", sdk.CommandOptions{
-		Description: "Reload plugin skills, commands, agents, and MCP",
+		Description: "Reload context sources (old name of /reload)",
 		Handler:     m.handleReloadPluginsCommand,
 	})
 	e.RegisterCommand("trace", sdk.CommandOptions{
