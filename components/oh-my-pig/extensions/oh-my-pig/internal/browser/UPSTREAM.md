@@ -207,7 +207,7 @@ The pin above stays `v19.1.1` for everything not listed here. Read at `v19.8.8`,
 |---|---|---|
 | `tools/browser/prelude.js`, `prelude.py` (`__omp_lit`) | `assets/prelude.js`, `assets/prelude.py`, `patterns.go` (`UnwrapPreludeLiterals`), `chromium_capture.go`, `chromium_handles.go`, `tab_call.go`, `internal/ternbrowser/call.go` | Ported. An object or dict whose only key is `__omp_fn`, `__omp_re` or `__omp_lit` is page data that looks like a marker; the prelude wraps it in `__omp_lit` and the Go side sends the inner value to the page as data. Tests: `prelude_literal_test.go` here and in `internal/ternbrowser`. |
 | `tools/browser/prelude.js` (missing member hints, handle printing) | `assets/prelude.js` | Ported, with the difference below. |
-| `tools/browser/prelude.py` (`_arguments` keeps a trailing `None` before keyword options) | `assets/prelude.py`, `chromium_capture.go` (`ariaSnapshotArgs`) | Ported for `ariaSnapshot(None, {...})`. Other helpers taking a leading `null` were not audited. |
+| `tools/browser/prelude.py` (`_arguments` keeps a trailing `None` before keyword options) | `assets/prelude.py`, `chromium_capture.go` (`ariaSnapshotArgs`, `extractArgs`) | Ported; see "Python leading `None`" below. |
 | `tools/browser/attach.ts` (`namesExactly`) | `resolve.go` (`pickNamedPage`), `chromium.go`, `relay_backend.go` | Ported: a page whose id or whole URL equals `target` is taken before any substring match. |
 | `tools/browser/network.ts`, `local-html-charset.ts`, `downloads.ts`, `tab-worker.ts`, `tab-supervisor.ts`, `tab-protocol.ts`, `actions.ts`, `launch.ts`, `page-shot.ts`, `native-windows.ts` | - | Read, not ported: UTF-8 for local HTML that names no charset, relay download disarm, agent cursor appearance, the managed Chrome for Testing download and its updates (the port downloads no browser). No change to which sites, files or tabs a call may reach. |
 
@@ -217,3 +217,13 @@ The pin above stays `v19.1.1` for everything not listed here. Read at `v19.8.8`,
 - **`$` / `$$` hints** drop upstream's "or use page.$ inside tab.run": the port has no `tab.run`.
 - **The prelude re-sync is selective.** Not taken, because the port lacks the feature behind them: the `PRELUDE_ARGUMENTS` placeholder, `pageDialogs`, `form`, `fetchFile`, `act` / `expect`, `chromeDialogs` / `answerChromeDialog`, `allowDownloads`, the `observe` filter summary.
 - **`prompts/tools/browser*.md` stay at `v19.1.1`.** The `v19.8.8` text is a rewrite that describes those same helpers, and a model must not be told of a feature the port lacks.
+
+### Read sent just after a navigating click (port addition)
+
+Chrome answers `Input.dispatchMouseEvent` before the `Page.frameRequestedNavigation` of the navigation that click started arrives; the two travel on different channels. A helper called right after the click finds `mainFrameNavigationRequested` false and evaluates on the document being left. Measured with Chrome for Testing 157 in `TestRealPass4_F1_NavigatingClickLoop2000Iterations`: mouse release answered at +45.5ms, `text` sent at +45.6ms, the event at +46.8ms, the stale answer at +49.1ms. About one click in 1500 on a loaded machine (load average 7 to 16), on the commit before this change as well. omp waits behind the same flag (`tab-worker.ts #awaitRequestedNavigation`) and has the same window.
+
+The event and the answer to the helper's `Runtime.evaluate` both come from the renderer's DevTools session, event first, and the client applies events in wire order. So `evalKitRead`, `evalKitReadObjectID` and the selector probe of `waitForSelectorPresent` compare `mainFrameNavRequests` before sending and after the answer: if the page asked to navigate in between, they wait behind `awaitRequestedNavigation` and run again (twice at most). No command is added, which matters because traffic in the commit window is what wedges Chrome (see "Chrome Page Wedge Bound"). Actions are never repeated. Test: `nav_stale_read_test.go`.
+
+### Python leading `None`
+
+`_arguments` keeps a leading `None` when keyword options follow. Only `ariaSnapshot(selector?, opts?)` and `extract(format?, opts?)` take an optional first argument before options (omp `tab-arguments.ts`: `optionalSelectorArgs`, `extractArgs`); both read `(null, opts)` here (`ariaSnapshotArgs`, `extractArgs`, and `parseOptionalSelectorAndOpts` in `internal/ternbrowser`). Helpers whose only argument is options (`screenshot`, `pdf`, `observe`, ...) read `(null, opts)` as no options, as omp does.

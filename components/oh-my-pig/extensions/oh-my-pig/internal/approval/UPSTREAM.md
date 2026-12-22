@@ -81,7 +81,7 @@ Plan-mode write restrictions are enforced by `internal/gate` inside each tool af
 
 ## Re-checked at omp `v19.8.8` (`70577af357`)
 
-Only the `v19.6.0..v19.8.8` diff of `tools/approval.ts`, `tools/learn.ts`, `tools/bash-approval-policy.ts`, `tools/bash-access.ts`, `tools/bash-interceptor.ts` and `tools/bash-interactive.ts` was read. The tier table above is still the `v19.1.1` one: `approval.ts` changed between `v19.1.1` and `v19.6.0` and that range was not re-ported here.
+First the `v19.6.0..v19.8.8` diff of `tools/approval.ts`, `tools/learn.ts`, `tools/bash-approval-policy.ts`, `tools/bash-access.ts`, `tools/bash-interceptor.ts` and `tools/bash-interactive.ts` was read; the table below is from it. Then the whole `v19.1.1..v19.8.8` range was compared for tiers and policy: see the next section.
 
 | Upstream change | Local | State |
 |---|---|---|
@@ -92,3 +92,25 @@ Only the `v19.6.0..v19.8.8` diff of `tools/approval.ts`, `tools/learn.ts`, `tool
 ### Port additions
 
 - **`VisibleControls`**: text taken from tool arguments is shown in approval prompts, grant labels and the folder block with C0/C1 controls, DEL, U+2028/U+2029, bidirectional controls and invalid UTF-8 written as escapes (`\x1b`, `\r`, `\u202e`). A command could otherwise repaint or reorder the prompt the user approves. omp passes the text through; ours is stricter and stays.
+
+## Tier table compared with omp `v19.8.8` (range `v19.1.1..v19.8.8`)
+
+Read for this: `tools/approval.ts`, `approval-targets.ts`, `approval-cache.ts`, `search-approval-targets.ts`, `extensibility/extensions/wrapper.ts`, `eval/preludes.ts`, `internal-urls/router.ts` and each scheme's `write.tier` / `readTier`, and the `approval` declaration of every tool in the table above.
+
+**Tiers and policy: no row of the table changes.** `resolvePolicy`, the tier of every listed tool, the URL write tiers (`local`/`agent` read; `cfg`/`conflict`/`vault` write; `proc`/`ssh` exec; read-only schemes denied) and `ssh://` read at exec are the same at `v19.8.8`. `approval-targets.ts`, `approval-cache.ts` and `search-approval-targets.ts` changed by refactor only. The line numbers in the table are `v19.1.1` ones.
+
+What omp made stricter in the range, and its state here:
+
+| omp change | State |
+|---|---|
+| A tool with no detail rows of its own shows its arguments in the prompt (`approvalDetails`); before, only `mcp__*` tools did | Ported behind `ArgumentRowsForPlainTools`, **off**. The extension's differential test (`approval_ompdiff_test.go`) holds prompt text recorded from omp `v19.1.1`; 42 of its cases (`github`, `todo`, `ask`) differ once this is on. Turn it on with a corpus recorded from current omp. |
+| `read`, `grep`, `glob`, `ast_grep`, `find`, `web_search` have detail rows (`Path:`, `searchApprovalDetails`, the search query) | **Not ported.** Their prompts name the tool, the reason and the folder block, as before. Same corpus dependency. |
+| A background job's tool command that needs approval is refused (`approvalUnavailable`: "a background job cannot ask once the call that started it has returned") | **Not here**: the mounted tool-command host is `internal/toolcmd` / `internal/shell`. Not checked what the port does in that case. |
+| Named secrets: the prompt shows masked arguments, and a call whose target is masked neither uses nor records a cached grant (`privateApproval`) | **Not ported, not checked** against `internal/secrets`. |
+| `setsid` is a launcher in the bash approval policy, so the command after it is the one judged (`bash-approval-policy.ts`, `v19.4.10`) | **Not here**: `internal/shell/approval_policy.go` (which follows `v19.4.7`) lacks the `"setsid": {}` entry next to `"nohup"`. That is the only change to that file after `v19.4.7`. |
+| `learn` with a blank skill placeholder is a lesson | Ported (above). |
+
+Where omp became looser, ours is kept:
+
+- omp lets an extension answer an approval prompt (`ApprovalBroker`, `ctx.resolveToolApproval`, `extensionAnswerable`) and lets an ACP client approve. Here only the user's dialog answers; headless calls are refused.
+- `out://`: omp deleted the scheme (`v19.6.1`). Here `urlWriteTier` still has its `out` case and `OutPolicy`; once the handler is unregistered the URL falls to the default `write` tier by itself, and `OutPolicy` is dead.
