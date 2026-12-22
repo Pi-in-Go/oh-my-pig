@@ -486,6 +486,30 @@ func nativeEditCall(_ sdk.Context, args map[string]any, rc sdk.ToolRenderContext
 	// Hashline / magic-section `input` string: per-file sections with omp.tool.edit.change.
 	// upstream: tools/edit.ts:271-281, 1263-1324
 	if input := nvStr(args, "input"); input != "" {
+		// A sloppy payload: each file's operation rows as source text. omp
+		// draws a computed diff preview here; the port has none while the
+		// call is pending, so the rows themselves show.
+		if sloppy := sloppyEditSections(input); len(sloppy) > 0 {
+			if len(sloppy) == 1 {
+				var children []kit.Node
+				if body := nvSanitize(sloppy[0].body); body != "" {
+					children = append(children, sc.lines(sc.claim("omp.tool.write.source"), nvRawLines(body)))
+				}
+				return sc.container(sc.claim("omp.tool.edit.call"), children...), nil
+			}
+			var children []kit.Node
+			for i, sec := range sloppy {
+				if !sc.canAdd(3) {
+					break
+				}
+				var secBody []kit.Node
+				if body := nvSanitize(sec.body); body != "" {
+					secBody = append(secBody, sc.lines(sc.indexed("omp.tool.write.source", i), nvRawLines(body)))
+				}
+				children = append(children, nvFileDiffSection(sc, "omp.tool.edit.file", i, sec.path, "", 0, 0, rc.Cwd, secBody...))
+			}
+			return sc.container(sc.claim("omp.tool.edit.call"), children...), nil
+		}
 		sections := nvParseEditSections(input)
 		if len(sections) == 1 {
 			var children []kit.Node
@@ -547,8 +571,10 @@ func nativeEditResult(_ sdk.Context, res sdk.ToolRenderResult, _ sdk.ToolRenderR
 			if rename == filePath {
 				rename = ""
 			}
-			isErr := nvBool(entry, "isError")
 			diffText := nvStr(entry, "diff")
+			// Operations rejected beside applied ones: an error, but the diff landed.
+			rejected := strings.TrimSpace(nvStr(entry, "rejected"))
+			isErr := nvBool(entry, "isError") && (rejected == "" || diffText == "")
 			op := nvStr(entry, "op")
 			var added, removed int
 			if !isErr && diffText != "" {
@@ -571,6 +597,9 @@ func nativeEditResult(_ sdk.Context, res sdk.ToolRenderResult, _ sdk.ToolRenderR
 				}
 				secBody = append(secBody, sc.text(sc.indexed("omp.tool.notice", i), msg))
 			}
+			if rejected != "" && !isErr {
+				secBody = append(secBody, nvErrorNode(sc, sc.indexed("omp.tool.error", i), rejected))
+			}
 			if diag := nvDiagnosticsSection(sc, nvMap(entry, "diagnostics"), false, rc.Cwd, i); diag != nil {
 				secBody = append(secBody, diag)
 			}
@@ -586,7 +615,14 @@ func nativeEditResult(_ sdk.Context, res sdk.ToolRenderResult, _ sdk.ToolRenderR
 			entry = m
 		}
 	}
-	isErr := rc.IsError || nvBool(entry, "isError")
+	// Operations rejected beside applied ones: the result is an error, but
+	// the diff landed, so the card shows the diff and then the rejection.
+	// upstream: packages/coding-agent/src/ui/tools/edit.tsx (fileParts)
+	rejected := strings.TrimSpace(nvStr(entry, "rejected"))
+	if rejected == "" {
+		rejected = strings.TrimSpace(nvStr(details, "rejected"))
+	}
+	isErr := (rc.IsError || nvBool(entry, "isError")) && rejected == ""
 	filePath := nvStr(entry, "sourcePath", "path")
 	if filePath == "" {
 		filePath = nvStr(rc.Args, "file_path", "path")
@@ -617,6 +653,9 @@ func nativeEditResult(_ sdk.Context, res sdk.ToolRenderResult, _ sdk.ToolRenderR
 			msg = fmt.Sprintf("No changes were made to %s.", shown)
 		}
 		children = append(children, sc.text(sc.claim("omp.tool.notice"), msg))
+	}
+	if rejected != "" {
+		children = append(children, nvErrorNode(sc, sc.claim("omp.tool.error"), rejected))
 	}
 	if diag := nvDiagnosticsSection(sc, nvMap(entry, "diagnostics"), false, rc.Cwd, -1); diag != nil {
 		children = append(children, diag)

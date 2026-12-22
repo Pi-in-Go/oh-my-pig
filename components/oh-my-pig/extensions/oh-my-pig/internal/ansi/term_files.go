@@ -691,12 +691,51 @@ var hashlineHeaderPathRe = regexp.MustCompile(`(?m)^\[([^\]#\n]+?)(?:#[0-9A-Fa-f
 var hashlineRemRe = regexp.MustCompile(`(?m)^REM\s*$`)
 var hashlineMvRe = regexp.MustCompile(`(?m)^MV\s+(.+?)\s*$`)
 
+// sloppyEditSection is one file of a sloppy edit payload: the target of an
+// `@@:open path` header and the operation rows under it.
+type sloppyEditSection struct {
+	path string
+	body string
+}
+
+// sloppyEditSections splits a sloppy payload (omp v19.8.8's default edit
+// format) at its `@@:open path` headers. A header counts only at column
+// zero; a source row that equals one is written with a leading backslash.
+// It returns nil for a payload in another format.
+// upstream: crates/edit/src/modes/sloppy (parse.rs)
+func sloppyEditSections(input string) []sloppyEditSection {
+	if !strings.Contains(input, "@@:open") {
+		return nil
+	}
+	var out []sloppyEditSection
+	var body []string
+	flush := func() {
+		if len(out) > 0 {
+			out[len(out)-1].body = strings.Trim(strings.Join(body, "\n"), "\n")
+		}
+		body = nil
+	}
+	for line := range strings.SplitSeq(strings.ReplaceAll(input, "\r\n", "\n"), "\n") {
+		if target, ok := strings.CutPrefix(line, "@@:open "); ok && strings.TrimSpace(target) != "" {
+			flush()
+			out = append(out, sloppyEditSection{path: strings.TrimSpace(target)})
+			continue
+		}
+		if len(out) > 0 {
+			body = append(body, line)
+		}
+	}
+	flush()
+	return out
+}
+
 type editCallSummary struct {
 	explicitPath string // args.file_path / args.path / edits[0].path
 	hashlinePath string // first [path#TAG] header from args.input
 	op           string
 	rename       string
 	fileCount    int
+	sloppy       bool // args.input is a sloppy payload
 }
 
 func (s editCallSummary) callPath() string {
@@ -753,6 +792,22 @@ func resolveEditCallSummary(args map[string]any) editCallSummary {
 			if out.fileCount == 0 {
 				out.fileCount = len(seen)
 			}
+		}
+		// A sloppy payload names its files in `@@:open path` headers. It has
+		// no delete or move, so the REM and MV rows below are its text.
+		if sloppy := sloppyEditSections(input); len(sloppy) > 0 {
+			seen := map[string]struct{}{}
+			for _, sec := range sloppy {
+				seen[sec.path] = struct{}{}
+			}
+			if out.hashlinePath == "" {
+				out.hashlinePath = sloppy[0].path
+			}
+			if out.fileCount == 0 {
+				out.fileCount = len(seen)
+			}
+			out.sloppy = true
+			return out
 		}
 		if out.op == "" && hashlineRemRe.MatchString(input) {
 			out.op = "delete"
@@ -879,7 +934,7 @@ func termEditCall(ctx sdk.Context, args map[string]any, _ sdk.ToolRenderContext,
 	rawPath, op, rename, fileCount := sum.callPath(), sum.op, sum.rename, sum.fileCount
 	hasPayload := strField(args, "old_text", "new_text", "diff") != "" || len(asSlice(args["edits"])) > 0
 	if input := strField(args, "input"); input != "" {
-		if strings.Contains(input, "PUT ") || strings.Contains(input, "CUT ") {
+		if sum.sloppy || strings.Contains(input, "PUT ") || strings.Contains(input, "CUT ") {
 			hasPayload = true
 		}
 	}
@@ -959,12 +1014,21 @@ func termEditResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 	}
 	diag := asMap(details["diagnostics"])
 
+	// Operations rejected beside applied ones: the result is an error, but
+	// the diff landed, so the card shows both.
+	// upstream: packages/coding-agent/src/ui/tools/edit.tsx (fileParts)
+	rejected := strings.TrimSpace(sanitizeDisplayText(strField(details, "rejected")))
+	if len(asSlice(details["perFileResults"])) == 1 && rejected == "" {
+		rejected = strings.TrimSpace(sanitizeDisplayText(strField(asMap(asSlice(details["perFileResults"])[0]), "rejected")))
+	}
+	failed := rc.IsError && rejected == ""
+
 	// Delete and move-only results without a diff render inline (edit.ts:1580-1592).
-	if !rc.IsError && diffText == "" && diag == nil && (op == "delete" || rename != "") {
+	if !rc.IsError && rejected == "" && diffText == "" && diag == nil && (op == "delete" || rename != "") {
 		return p.renderInlineEditRow(op, rawPath, rename, false, width), nil
 	}
 
-	if rc.IsError {
+	if failed {
 		header := p.formatEditHeader(width, op, "", rawPath, rename, "", "", "error", "")
 		errText := strField(details, "displayErrorText", "errorText")
 		if errText == "" {
@@ -989,6 +1053,9 @@ func termEditResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 		statsSuffix = p.formatDiffStatsSuffix(diffText)
 	}
 	header := p.formatEditHeader(width, op, "", rawPath, rename, statsSuffix, "", "", p.styledSym(unicodeSymbols.toolEdit, "accent"))
+	if rejected != "" {
+		header = p.formatEditHeader(width, op, "", rawPath, rename, statsSuffix, "", "error", "")
+	}
 	zero := 0
 	innerW := outputBlockContentWidth(width, &zero, &zero)
 	var body []string
@@ -1007,6 +1074,11 @@ func termEditResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 		}
 		body = append(body, " "+p.fg("dim", msg))
 	}
+	if rejected != "" {
+		for _, l := range sanitizeDisplayLines(rejected) {
+			body = append(body, " "+p.fg("error", l))
+		}
+	}
 	if diag != nil {
 		body = append(body, p.formatDiagnosticsLines(diag, opts.Expanded)...)
 	}
@@ -1014,14 +1086,17 @@ func termEditResult(ctx sdk.Context, res sdk.ToolRenderResult, opts sdk.ToolRend
 	if len(body) > 0 {
 		sections = []blockSection{{lines: body}}
 	}
-	editState := "success"
+	editState, editBorder := "success", "borderMuted"
 	if opts.IsPartial {
 		editState = "partial"
+	}
+	if rejected != "" {
+		editState, editBorder = "error", "error"
 	}
 	rows := p.renderOutputBlock(blockOpts{
 		header:              header,
 		state:               editState,
-		borderColor:         "borderMuted",
+		borderColor:         editBorder,
 		contentPaddingLeft:  &zero,
 		contentPaddingRight: &zero,
 		sections:            sections,
@@ -1036,6 +1111,9 @@ func (p palette) renderMultiFileEdit(perFile []any, pendingFiles int, isErr, exp
 	for _, raw := range perFile {
 		m := asMap(raw)
 		if b, _ := boolField(m, "isError"); b {
+			anyErr = true
+		}
+		if strField(m, "rejected") != "" {
 			anyErr = true
 		}
 		if d := strField(m, "diff", "patch"); d != "" {
@@ -1081,10 +1159,20 @@ func (p palette) renderMultiFileEdit(perFile []any, pendingFiles int, isErr, exp
 			label += p.formatDiffStatsSuffix(diffText)
 		}
 		var lines []string
-		if fe, _ := boolField(m, "isError"); fe {
-			lines = []string{" " + p.fg("error", strField(m, "displayErrorText", "errorText"))}
+		// A file whose operations were partly rejected is an error with a
+		// diff: the diff shows, then what was rejected.
+		rejected := strings.TrimSpace(sanitizeDisplayText(strField(m, "rejected")))
+		if fe, _ := boolField(m, "isError"); fe && (rejected == "" || diffText == "") {
+			for _, l := range sanitizeDisplayLines(strField(m, "displayErrorText", "errorText")) {
+				lines = append(lines, " "+p.fg("error", l))
+			}
 		} else if diffText != "" {
 			lines = p.renderDiffLines(diffText, expanded, innerW)
+		}
+		if rejected != "" {
+			for _, l := range sanitizeDisplayLines(rejected) {
+				lines = append(lines, " "+p.fg("error", l))
+			}
 		}
 		if diag := asMap(m["diagnostics"]); diag != nil {
 			lines = append(lines, p.formatDiagnosticsLines(diag, expanded)...)
