@@ -9,13 +9,13 @@
   <img src="https://img.shields.io/badge/Go-1.26+-00ADD8" alt="Go: 1.26+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="License: MIT"></a>
   <br>
-  <a href="https://github.com/can1357/oh-my-pi"><img src="https://img.shields.io/badge/Upstream-oh--my--pi%20v19.1.1-8A2BE2" alt="Upstream: oh-my-pi v19.1.1"></a>
+  <a href="https://github.com/can1357/oh-my-pi"><img src="https://img.shields.io/badge/Upstream-oh--my--pi%20v19.8.8-8A2BE2" alt="Upstream: oh-my-pi v19.8.8"></a>
   <a href="https://pi-in-go.dev"><img src="https://img.shields.io/badge/PiG-pi--in--go.dev-25c99b" alt="PiG: pi-in-go.dev"></a>
 </p>
 
 ---
 
-`oh-my-pig` is an unofficial Go homage to [omp](https://github.com/can1357/oh-my-pi) (oh-my-pi `v19.1.1`, MIT, by Can Bölük and Stencil Labs) built as a single fused [PiG](https://github.com/MichaelKinsy/PiG) binary: omp's tools, prompt and commands as a Go extension, drawn natively in [Tern](https://stencil.so/tern) with omp's look.
+`oh-my-pig` is an unofficial Go homage to [omp](https://github.com/can1357/oh-my-pi) (oh-my-pi `v19.8.8`, MIT, by Can Bölük and Stencil Labs) built as a single fused [PiG](https://github.com/MichaelKinsy/PiG) binary: omp's tools, prompt and commands as a Go extension, drawn natively in [Tern](https://stencil.so/tern) with omp's look.
 
 Parity with omp is a goal, not a promise. [`piglets/oh-my-pig/PARITY.md`](piglets/oh-my-pig/PARITY.md) lists omp's surface and the state of each item here.
 
@@ -76,7 +76,7 @@ go -C piglets/oh-my-pig/frontend test -count=1 ./...
 python3 -B piglets/oh-my-pig/proof/test_oracle_harness.py
 ```
 
-The harnesses that run a build side by side with omp are described in [`piglets/oh-my-pig/proof/README.md`](piglets/oh-my-pig/proof/README.md). They need an `omp` binary at `v19.1.1`.
+The harnesses that run a build side by side with omp are described in [`piglets/oh-my-pig/proof/README.md`](piglets/oh-my-pig/proof/README.md). They need an `omp` binary at `v19.8.8`.
 
 ## History
 

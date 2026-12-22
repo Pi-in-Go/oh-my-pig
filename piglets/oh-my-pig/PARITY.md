@@ -1,6 +1,6 @@
 # Parity with omp
 
-oh-my-pig began from omp release tag **`v19.1.1`** (commit `31ffee513f27a01bba7d4dfbe12bae239cdc646a`, 2026-11-23, omp 19.1.1) and now tracks **`v19.6.0`** (`f8e5b80af1` / `965c20f9b4`) across all unblocked extension slices (see [v19.6.0 Update](#v1960-update)). `proof/omp_version.sh` remains pinned to `OMP_REFERENCE_VERSION="19.5.1"` (`omp/19.5.1` reference binary).
+oh-my-pig began from omp release tag **`v19.1.1`** (commit `31ffee513f27a01bba7d4dfbe12bae239cdc646a`, 2026-11-23, omp 19.1.1) and now tracks **`v19.8.8`** (`70577af357`; see [v19.8.8 Update](#v1988-update), and before it [v19.6.0 Update](#v1960-update)). `proof/omp_version.sh` names `OMP_REFERENCE_VERSION="19.8.8"`.
 This file is the only claim of parity this Piglet makes.
 
 States used in this document:
@@ -12,6 +12,72 @@ States used in this document:
   Paths under `piglets/pig-tern/` are in [pigpen](https://github.com/Pi-in-Go/pigpen), where this Piglet was developed; `npm` and `scripts/` commands in the records below were run there.
 - **host**: requires a change in PiG's host or SDK.
 - **absent**: not ported.
+
+---
+
+## v19.8.8 Update
+
+The extension now follows omp release tag **`v19.8.8`** (commit `70577af35713198c959a130d1bc7b650e6d0d3ad`). The sections below this one are the record of earlier updates and still name the versions they were measured against. Row counts in the tables further down (tools, commands, settings taking effect) were taken against `v19.1.1` and have not been taken again.
+
+### What was checked, and how
+
+| Check | Result |
+|---|---|
+| Settings schema | `internal/settings/schema.json` is equal to the schema generated from omp `v19.8.8` source: 719 settings, same defaults. `edit.mode` defaults to `sloppy`; `bashInterceptor.patterns` and `toolInterceptor.rules` carry the `v19.8.8` defaults. The 11 settings omp retired are gone; a config that still sets one loads without error (`TestConfigWithRetiredSettingsStillLoads`). |
+| Tool schemas | 26 tool schemas captured from the `omp/19.8.8` binary over loopback, 0 network attempts. The port's schemas equal them except one listed difference (`github` `path` description). 12 derived entries were carried over from the earlier snapshot, not derived again. |
+| Approval gate | 32,599 generated cases answered by omp `v19.8.8`'s own approval code, compared with the port: 29,954 equal, 175 as the recorded expectations say (48 fail closed, 80 untrusted project ignored, 47 port stricter), 38 in the two named differences below, 2,432 not compared (tool absent in that omp session, or omp's native edit addon stubbed), **0 where the port allows what omp prompts for or denies**. A 3,828-case subset runs in `go test`. 17 `proc://` kill unwrap shapes: 0 violations. |
+| Argument validation | 21,883 cases from omp `v19.8.8`; the 1,229-case reduced fixture passes in `go test`. The full set was not measured again. |
+| Go tests | `go test -count=1 ./...`: 57 packages pass. `-race` passes for approval, files, jobs, agents, eval, modes, shell, intent and the frontend. `go vet` is clean for darwin, linux and windows. |
+| Fused binary | Staged, validated and built for darwin/arm64 with `pig piglet build`, with the frontend pointed at a local pig-tern checkout (the pinned pig-tern module predates the frontend changes of this update). |
+| pig-porter | `porter verify` with the oh-my-pig suite against that binary, omp `19.8.8` first on `PATH`: 10 pass, 0 fail, 1 skipped (the Tern suite, skipped on purpose). Upstream comparison: 11 shared tools, 0 missing, 0 extra, 0 schema drifts, 0 mismatches. |
+| Real browser | `TestRealChromeRelayEndToEnd` passes against the built binary with headless Chrome for Testing, a temporary profile and a temporary home. |
+| Proof harness self-test | `proof/test_oracle_harness.py`: 46 pass. The side-by-side proof cases under `proof/cases` were **not** run again against omp `v19.8.8`. |
+
+### Found by the v19.8.8 comparison and fixed
+
+- A forced or recursive `rm` of the root, a system folder or a home root (`~`, `$HOME`, `/Users/x`) is critical wherever it stands in the command and however the command word is quoted. `'rm' -rf /`, `r\m -rf /` and `lsp "$(rm -rf ~)"` used to be offered a session-wide grant.
+- `glob` approval reads a `pattern` argument as execution does. Before, approval keyed only `path`, so a grant for one folder covered a pattern that searched another. A bare pattern counts as a recursive search.
+- An `edit` prompt names every file the payload touches in the session's edit mode (sloppy, replace, patch, apply_patch), moves included; a payload that cannot be read in full is never below the write tier.
+- A tool command run by a background job whose starting call has returned is refused when it needs approval, with omp's text, instead of opening a late prompt.
+- `setsid` is treated as a launcher, as `nohup` is.
+- The `out://` reply channel is removed, as in omp. Writes, edits, `ast_edit` and bash redirects to `out://` fail and create no stray `out:` folder.
+- The model is shown the `edit` and `read` descriptions and the `edit` schema of the session's own `edit.mode`, also after the setting changes or changes back.
+- Validation errors list the tool's parameters when a root argument is missing or unknown.
+- `glob` clamps a `limit` over 200 instead of refusing it.
+
+### Deliberate differences from omp v19.8.8
+
+Stricter than omp, kept on purpose:
+
+- **Critical `rm`**: the port also keeps its older rule, so `rm -rf` of any absolute path still withholds the session-wide grant and still asks when bash is otherwise allowed (24 corpus cases).
+- **Secret detector**: omp's tokenizer gate is not ported, so the port flags more pasted text as a secret than omp does.
+- **LSP trust**: a language server is rooted at another checkout only when the session is trusted and that checkout is too, and a project marker above the working directory is ignored unless the project is trusted.
+- **Settings**: an untrusted project's settings layer is ignored (80 corpus cases), and a trusted project's layer can narrow an approval setting but not widen it.
+- **`learn`**: with the local memory backend every `learn` call is write tier, so a skill is never written without the write prompt.
+- **Browser relay**: the bearer token check runs before omp's registered-extension check.
+- **GitLab**: the token is attached only to `https://gitlab.com/api/v4/...` requests, no other host, port, scheme or userinfo, and is dropped on a cross-origin redirect.
+- **Model instructions**: project `model-instructions` load only for a trusted project (omp reads them without a trust check), and their frontmatter goes through a strict parser.
+- **URL edit targets**: the replace, patch and apply_patch edit modes refuse every URL target.
+
+Different without being stricter:
+
+- **Argument rows**: for a tool without detail rows of its own the approval prompt lists the arguments sorted by key; omp lists them in the order sent (14 corpus cases).
+- **Unknown argument keys**: the host rejects them; omp keeps them.
+- **`github` `file_read`** takes no directory and no `:start-end` line range.
+
+### Not ported in this update
+
+- MCP tool namespacing. PDF rendering. Everything that needs omp's SQLite stores (the local memory extraction pipeline, model usage statistics).
+- Edit: suffix-match recovery of a missing target; omp's model-patched magic mode; `edit` on `ssh://`.
+- Read: `?q=` on archive members, SSH files and located internal files.
+- Bash and jobs: job `deadlineAt`, `proc://` ids for `cmd &` jobs, `task.pendingJobs`, the `wait` card's `expired` state and shared card.
+- Agents: pinned (`^`) model agents; a detached task's `description` is not copied into its progress and result, so the background row shows the long label.
+- Commit: the selective attribution and draft changes.
+- Prompt and modes: `/btw` with tools, the `modelPreset` config key and session preset state (`providerwire.SessionPreset` is unset, so the setting is read directly), `/fast ultra off` refusal, retry-fallback model instructions, the symlinked-home comparison in the `AGENTS.md` walk.
+- Ask: `<booldeck>` and mermaid. Todo: exclusive batching.
+- Browser: the `v19.8.8` prelude helpers (`pageDialogs`, `form`, `fetchFile`, `act`/`expect`, `chromeDialogs`, `allowDownloads`), the rewritten browser prompt text, unattended relay install, the relay bridge's cursor art and download holding.
+- Approval prompt: omp's shell command and call ids on the prompt have no field in the host's select dialog.
+- Look: the rich `:::` block prompt section stays off because no frontend draws those blocks; the pending sloppy edit card shows the payload rows, not a computed diff; the `/debug` menu has no icons and no live request view; `composer.bar` is drawn by pig-tern but the extension does not publish it yet; the inherited `TERM_PROGRAM` latch is not connected; tool cards, panels and pickers keep the `v19.1.1` look where pig-tern's notes list them.
 
 ---
 

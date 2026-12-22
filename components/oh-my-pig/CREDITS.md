@@ -6,6 +6,8 @@
 
 - Original: the TypeScript omp on branch `main`, packages `coding-agent`, `browser-relay`, `tui`, `agent` and `utils`.
 - Release tag `v19.1.1`, commit `31ffee513f27a01bba7d4dfbe12bae239cdc646a` (2026-11-23).
+- Behaviour now follows release tag `v19.8.8`, commit `70577af35713198c959a130d1bc7b650e6d0d3ad`. The bundles
+  below keep the tag each was built from.
 - What is taken from it: tool names, parameter schemas, tool descriptions and prompt text (copied, as the
   model-facing surface has to be the same to behave the same), and the behavior of each tool, written again
   in Go. Each package under `extensions/oh-my-pig/internal/` has an `UPSTREAM.md` that lists the original

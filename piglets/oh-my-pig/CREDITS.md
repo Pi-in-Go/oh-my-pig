@@ -11,7 +11,8 @@ It is not affiliated with them and they have not reviewed it.
   (`packages/tui/src` at release tag `v19.1.1`, commit `31ffee513f27a01bba7d4dfbe12bae239cdc646a`), so that Tern's built-in styles
   for omp apply. No omp source is copied into the member.
 - The tools, prompt and commands come from the [`oh-my-pig` extension](../../components/oh-my-pig/CREDITS.md),
-  a Go port of parts of omp at the same commit.
+  a Go port of parts of omp. Its behaviour now follows release tag `v19.8.8`
+  (commit `70577af35713198c959a130d1bc7b650e6d0d3ad`); each embedded bundle below names the tag it was built from.
 - A Binary of this Piglet redistributes three embedded bundles from the extension:
   - omp's JS cell rewriter (unmodified), built with **`@babel/parser`** `7.29.9` by The Babel Team
     (https://github.com/babel/babel, commit `54405f212b4e6a40f0e1dfba9293b0e3f3dd20e3`, MIT,

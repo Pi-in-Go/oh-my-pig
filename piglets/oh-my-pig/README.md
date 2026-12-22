@@ -98,6 +98,8 @@ only behavior. Its toolbar badge shows `on` while its native host serves the rel
 
 ## Where it stands
 
+The extension follows omp `v19.8.8`; [PARITY.md](PARITY.md) starts with what was checked against that version and what was not. The counts in the next paragraph were taken against `v19.1.1` and have not been taken again (omp `v19.8.8` has 719 settings).
+
 Against omp `v19.1.1`: all 15 tools omp turns on by default (`read`, `write`, `edit`, `bash`, `grep`, `glob`,
 `eval`, `task`, `wait`, `todo`, `ask`, `web_search`, and `lsp`, `ast_edit`, `debug` mounted in `bash`), 35 of omp's
 49 model-facing tools in all, omp's five agents, its system prompt, 17 of its 20 internal URL schemes (including
