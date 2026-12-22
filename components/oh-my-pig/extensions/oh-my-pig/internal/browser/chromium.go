@@ -405,6 +405,7 @@ type cdpTab struct {
 	mu                           sync.Mutex
 	mainFrameID                  string
 	mainFrameNavigationRequested bool
+	mainFrameNavRequests         uint64 // main-frame navigations the page has asked for (see answeredFromLeavingDocument)
 	beforeUnloadOpen             bool
 	docGen                       uint64
 	url                          string
