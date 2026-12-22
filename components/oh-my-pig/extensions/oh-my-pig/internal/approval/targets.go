@@ -714,6 +714,30 @@ func toolApprovalCacheTargets(toolName string, input map[string]any, cwd string)
 	case "glob":
 		raw := globSearchPath(input)
 		roots := extractStringPathList(raw)
+		// `!glob` exclusions search nothing and key nothing, and a list made only of
+		// them searches cwd. Any exclusion in the list keys cwd too: over-keying only
+		// adds a prompt, under-keying auto-allows a recursive cwd read.
+		// upstream: tools/search-exclusions.ts (exclusionAwareApprovalCacheTargets)
+		hasExcl := false
+		for _, r := range roots {
+			norm := normalizePathLike(r)
+			if isExclusionEntry(norm, cwd) {
+				hasExcl = true
+				break
+			}
+			for _, part := range approvalRootDelimsRE.Split(norm, -1) {
+				if part != "" && isExclusionEntry(part, cwd) {
+					hasExcl = true
+					break
+				}
+			}
+			if hasExcl {
+				break
+			}
+		}
+		if hasExcl {
+			roots = append(append([]string(nil), roots...), ".")
+		}
 		return searchApprovalCacheTargets(
 			roots,
 			cwd,
@@ -722,7 +746,23 @@ func toolApprovalCacheTargets(toolName string, input map[string]any, cwd string)
 				_, pat := splitGlobBase(e)
 				return pat == "" || strings.Contains(pat, "**")
 			},
-			nil,
+			func(cand string, wholeList bool) bool {
+				if wholeList {
+					hasPartExcl := false
+					for _, p := range approvalRootCandidates(cand)[1:] {
+						if isExclusionEntry(p, cwd) {
+							hasPartExcl = true
+							break
+						}
+					}
+					if !hasPartExcl {
+						return false
+					}
+					_, err := os.Lstat(resolvePathToCwd(cand, cwd))
+					return os.IsNotExist(err)
+				}
+				return isExclusionEntry(cand, cwd)
+			},
 		)
 
 	case "grep":
