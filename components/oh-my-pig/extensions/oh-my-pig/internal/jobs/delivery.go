@@ -1412,6 +1412,8 @@ func ClearSession(sessionID string) {
 	}
 	all := List(sessionID)
 	for _, j := range all {
+		// Off the list first: a job that settles while still listed is delivered.
+		Remove(sessionID, j.ID())
 		if j.Status() == "running" {
 			j.Cancel()
 		}
@@ -1430,7 +1432,6 @@ func ClearSession(sessionID string) {
 				Reason:    "cleared",
 			})
 		}
-		Remove(sessionID, j.ID())
 	}
 	deliveryMu.Lock()
 	if st := sessionStateLocked(sessionID, false); st != nil {
