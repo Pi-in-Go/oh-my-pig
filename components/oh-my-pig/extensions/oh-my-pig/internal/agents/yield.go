@@ -3229,18 +3229,21 @@ func BuildYieldToolDefinitionWithOptions(opts YieldToolOptions) sdk.ToolDefiniti
 	isWorkPool := len(workPoolItems) > 0
 	var params sdk.Schema
 	if isWorkPool {
-		keys := make([]int, len(workPoolItems))
-		for i, it := range workPoolItems {
-			keys[i] = it.Index
-		}
+		// The pooled shape is batch-independent on purpose: a retained worker
+		// runs many batches, and a schema keyed to one batch's item numbers
+		// changed the tool bytes at every batch of a different size, so the
+		// provider wrote the worker's whole conversation to its prompt cache
+		// again. The batch message lists the valid numbers; execution rejects
+		// any other (tools/yield.ts WORK_POOL_YIELD_PARAMETERS, v19.8.8).
 		params = sdk.Schema{
 			"type":                 "object",
 			"additionalProperties": false,
 			"description":          "submit one workpool item outcome",
 			"properties": map[string]any{
 				"key": map[string]any{
-					"enum":        keys,
-					"description": "1-based workpool item number",
+					"type":        "integer",
+					"minimum":     1,
+					"description": "1-based number of an item in the current workpool batch",
 				},
 				"data":  map[string]any{"description": "Self-contained outcome and evidence for this item"},
 				"error": map[string]any{"type": "string", "description": "Failure reason for this item"},

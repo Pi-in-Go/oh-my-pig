@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -187,4 +188,78 @@ func TestWaitWatchesAMemberItsWaveAlreadyHolds(t *testing.T) {
 		t.Fatalf("the running sibling is missing:\n%s", res.Content)
 	}
 	b.finish("cancelled", "", "", nil, nil, false, nil)
+}
+
+// upstream: tools/yield.ts WORK_POOL_YIELD_PARAMETERS (02f883596b): the pooled
+// yield schema does not depend on the batch, and execution still refuses a
+// number outside it.
+func TestWorkPoolYieldSchemaIsTheSameForEveryBatch(t *testing.T) {
+	small := BuildYieldToolDefinitionWithOptions(YieldToolOptions{WorkPoolItems: []WorkPoolYieldItem{{Index: 1}}})
+	large := BuildYieldToolDefinitionWithOptions(YieldToolOptions{WorkPoolItems: []WorkPoolYieldItem{{Index: 1}, {Index: 2}, {Index: 3}}})
+	a, _ := json.Marshal(small.Parameters)
+	b, _ := json.Marshal(large.Parameters)
+	if string(a) != string(b) {
+		t.Fatalf("pooled yield schema changes with the batch:\n%s\n%s", a, b)
+	}
+	key := small.Parameters["properties"].(map[string]any)["key"].(map[string]any)
+	if key["type"] != "integer" || key["minimum"] != 1 || key["enum"] != nil {
+		t.Fatalf("key schema = %+v", key)
+	}
+	res, err := small.Execute(sdk.Context{}, map[string]any{"key": float64(2), "data": "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr, _ := res.(sdk.ToolResult); !tr.IsError || !strings.Contains(tr.Content, "unknown workpool key 2") {
+		t.Fatalf("a key outside the batch was accepted: %+v", res)
+	}
+}
+
+// upstream: task/executor.ts + thinking/levels.ts capEffortCeilingAtParent
+// (task.capEffortAtParent, default on).
+func TestSubagentThinkingIsCappedAtTheParents(t *testing.T) {
+	prevLevel, prevEnabled, prevClassify := ParentThinkingLevel, CapEffortAtParentEnabled, ClassifyAutoThinking
+	t.Cleanup(func() {
+		ParentThinkingLevel, CapEffortAtParentEnabled, ClassifyAutoThinking = prevLevel, prevEnabled, prevClassify
+	})
+	ClassifyAutoThinking = nil
+	parent := ""
+	enabled := true
+	ParentThinkingLevel = func(sdk.Context) string { return parent }
+	CapEffortAtParentEnabled = func(sdk.Context) bool { return enabled }
+	resolve := func(agentLevel, effort, maxEffort string, model map[string]any) string {
+		req := RunRequest{Agent: AgentDefinition{ThinkingLevel: agentLevel}, Effort: effort, MaxEffort: maxEffort}
+		return resolveChildThinkingWithAuto(context.Background(), sdk.Context{}, model, req, "")
+	}
+
+	parent = "low"
+	if got := resolve("high", "", "", nil); got != "low" {
+		t.Fatalf("child configured high under a low parent = %q, want low", got)
+	}
+	if got := resolve("", "hi", "", nil); got != "low" {
+		t.Fatalf("effort hi under a low parent = %q, want low", got)
+	}
+	if got := resolve("minimal", "", "", nil); got != "minimal" {
+		t.Fatalf("a child below the parent was changed: %q", got)
+	}
+	// The lower of the parent and task.maxEffort wins.
+	parent = "high"
+	if got := resolve("xhigh", "", "medium", nil); got != "medium" {
+		t.Fatalf("task.maxEffort medium under a high parent = %q, want medium", got)
+	}
+	// A model whose floor is above the parent runs at its floor.
+	parent = "low"
+	floorHigh := map[string]any{"thinkingLevelMap": map[string]any{"minimal": nil, "low": nil, "medium": "m", "high": "h"}}
+	if got := resolve("high", "", "", floorHigh); got != "medium" {
+		t.Fatalf("model with floor medium under a low parent = %q, want medium", got)
+	}
+	// A parent thinking off spawns its subagents with thinking off.
+	parent = "off"
+	if got := resolve("high", "hi", "", nil); got != "off" {
+		t.Fatalf("child under a parent thinking off = %q, want off", got)
+	}
+	// Disabled: each subagent thinks at its own configured level.
+	enabled = false
+	if got := resolve("high", "", "", nil); got != "high" {
+		t.Fatalf("with the cap off the child was changed: %q", got)
+	}
 }

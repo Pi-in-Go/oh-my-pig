@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/settings"
 	"math"
 	"os"
 	"path/filepath"
@@ -796,11 +797,88 @@ func RawChildThinkingLevel(agentLevel, effortOverride, modelSuffix string) strin
 	}
 }
 
+// ParentThinkingLevel reads the spawning session's effective thinking level.
+// Tests replace it.
+var ParentThinkingLevel = func(ctx sdk.Context) string {
+	var zero sdk.Context
+	if ctx == zero {
+		return ""
+	}
+	level, err := ctx.GetThinkingLevel()
+	if err != nil {
+		return ""
+	}
+	return normalizeThinkingLevel(level)
+}
+
+// CapEffortAtParentEnabled reads `task.capEffortAtParent` (default on) for the
+// spawning session. Tests replace it.
+var CapEffortAtParentEnabled = func(ctx sdk.Context) bool {
+	var zero sdk.Context
+	if ctx == zero {
+		return true
+	}
+	st := settings.StoreFor(ctx)
+	if st == nil {
+		return true
+	}
+	return st.Bool("task.capEffortAtParent")
+}
+
+// minimumSupportedEffort is the lowest effort modelObj supports, or "" when
+// the model declares no limits.
+func minimumSupportedEffort(modelObj map[string]any) string {
+	if modelObj == nil {
+		return ""
+	}
+	if _, ok := modelObj["thinkingLevelMap"].(map[string]any); !ok {
+		return ""
+	}
+	for _, level := range thinkingEffortOrder {
+		if modelMapSupportsEffort(modelObj, level) {
+			return level
+		}
+	}
+	return ""
+}
+
+// capEffortCeilingAtParent caps ceiling at parent, the spawning session's
+// effective effort, so a subagent never thinks harder than the agent that
+// spawned it. On a model whose lowest effort is above parent the cap is that
+// floor: unlike a `task.maxEffort` breach, the child runs as low as its model
+// allows.
+// upstream: packages/coding-agent/src/thinking/levels.ts capEffortCeilingAtParent
+func capEffortCeilingAtParent(modelObj map[string]any, ceiling, parent string) string {
+	limit := parent
+	if floor := minimumSupportedEffort(modelObj); floor != "" && thinkingEffortRank(floor) > thinkingEffortRank(parent) {
+		limit = floor
+	}
+	own := normalizeThinkingLevel(ceiling)
+	if r := thinkingEffortRank(own); r >= 0 && r < thinkingEffortRank(limit) {
+		return own
+	}
+	return limit
+}
+
 // resolveChildThinkingWithAuto resolves the concrete thinking level for a
 // subagent spawn or revive, invoking ClassifyAutoThinking when the effective
 // selector is `"auto"` and falling back to ResolveChildThinkingLevel (`"high"`).
+//
+// With `task.capEffortAtParent` (default on) the parent's thinking level caps
+// the child's: a parent thinking `off` spawns its subagents with thinking off,
+// and any other level caps the child's own level, `effort` hints and the
+// `task.maxEffort` ceiling (task/executor.ts v19.8.8).
 func resolveChildThinkingWithAuto(goCtx context.Context, sdkCtx sdk.Context, modelObj map[string]any, req RunRequest, modelThinkSuffix string) string {
 	maxEff := ResolveMaxEffortForModel(Config{MaxEffort: req.MaxEffort, MaxEffortByModel: req.MaxEffortByModel}, modelObj)
+	if CapEffortAtParentEnabled(sdkCtx) {
+		parent := ParentThinkingLevel(sdkCtx)
+		if parent == "off" {
+			return "off"
+		}
+		if thinkingEffortRank(parent) >= 0 {
+			maxEff = capEffortCeilingAtParent(modelObj, maxEff, parent)
+		}
+	}
 	if RawChildThinkingLevel(req.Agent.ThinkingLevel, req.Effort, modelThinkSuffix) == "auto" {
 		var zero sdk.Context
 		if ClassifyAutoThinking != nil && sdkCtx != zero {
