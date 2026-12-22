@@ -53,3 +53,9 @@ e.RegisterTool(intent.Tool(schemaorder.Apply(def)))
 ```
 
 (Or `ctx.RegisterTool(intent.ToolForContext(ctx, schemaorder.Apply(def)))` for session-start re-registrations.)
+
+## v19.8.8 refresh
+
+`omp_schemas.json` was captured again from the `omp/19.8.8` binary (tag `v19.8.8`, commit `70577af35713198c959a130d1bc7b650e6d0d3ad`) with `gen/capture.py`: 26 of 26 tools, 0 network attempts, 0 leaked processes. The capture ran with a stand-in `gh` on `PATH` so the `github` tool registers. The 12 derived entries (the four autoresearch tools and the memory tools) were carried over unchanged from the earlier snapshot; they were not derived again from v19.8.8 source. Statements above that name v19.1.1 describe the first capture.
+
+`known_content_diffs.json` now holds one entry: the `github` `path` description, because the port's `file_read` does not take a directory or a `:start-end` line range.

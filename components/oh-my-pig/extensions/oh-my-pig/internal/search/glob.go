@@ -228,9 +228,6 @@ func validateGlobArguments(params map[string]any) error {
 			if f < 1 {
 				limExpected = append(limExpected, "a number at least 1")
 			}
-			if f > globMaxLimit {
-				limExpected = append(limExpected, fmt.Sprintf("a number at most %d", globMaxLimit))
-			}
 			if len(limExpected) == 1 {
 				errs = append(errs, fmt.Sprintf("limit must be %s (was %s)", limExpected[0], formatGlobActual(f, false)))
 			} else if len(limExpected) > 1 {
@@ -293,6 +290,11 @@ func runGlobWithURLs(bgCtx context.Context, cwd string, urlCtx urls.Context, tim
 		case int64:
 			effectiveLimit = int(n)
 		}
+	}
+	// A larger limit is clamped, not refused.
+	// upstream: packages/coding-agent/src/tools/glob.ts (MAX_LIMIT)
+	if effectiveLimit > globMaxLimit {
+		effectiveLimit = globMaxLimit
 	}
 
 	urlfs := newSearchURLFS(urlCtx)

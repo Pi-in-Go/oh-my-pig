@@ -1,27 +1,7 @@
 [
   {
-    "tool": "bash",
-    "path": "properties.async",
-    "reason": "omp 19.5.1 removed async parameter from bash schema"
-  },
-  {
-    "tool": "bash",
-    "path": "properties.cwd",
-    "reason": "omp 19.4.7 removed deprecated cwd parameter from bash schema"
-  },
-  {
-    "tool": "read",
-    "path": "properties.rev",
-    "reason": "omp 19.5.1 added rev parameter to read schema"
-  },
-  {
     "tool": "github",
-    "path": "properties.op.enum",
-    "reason": "omp 19.4.7 added pr_update operation to github tool"
-  },
-  {
-    "tool": "github",
-    "path": "properties.state",
-    "reason": "omp 19.4.7 added state parameter for github pr_update"
+    "path": "properties.path.description",
+    "reason": "omp v19.8.8 lets file_read take a directory and an optional :start-end line range; the port reads whole files only, so it keeps the description of what it does"
   }
 ]

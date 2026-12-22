@@ -1881,7 +1881,7 @@ func TestWakeRacingIdleParkNeverDropsDeliveredMessage(t *testing.T) {
 	}
 }
 
-// Verify `yield`, `wait`, and `task` parameter schemas against omp v19.1.1's
+// Verify `yield`, `wait`, and `task` parameter schemas against omp v19.8.8's
 // real captured schemas in `internal/schemaorder/omp_schemas.json` so they
 // cannot drift, and verify `yield`'s dynamic schema-description rendering and
 // closed-root argument handling.
@@ -1916,7 +1916,7 @@ func TestAgentsSchemasMatchOmpSchemasJSON(t *testing.T) {
 	if !reflect.DeepEqual(gotYield, wantYield) {
 		gotJSON, _ := json.MarshalIndent(gotYield, "", "  ")
 		wantJSON, _ := json.MarshalIndent(wantYield, "", "  ")
-		t.Fatalf("yield schema content differs from omp v19.1.1:\ngot:\n%s\nwant:\n%s", gotJSON, wantJSON)
+		t.Fatalf("yield schema content differs from omp v19.8.8:\ngot:\n%s\nwant:\n%s", gotJSON, wantJSON)
 	}
 
 	// Verify dynamic schema rendering in `yield` properties.data (spread caller
@@ -1967,34 +1967,20 @@ func TestAgentsSchemasMatchOmpSchemasJSON(t *testing.T) {
 	gotWait := roundTrip(WaitSchema())
 	wantWait := captured["wait"].Parameters
 	if !reflect.DeepEqual(gotWait, wantWait) {
-		t.Fatalf("wait schema content differs from omp v19.1.1:\ngot:  %#v\nwant: %#v", gotWait, wantWait)
+		t.Fatalf("wait schema content differs from omp v19.8.8:\ngot:  %#v\nwant: %#v", gotWait, wantWait)
 	}
 
-	// 3. `task`: exact content match with omp v19.1.1 (including `tasks[].tools`).
-	gotTask := roundTrip(TaskSchema(DefaultConfig(), DefaultSpawnAgent))
+	// 3. `task`: exact content match with omp v19.8.8 (including `tasks[].tools`).
+	// The snapshot was captured with `eval.tools.enabled` at its default, off,
+	// so `tasks[].tools` is not advertised (task/types.ts toolsField).
+	taskCfg := DefaultConfig()
+	taskCfg.EvalToolsEnabled = false
+	gotTask := roundTrip(TaskSchema(taskCfg, DefaultSpawnAgent))
 	wantTask := roundTrip(captured["task"].Parameters)
-	// The shared snapshot predates v19.8.8's `wake` (task/types.ts): until it is
-	// regenerated, add the field where v19.8.8 declares it, on the call and on
-	// each `tasks[]` item.
-	wakeProp := map[string]any{"type": "string", "enum": []any{"each", "all"}}
-	if props, ok := wantTask.(map[string]any)["properties"].(map[string]any); ok {
-		if _, has := props["wake"]; !has {
-			props["wake"] = wakeProp
-		}
-		if tasks, ok := props["tasks"].(map[string]any); ok {
-			if items, ok := tasks["items"].(map[string]any); ok {
-				if itemProps, ok := items["properties"].(map[string]any); ok {
-					if _, has := itemProps["wake"]; !has {
-						itemProps["wake"] = wakeProp
-					}
-				}
-			}
-		}
-	}
 	if !reflect.DeepEqual(gotTask, wantTask) {
 		gotJSON, _ := json.MarshalIndent(gotTask, "", "  ")
 		wantJSON, _ := json.MarshalIndent(wantTask, "", "  ")
-		t.Fatalf("task schema content differs from omp v19.1.1:\ngot:\n%s\nwant:\n%s", gotJSON, wantJSON)
+		t.Fatalf("task schema content differs from omp v19.8.8:\ngot:\n%s\nwant:\n%s", gotJSON, wantJSON)
 	}
 }
 

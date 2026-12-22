@@ -93,12 +93,12 @@ func githubSchema() sdk.Schema {
 			},
 			"draft": map[string]any{
 				"type":        "boolean",
-				"description": "open pr as draft",
+				"description": "open pr as draft or toggle draft state on pr_update",
 			},
 			"state": map[string]any{
 				"type":        "string",
 				"enum":        []string{"open", "closed"},
-				"description": "pr state (open or closed)",
+				"description": "pr state",
 			},
 			"fill": map[string]any{
 				"type":        "boolean",

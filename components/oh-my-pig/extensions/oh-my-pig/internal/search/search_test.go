@@ -827,8 +827,9 @@ func TestGlobValidationAndRootRejection(t *testing.T) {
 			t.Fatalf("path %q: expected root rejection, got %v", p, err)
 		}
 	}
-	if _, err := runGlob(context.Background(), dir, map[string]any{"path": ".", "limit": float64(1000)}); err == nil || err.Error() != "limit must be a number at most 200 (was 1000)" {
-		t.Fatalf("expected exact at most 200 error, got: %v", err)
+	// v19.8.8 clamps a limit over 200 instead of refusing it.
+	if _, err := runGlob(context.Background(), dir, map[string]any{"path": ".", "limit": float64(1000)}); err != nil {
+		t.Fatalf("a limit over the maximum must be clamped, got: %v", err)
 	}
 	if _, err := runGlob(context.Background(), dir, map[string]any{"path": "*", "limit": float64(0)}); err == nil || err.Error() != "limit must be a number at least 1 (was 0)" {
 		t.Fatalf("expected exact at least 1 error, got: %v", err)
@@ -2190,11 +2191,6 @@ func TestGlobPrepareArgumentsLenientValidation(t *testing.T) {
 			name:    "limit zero",
 			args:    map[string]any{"path": "*", "limit": float64(0)},
 			wantErr: "limit must be a number at least 1 (was 0)",
-		},
-		{
-			name:    "limit over max",
-			args:    map[string]any{"path": ".", "limit": float64(1000)},
-			wantErr: "limit must be a number at most 200 (was 1000)",
 		},
 		{
 			name:    "limit non-integer",

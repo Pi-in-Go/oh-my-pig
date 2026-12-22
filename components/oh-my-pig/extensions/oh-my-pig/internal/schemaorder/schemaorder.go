@@ -1,5 +1,5 @@
 // Package schemaorder reorders PiG tool parameter JSON Schemas to match omp
-// v19.1.1's exact wire-level key order without altering schema content.
+// v19.8.8's exact wire-level key order without altering schema content.
 //
 // Plain Go maps serialize alphabetically under encoding/json, whereas omp's
 // TypeScript/ArkType schemas preserve JS object property insertion order.
