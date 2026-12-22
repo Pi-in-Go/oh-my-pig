@@ -120,3 +120,28 @@ func TestPromptInfoCarriesShellCommandAndCallIDs(t *testing.T) {
 		}
 	}
 }
+
+// upstream: tools/approval.ts approvalDetails. A tool with no detail rows of its
+// own used to be asked about by name alone ("Allow tool: deploy"), unless it was
+// an MCP tool. The prompt now shows what the call would be allowed to do.
+func TestApprovalPromptShowsArgumentsOfToolsWithoutDetails(t *testing.T) {
+	if got := FormatApprovalPrompt("deploy_release", map[string]any{"target": "production"}, ""); got != "Allow tool: deploy_release" {
+		t.Errorf("switch off: %q", got)
+	}
+	ArgumentRowsForPlainTools = true
+	t.Cleanup(func() { ArgumentRowsForPlainTools = false })
+	prompt := FormatApprovalPrompt("deploy_release", map[string]any{"target": "production", "force": true}, "")
+	for _, want := range []string{"Allow tool: deploy_release", "Arguments:", "production", "force"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+	// No arguments, nothing to show.
+	if got := FormatApprovalPrompt("deploy_release", map[string]any{}, ""); got != "Allow tool: deploy_release" {
+		t.Errorf("empty arguments: %q", got)
+	}
+	// Control characters in such arguments are still shown as text.
+	if got := FormatApprovalPrompt("deploy_release", map[string]any{"target": "a\x1b[2Kb"}, ""); strings.Contains(got, "\x1b") {
+		t.Errorf("raw escape in prompt: %q", got)
+	}
+}

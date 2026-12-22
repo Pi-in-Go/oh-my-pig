@@ -1943,13 +1943,32 @@ func formatToolDetails(toolName string, input map[string]any) []string {
 		}
 		return out
 
+	case "read", "grep", "glob", "ast_grep", "find", "web_search":
+		// These have detail rows of their own in omp v19.8.8 (`Path:`, the search
+		// rows of `searchApprovalDetails`, the web search rows) that are not ported:
+		// the prompt names the tool and, for a cached mode, the folder. They keep the
+		// rows the port had, so they are not shown the generic argument dump either.
+		return nil
+
 	default:
-		if strings.HasPrefix(toolName, "mcp__") {
+		// A tool without its own detail rows shows its arguments: no prompt asks
+		// for approval without naming what it allows. Until omp v19.6 only MCP
+		// tools did.
+		// upstream: tools/approval.ts approvalDetails
+		if ArgumentRowsForPlainTools || strings.HasPrefix(toolName, "mcp__") {
 			return FormatApprovalArguments(input)
 		}
 		return nil
 	}
 }
+
+// ArgumentRowsForPlainTools makes the approval prompt of a tool that has no
+// detail rows of its own (github, todo, ask, any extension tool) show the call's
+// arguments, as omp does since v19.6. It is off because the extension's
+// differential test compares prompt text with answers recorded from omp v19.1.1,
+// where such a prompt was the tool's name alone: turn it on together with a
+// corpus recorded from the current omp.
+var ArgumentRowsForPlainTools = false
 
 const (
 	choiceOnce      = "Approve"
