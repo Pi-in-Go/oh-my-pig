@@ -47,7 +47,7 @@ func TestRound4_Finding2_ForegroundReleaseReusesNewestJobID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("async 1: %v", err)
 	}
-	if !strings.Contains(res1.Content, "Backgrounded as job bg_1") {
+	if !strings.Contains(res1.Content, "[backgrounded as bg_1,") {
 		t.Fatalf("expected bg_1, got %q", res1.Content)
 	}
 
@@ -72,7 +72,7 @@ func TestRound4_Finding2_ForegroundReleaseReusesNewestJobID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("async 2: %v", err)
 	}
-	if !strings.Contains(res2.Content, "Backgrounded as job bg_2") {
+	if !strings.Contains(res2.Content, "[backgrounded as bg_2,") {
 		t.Fatalf("expected bg_2 after released foreground job, got %q", res2.Content)
 	}
 
@@ -475,12 +475,13 @@ func TestRound5_BashJobCapturesIntent(t *testing.T) {
 	h := startShellFakeHost(t, ext, dir, sessID)
 	t.Cleanup(func() { defaultRuntime.DisposeSession(sessID) })
 
+	restoreWindow3 := startCallsBackgrounded()
 	raw, errMsg := h.callTool("bash", map[string]any{
 		"i":       "Running background job",
 		"command": "sleep 30",
 		"cwd":     dir,
-		"async":   true,
 	})
+	restoreWindow3()
 	if errMsg != "" {
 		t.Fatalf("bash async with intent failed: %s (raw=%s)", errMsg, raw)
 	}
@@ -651,8 +652,9 @@ func TestRound5_All10BashInterceptorRulesAndTwoViewEnv(t *testing.T) {
 		{`echo "a -> b"`, false, ""},
 		{"echo x 2>err.log", false, ""},
 		{"cat <<'EOF'\nx\nEOF", false, ""},
-		{"sleep 5 &", true, "bash"},
-		{"nohup server", true, "bash"},
+		// v19.8.8 dropped the nohup/trailing `&` rule from the defaults.
+		{"sleep 5 &", false, ""},
+		{"nohup server", false, ""},
 		{"npm run dev", true, "bash"},
 		{"vite --host 0.0.0.0", true, "bash"},
 		{"docker compose up", true, "bash"},
@@ -684,7 +686,7 @@ func TestRound5_All10BashInterceptorRulesAndTwoViewEnv(t *testing.T) {
 
 // TestRound5_CancelledJobPreservesErrorTextOnProcListing verifies the fourth
 // oracle finding (`bash-notify-streams-cancel#12`): cancelling a running bash
-// job leaves `errorText: "[Command cancelled]\n"` on the subsequent `proc://`
+// job leaves `errorText: "[cancelled]\n"` on the subsequent `proc://`
 // listing snapshot (matching omp `async/job-manager.ts:665-673,1164-1168` and
 // `async/job-control.ts:176,244-248`).
 func TestRound5_CancelledJobPreservesErrorTextOnProcListing(t *testing.T) {
@@ -741,7 +743,7 @@ func TestRound5_CancelledJobPreservesErrorTextOnProcListing(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatalf("timed out waiting for cancelled bg_1 to settle")
 	}
-	// Subsequent `read proc://` MUST carry errorText: "[Command cancelled]\n".
+	// Subsequent `read proc://` MUST carry errorText: "[cancelled]\n".
 	listRes, err := urls.Resolve(urls.Context{}, "proc://")
 	if err != nil {
 		t.Fatalf("read proc://: %v", err)
@@ -751,8 +753,8 @@ func TestRound5_CancelledJobPreservesErrorTextOnProcListing(t *testing.T) {
 	if len(listJobs) != 1 {
 		t.Fatalf("expected 1 job in proc:// listing, got %#v", listProc)
 	}
-	if gotErr, _ := listJobs[0]["errorText"].(string); gotErr != "[Command cancelled]\n" {
-		t.Fatalf("cancelled job errorText on proc:// = %q, want %q", gotErr, "[Command cancelled]\n")
+	if gotErr, _ := listJobs[0]["errorText"].(string); gotErr != "[cancelled]\n" {
+		t.Fatalf("cancelled job errorText on proc:// = %q, want %q", gotErr, "[cancelled]\n")
 	}
 	if _, hasRes := listJobs[0]["resultText"]; hasRes {
 		t.Fatalf("cancelled job should not have resultText: %#v", listJobs[0])
@@ -764,7 +766,7 @@ func TestRound5_CancelledJobPreservesErrorTextOnProcListing(t *testing.T) {
 // async `sleep 30` job each iteration and ZERO delay between `write proc://<id>/kill`
 // returning and `read proc://`. Every iteration must:
 //   - omit `errorText` on the immediate `kill` response snapshot, and
-//   - deterministically observe `errorText: "[Command cancelled]\n"` on the very
+//   - deterministically observe `errorText: "[cancelled]\n"` on the very
 //     next `read proc://` call with no sleep or polling.
 //
 // upstream: exec/bash-executor.ts:1008-1037, async/job-manager.ts:665-673,1164-1168,
@@ -829,8 +831,8 @@ func TestRound5_BashNotifyStreamsCancelExactSequence(t *testing.T) {
 		if found == nil {
 			t.Fatalf("iter %d job %s missing from proc:// listing", i, jobID)
 		}
-		if gotErr, _ := found["errorText"].(string); gotErr != "[Command cancelled]\n" {
-			t.Fatalf("iter %d post-kill read proc:// errorText = %q, want %q (zero delay)", i, gotErr, "[Command cancelled]\n")
+		if gotErr, _ := found["errorText"].(string); gotErr != "[cancelled]\n" {
+			t.Fatalf("iter %d post-kill read proc:// errorText = %q, want %q (zero delay)", i, gotErr, "[cancelled]\n")
 		}
 		if _, hasRes := found["resultText"]; hasRes {
 			t.Fatalf("iter %d cancelled job must not carry resultText: %#v", i, found)
@@ -894,11 +896,12 @@ func TestRound5_BashNotifyStreamsCancelFakeHost(t *testing.T) {
 	t.Cleanup(func() { defaultRuntime.DisposeSession(sessID) })
 
 	// Start async sleep 30 via tool call through fakeHost.
+	restoreWindow4 := startCallsBackgrounded()
 	rawStart, errMsg := h.callTool("bash", map[string]any{
 		"command": "sleep 30",
 		"cwd":     dir,
-		"async":   true,
 	})
+	restoreWindow4()
 	if errMsg != "" {
 		t.Fatalf("async sleep 30 failed: %s (raw=%s)", errMsg, rawStart)
 	}
@@ -937,7 +940,7 @@ func TestRound5_BashNotifyStreamsCancelFakeHost(t *testing.T) {
 		t.Fatalf("kill snapshot must omit errorText: %#v", killJobs[0])
 	}
 
-	// ZERO delay: immediate read proc:// through fakeHost MUST carry errorText: "[Command cancelled]\n".
+	// ZERO delay: immediate read proc:// through fakeHost MUST carry errorText: "[cancelled]\n".
 	if _, errMsg := h.callTool("read_proc_test", map[string]any{"path": "proc://", "phase": "post"}); errMsg != "" {
 		t.Fatalf("post-kill read proc:// failed: %s", errMsg)
 	}
@@ -946,8 +949,8 @@ func TestRound5_BashNotifyStreamsCancelFakeHost(t *testing.T) {
 	if len(postJobs) != 1 {
 		t.Fatalf("expected 1 job in post-kill proc://, got %#v", postProc)
 	}
-	if gotErr, _ := postJobs[0]["errorText"].(string); gotErr != "[Command cancelled]\n" {
-		t.Fatalf("fakeHost zero-delay read proc:// errorText = %q, want %q", gotErr, "[Command cancelled]\n")
+	if gotErr, _ := postJobs[0]["errorText"].(string); gotErr != "[cancelled]\n" {
+		t.Fatalf("fakeHost zero-delay read proc:// errorText = %q, want %q", gotErr, "[cancelled]\n")
 	}
 }
 
@@ -955,7 +958,7 @@ func TestRound5_BashNotifyStreamsCancelFakeHost(t *testing.T) {
 // ordering (`tools/bash.ts:1303-1320`): when a foreground command requests
 // `pty: true` (unavailable fallback) AND exceeds the 1s wall-time notice
 // threshold (`WallTimeNoticeMinMS`), `Wall time: ...` is emitted BEFORE
-// `pty requested but unavailable in this environment; ran without a terminal`,
+// `[pty unavailable; ran without]`,
 // separated from the body (`outputLines = [body, "", ...notices]`) by a blank line.
 func TestRound5_PtyUnavailableWithWallTimeNoticeOrder(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -963,7 +966,7 @@ func TestRound5_PtyUnavailableWithWallTimeNoticeOrder(t *testing.T) {
 	}
 	// Use an injected deterministic clock (`Config.Now`) with omp's real 1000 ms
 	// threshold (`WallTimeNoticeMinMS`) so both sides of the boundary (999 ms
-	// below -> no notice; 1050 ms above -> `Wall time: 1.05 seconds` before the
+	// below -> no notice; 1050 ms above -> `[took 1.05s]` before the
 	// pty notice) are tested deterministically regardless of machine speed.
 	base := time.Unix(1_700_000_000, 0)
 	var ticks []time.Time
@@ -994,13 +997,13 @@ func TestRound5_PtyUnavailableWithWallTimeNoticeOrder(t *testing.T) {
 	if emitted, _ := fastDet["wallTimeNoticeEmitted"].(bool); emitted {
 		t.Fatalf("expected wallTimeNoticeEmitted=false at 999ms, details=%#v", fastDet)
 	}
-	wantFast := "notty\n\n\npty requested but unavailable in this environment; ran without a terminal"
+	wantFast := "notty\n\n\n[pty unavailable; ran without]"
 	if resFast.Content != wantFast {
 		t.Fatalf("fast pty content:\ngot:  %q\nwant: %q", resFast.Content, wantFast)
 	}
 
-	// 2. At/above threshold (1050 ms >= 1000 ms): `Wall time: 1.05 seconds` emitted
-	// BEFORE `pty requested but unavailable...`, separated from body by a blank line.
+	// 2. At/above threshold (1050 ms >= 1000 ms): `[took 1.05s]` emitted
+	// BEFORE `[pty unavailable; ran without]`, separated from body by a blank line.
 	ticks = []time.Time{base, base.Add(1050 * time.Millisecond)}
 	tickIdx = 0
 	res, err := runTool(t, tool, map[string]any{
@@ -1015,7 +1018,7 @@ func TestRound5_PtyUnavailableWithWallTimeNoticeOrder(t *testing.T) {
 	if emitted, _ := details["wallTimeNoticeEmitted"].(bool); !emitted {
 		t.Fatalf("expected wallTimeNoticeEmitted=true at 1050ms, details=%#v", details)
 	}
-	wantSlow := "notty\n\n\nWall time: 1.05 seconds\npty requested but unavailable in this environment; ran without a terminal"
+	wantSlow := "notty\n\n\n[took 1.05s]\n[pty unavailable; ran without]"
 	if res.Content != wantSlow {
 		t.Fatalf("slow pty notice layout/order:\ngot:  %q\nwant: %q", res.Content, wantSlow)
 	}

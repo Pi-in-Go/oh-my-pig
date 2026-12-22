@@ -675,6 +675,7 @@ func startPythonKernelWithPassthrough(ctx context.Context, cwd, interpreter stri
 		_ = stderrW.Close()
 		return nil, fmt.Errorf("start python kernel: %w", err)
 	}
+	raiseChildOOMScore(cmd.Process.Pid)
 	_ = stdoutW.Close()
 	_ = stderrW.Close()
 

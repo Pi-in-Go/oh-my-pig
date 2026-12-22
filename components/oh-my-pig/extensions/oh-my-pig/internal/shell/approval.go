@@ -1173,16 +1173,17 @@ func readSettingBool(ctx sdk.Context, key string, fallback bool) bool {
 }
 
 // shouldReapBackground reports whether `&`-backgrounded descendants spawned by
-// bash should be tracked and reaped at session end (`bash.reapBackground`,
-// default true in interactive TUI sessions, off in non-interactive print/RPC/ACP
-// runs).
+// bash are tracked and stopped at session end. v19.8.8 removed the
+// `bash.reapBackground` setting: an interactive session always stops the
+// unregistered shell children it left, `nohup` included, and a non-interactive
+// run (print, RPC, JSON) leaves external children alone.
 func shouldReapBackground(ctx sdk.Context, hasHostCtx bool) bool {
 	if hasHostCtx {
 		if mode := strings.ToLower(strings.TrimSpace(ctx.Mode())); mode != "" && mode != "tui" {
 			return false
 		}
 	}
-	return readSettingBool(ctx, "bash.reapBackground", true)
+	return true
 }
 
 func readSettingInt(ctx sdk.Context, key string, fallback int) int {

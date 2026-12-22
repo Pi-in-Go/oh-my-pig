@@ -52,31 +52,50 @@ func newTestTool(t *testing.T, modify func(*Config)) (*BashTool, string) {
 }
 
 func TestBashSchemaOmitsDeprecatedCwd(t *testing.T) {
-	// Default schema (async disabled, matching v19.5.1) omits both cwd and async.
-	s := bashParametersSchema(true, false)
+	// The schema omits both cwd and async (v19.8.8 removed bash's `async`).
+	s := bashParametersSchema(true)
 	props := s["properties"].(map[string]any)
 	if _, exists := props["cwd"]; exists {
 		t.Fatalf("bash schema must omit deprecated cwd property (removed in omp 19.4.7)")
 	}
 	if _, exists := props["async"]; exists {
-		t.Fatalf("bash schema must omit async by default (v19.5.1 parity)")
+		t.Fatalf("bash schema must omit async")
 	}
 	for _, want := range []string{"command", "timeout", "pty", "notify", "name", "ready"} {
 		if _, ok := props[want]; !ok {
 			t.Fatalf("bash schema missing expected property %q", want)
 		}
 	}
+}
 
-	// When async is enabled, schema includes async.
-	enabled := bashParametersSchema(true, true)
-	enabledProps := enabled["properties"].(map[string]any)
-	if _, ok := enabledProps["async"]; !ok {
-		t.Fatalf("bash schema with async enabled missing expected property \"async\"")
-	}
+// startCallsBackgrounded makes every bash call start as a background job at
+// once, for tests that reach the tool through a host and so cannot use
+// runTool's stand-in for the removed `async` parameter.
+func startCallsBackgrounded() (restore func()) {
+	foregroundWindowForTests.Store(-1)
+	return func() { foregroundWindowForTests.Store(0) }
 }
 
 func runTool(t *testing.T, tool *BashTool, params map[string]any) (sdk.ToolResult, error) {
 	t.Helper()
+	// v19.8.8 removed bash's `async` parameter: a call is backgrounded only by
+	// the foreground window. Tests written against the old parameter keep
+	// saying `"async": true`; here it means "start this call as a background
+	// job at once" and never reaches the tool.
+	if bg, _ := params["async"].(bool); bg {
+		trimmed := make(map[string]any, len(params))
+		for k, v := range params {
+			if k != "async" {
+				trimmed[k] = v
+			}
+		}
+		params = trimmed
+		prevEnabled, prevThreshold := tool.cfg.AutoBackgroundEnabled, tool.cfg.AutoBackgroundThreshold
+		tool.cfg.AutoBackgroundEnabled, tool.cfg.AutoBackgroundThreshold = true, -1
+		defer func() {
+			tool.cfg.AutoBackgroundEnabled, tool.cfg.AutoBackgroundThreshold = prevEnabled, prevThreshold
+		}()
+	}
 	res, err := tool.Execute(sdk.Context{}, params)
 	if err != nil {
 		return sdk.ToolResult{}, err
@@ -113,7 +132,7 @@ func TestBashZeroExit(t *testing.T) {
 	if !strings.Contains(res.Content, "hi") {
 		t.Fatalf("expected output to contain hi, got %q", res.Content)
 	}
-	if strings.Contains(res.Content, "Command exited with code") {
+	if strings.Contains(res.Content, "[exit code") {
 		t.Fatalf("expected no exit code notice, got %q", res.Content)
 	}
 }
@@ -141,7 +160,7 @@ func TestBashNonZeroExit(t *testing.T) {
 	if _, ok := details["wallTimeMs"].(float64); !ok {
 		t.Fatalf("expected numeric wallTimeMs, got %T", details["wallTimeMs"])
 	}
-	if !strings.Contains(res.Content, "Command exited with code 3") {
+	if !strings.Contains(res.Content, "[exit code 3]") {
 		t.Fatalf("expected exit code notice, got %q", res.Content)
 	}
 }
@@ -204,7 +223,7 @@ func TestBashTimeoutKillsChildProcess(t *testing.T) {
 	if details["timedOut"] != true {
 		t.Fatalf("expected timedOut=true, got %v", details["timedOut"])
 	}
-	if count := strings.Count(res.Content, "[Command timed out after 2 seconds]"); count != 1 {
+	if count := strings.Count(res.Content, "[timed out after 2s]"); count != 1 {
 		t.Fatalf("expected exactly 1 timeout notice, got %d in %q", count, res.Content)
 	}
 	// Verify child PID was recorded and is no longer alive.
@@ -286,8 +305,8 @@ func TestExecuteCommandCancellation(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error for cancelled command")
 	}
-	if strings.Count(err.Error(), "[Command cancelled]") != 1 {
-		t.Fatalf("expected single [Command cancelled] notice, got %q", err.Error())
+	if strings.Count(err.Error(), "[cancelled]") != 1 {
+		t.Fatalf("expected single [cancelled] notice, got %q", err.Error())
 	}
 	if strings.Contains(err.Error(), "Command aborted") {
 		t.Fatalf("expected no duplicate Command aborted notice, got %q", err.Error())
@@ -429,7 +448,7 @@ func TestBashEmptyOutputExactText(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("expected IsError=true")
 	}
-	wantErr := "(no output)\n\nCommand exited with code 3"
+	wantErr := "(no output)\n\n[exit code 3]"
 	if res.Content != wantErr {
 		t.Fatalf("empty exit 3: got %q, want %q", res.Content, wantErr)
 	}
@@ -437,7 +456,7 @@ func TestBashEmptyOutputExactText(t *testing.T) {
 
 // Exact-text test for defect 3: `sleep 5; echo late` with `timeout: 2` under
 // default auto-backgrounding returns non-error background notice at ~1s, and
-// delivers `[Command timed out after 2 seconds]\nWall time: X.XX seconds` via
+// delivers `[timed out after 2s]\nWall time: X.XX seconds` via
 // omp's `<system-notice>` follow-up when the 2s deadline fires.
 func TestBashTimeoutAutoBackgroundAndFollowUp(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -486,10 +505,7 @@ func TestBashTimeoutAutoBackgroundAndFollowUp(t *testing.T) {
 	if !strings.HasPrefix(jobID, "bg_") {
 		t.Fatalf("expected bg_N jobId, got %v", details)
 	}
-	wantStart := fmt.Sprintf(
-		"Backgrounded as job %s (killed once it has run 2s in total; `timeout: 0` disables the deadline); its output is injected into the conversation as a follow-up the moment it finishes. Do NOT poll for it (no `sleep`, `ps`, `pgrep`, `top`, `pidwait`, log tailing): every poll is a wasted turn. Do other work, or end your reply and wait to be woken.",
-		jobID,
-	)
+	wantStart := fmt.Sprintf("[backgrounded as %s, deadline 2s total; result arrives as follow-up; never poll]", jobID)
 	if res.Content != wantStart {
 		t.Fatalf("background start text mismatch:\ngot:  %q\nwant: %q", res.Content, wantStart)
 	}
@@ -499,13 +515,13 @@ func TestBashTimeoutAutoBackgroundAndFollowUp(t *testing.T) {
 		if d.jobID != jobID {
 			t.Fatalf("delivery jobId=%q, want %q", d.jobID, jobID)
 		}
-		// OutputSink.Dump prepends "[Command timed out after 2 seconds]\n", and
+		// OutputSink.Dump prepends "[timed out after 2s]\n", and
 		// buildCompletedResult joins notices with "" (matching tools/bash.ts:1317).
-		if !strings.HasPrefix(d.text, "[Command timed out after 2 seconds]\n\n\nWall time: ") &&
-			!strings.HasPrefix(d.text, "[Command timed out after 2 seconds]\n\nWall time: ") {
+		if !strings.HasPrefix(d.text, "[timed out after 2s]\n\n\n[took ") &&
+			!strings.HasPrefix(d.text, "[timed out after 2s]\n\n[took ") {
 			t.Fatalf("unexpected timeout delivery text: %q", d.text)
 		}
-		if !strings.HasPrefix(d.msg, fmt.Sprintf("<system-notice>\nBackground job %s has completed.\nResume your work using the result below.\n[Command timed out after 2 seconds]", jobID)) ||
+		if !strings.HasPrefix(d.msg, fmt.Sprintf("<system-notice>\nBackground job %s has completed.\nResume your work using the result below.\n[timed out after 2s]", jobID)) ||
 			!strings.HasSuffix(d.msg, "\n</system-notice>") {
 			t.Fatalf("unexpected follow-up message format: %q", d.msg)
 		}
@@ -624,7 +640,7 @@ func TestBashAsyncJobFinishAndCollect(t *testing.T) {
 	if !strings.HasPrefix(jobID, "bg_") {
 		t.Fatalf("expected bg_N jobId, got %q", jobID)
 	}
-	if !strings.Contains(res.Content, "Backgrounded as job "+jobID) {
+	if !strings.Contains(res.Content, "[backgrounded as "+jobID+",") {
 		t.Fatalf("expected background notice, got %q", res.Content)
 	}
 
@@ -825,15 +841,7 @@ func TestBashServiceModeAndStop(t *testing.T) {
 func TestBashModeValidationAndTimeoutClamping(t *testing.T) {
 	tool, dir := newTestTool(t, nil)
 
-	// Service mode rejects async/timeout when no ready condition is given (v19.1.1).
-	if _, err := runTool(t, tool, map[string]any{
-		"name":    "svc",
-		"command": "echo hi",
-		"cwd":     dir,
-		"async":   true,
-	}); err == nil || !strings.Contains(err.Error(), "`name` starts a long-lived service") {
-		t.Fatalf("expected service+async error, got %v", err)
-	}
+	// Service mode rejects a command timeout when no ready condition is given.
 	if _, err := runTool(t, tool, map[string]any{
 		"name":    "svc",
 		"command": "echo hi",
@@ -851,7 +859,7 @@ func TestBashModeValidationAndTimeoutClamping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(res.Content, "Ignored ready: service-only, and no service name was given.") {
+	if !strings.Contains(res.Content, "[ready ignored: needs name]") {
 		t.Fatalf("expected ignored ready notice, got %q", res.Content)
 	}
 
@@ -864,7 +872,7 @@ func TestBashModeValidationAndTimeoutClamping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(res.Content, "Timeout clamped to 3600s (requested 9999s; allowed range 1-3600s).") {
+	if !strings.Contains(res.Content, "[timeout clamped: 9999s → 3600s]") {
 		t.Fatalf("expected timeout clamp notice, got %q", res.Content)
 	}
 	res, err = runTool(t, tool, map[string]any{
@@ -875,7 +883,7 @@ func TestBashModeValidationAndTimeoutClamping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(res.Content, "Timeout clamped to 1s (requested 0.4s; allowed range 1-3600s).") {
+	if !strings.Contains(res.Content, "[timeout clamped: 0.4s → 1s]") {
 		t.Fatalf("expected fractional timeout clamp notice, got %q", res.Content)
 	}
 
@@ -888,7 +896,7 @@ func TestBashModeValidationAndTimeoutClamping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(res.Content, "pty requested but unavailable in this environment; ran without a terminal") || !strings.Contains(res.Content, "NOT_TTY") {
+	if !strings.Contains(res.Content, "[pty unavailable; ran without]") || !strings.Contains(res.Content, "NOT_TTY") {
 		t.Fatalf("expected pty fallback notice without terminal, got %q", res.Content)
 	}
 }
@@ -976,14 +984,18 @@ func TestBashAsyncSchemaConditionalAndRuntimeToggle(t *testing.T) {
 	if _, hasAsync := defaultProps["async"]; hasAsync {
 		t.Fatalf("expected default Definition() schema to omit async, got %+v", defaultProps)
 	}
-	// Disabled AsyncEnabled rejects async: true at execution time.
-	disabledTool, dir2 := newTestTool(t, func(cfg *Config) { cfg.AsyncEnabled = false })
-	if _, err := runTool(t, disabledTool, map[string]any{
-		"command": "echo hi",
-		"cwd":     dir2,
+	// v19.8.8 removed the parameter: a stale `async: true` neither errors nor
+	// backgrounds the call, which runs to its end and returns its output.
+	staleRes, err := tool.Execute(sdk.Context{}, map[string]any{
+		"command": "echo stale-async",
+		"cwd":     dir,
 		"async":   true,
-	}); err == nil || !strings.Contains(err.Error(), "Async bash execution is disabled") {
-		t.Fatalf("expected async disabled error, got %v", err)
+	})
+	if err != nil {
+		t.Fatalf("stale async parameter was refused: %v", err)
+	}
+	if tr, _ := staleRes.(sdk.ToolResult); !strings.Contains(tr.Content, "stale-async") || strings.Contains(tr.Content, "backgrounded") {
+		t.Fatalf("stale async parameter changed how the call ran: %q", tr.Content)
 	}
 
 	prevSetting := Setting

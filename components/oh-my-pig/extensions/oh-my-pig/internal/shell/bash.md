@@ -1,12 +1,11 @@
 Persistent bash.
-cwd will reset after each turn, don't rely on cd.
-`async` defers finite results but keeps the deadline (default 300s); `timeout: 0` for watchers and long jobs.
-`notify` (regex; implies `async`) sends each matching output line as a follow-up while the job runs, ahead of its result. Match only lines you'd act on: too many matches switch it off.
+Each call starts in the session cwd.
+Run finite commands directly (default deadline 300s). `timeout: 0` removes the deadline unless `tools.maxTimeout` caps it.
+`notify` reports matching output lines once backgrounded; it does not background a call. Match only lines you'd act on: too many matches switch it off.
 Don't trunc output by habit, result will be summarized and saved as an artifact.
 Long-lived services:
-- unique name; ready requires name; no async/timeout; pty defaults true.
+- Use `name` for a supervised server, `ready` to await startup. No command `timeout`; pty defaults true.
 - ready needs log regex or port (both if given); host defaults localhost, ready.timeout 30s.
 - `notify` (regex) sends each matching output line as a follow-up while the service runs.
-Non-`pty` calls still running after 60s (or 1s before `timeout`, if sooner) usually move to background job `bg_N` and keep running to `timeout`.
-No backgrounding when the client terminal runs the command or the job cap is reached.
-The result arrives automatically as a follow-up message. NEVER poll.
+Non-`pty` commands still running after 60s (or 1s before the deadline, if sooner) return a job ID unless the job cap is full.
+Need a job's outcome? Use `wait`, not `sleep; tail` or `while pgrep`. A build lock? Run the build; let it wait on the lock.

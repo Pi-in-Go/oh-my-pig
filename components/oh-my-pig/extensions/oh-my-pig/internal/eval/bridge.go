@@ -679,6 +679,7 @@ func dispatchShellCall(run *bridgeRun, rawArgs json.RawMessage) (any, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("sh() failed to start: %w", err)
 	}
+	raiseChildOOMScore(cmd.Process.Pid)
 	done := make(chan error, 1)
 	go func() {
 		done <- cmd.Wait()

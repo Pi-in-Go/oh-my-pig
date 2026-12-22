@@ -32,6 +32,7 @@ type ExecOptions struct {
 	SpillThreshold int
 	HeadBytes      int
 	TailBytes      int
+	TailLines      int
 	MaxColumns     int
 	ArtifactStore  *ArtifactStore
 	SessionID      string
@@ -73,6 +74,7 @@ func executeCommand(ctx context.Context, opts ExecOptions) (ExecResult, error) {
 		SpillThreshold: opts.SpillThreshold,
 		HeadBytes:      opts.HeadBytes,
 		TailBytes:      opts.TailBytes,
+		TailLines:      opts.TailLines,
 		MaxColumns:     opts.MaxColumns,
 		ArtifactStore:  opts.ArtifactStore,
 		SessionID:      opts.SessionID,
@@ -83,7 +85,7 @@ func executeCommand(ctx context.Context, opts ExecOptions) (ExecResult, error) {
 
 	if ctx.Err() != nil {
 		return ExecResult{
-			OutputSummary: sink.Dump("Command cancelled"),
+			OutputSummary: sink.Dump(cancelledNoticeBody),
 			Cancelled:     true,
 		}, nil
 	}
@@ -215,6 +217,7 @@ func executeCommand(ctx context.Context, opts ExecOptions) (ExecResult, error) {
 	}
 
 	pid := cmd.Process.Pid
+	RaiseChildOOMScore(pid)
 	attachProcessGroup(pid)
 	if opts.OnSpawnPGID != nil {
 		opts.OnSpawnPGID(pid)
@@ -301,7 +304,7 @@ func executeCommand(ctx context.Context, opts ExecOptions) (ExecResult, error) {
 		// stop accepting chunks, send SIGTERM to the process group and wait
 		// briefly for a fast exit (up to 100ms); if the process group is still
 		// finish the graceful SIGTERM->SIGKILL reap asynchronously so the job
-		// settles with `[Command cancelled]\n` immediately instead of stalling
+		// settles with `[cancelled]\n` immediately instead of stalling
 		// the full 2s grace window while the next `read proc://` runs.
 		acceptMu.Lock()
 		acceptingChunks = false
@@ -344,7 +347,7 @@ func executeCommand(ctx context.Context, opts ExecOptions) (ExecResult, error) {
 		case <-time.After(100 * time.Millisecond):
 		}
 		return ExecResult{
-			OutputSummary: sink.Dump("Command cancelled"),
+			OutputSummary: sink.Dump(cancelledNoticeBody),
 			Cancelled:     true,
 			UsedPTY:       usedPTY,
 			ShellNotes:    shellNotes,
@@ -379,11 +382,12 @@ func executeCommand(ctx context.Context, opts ExecOptions) (ExecResult, error) {
 	}
 
 	if timedOut {
-		notice := "Command timed out"
+		var timeoutSecs *float64
 		if opts.Timeout > 0 {
-			secs := formatSecondsLabel(opts.Timeout.Seconds())
-			notice = fmt.Sprintf("Command timed out after %s seconds", secs)
+			secs := opts.Timeout.Seconds()
+			timeoutSecs = &secs
 		}
+		notice := formatTimeoutNoticeBody(timeoutSecs)
 		return ExecResult{
 			OutputSummary: sink.Dump(notice),
 			Cancelled:     true,
@@ -395,7 +399,7 @@ func executeCommand(ctx context.Context, opts ExecOptions) (ExecResult, error) {
 
 	if cancelled {
 		return ExecResult{
-			OutputSummary: sink.Dump("Command cancelled"),
+			OutputSummary: sink.Dump(cancelledNoticeBody),
 			Cancelled:     true,
 			UsedPTY:       usedPTY,
 			ShellNotes:    shellNotes,

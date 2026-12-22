@@ -3,6 +3,7 @@ package shell
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +24,8 @@ const (
 	DefaultHeadBytes = 20 * 1024
 	// DefaultTailBytes is omp's tools.artifactTailBytes default (20 KiB).
 	DefaultTailBytes = 20 * 1024
+	// DefaultTailLines is omp's tools.artifactTailLines default.
+	DefaultTailLines = 500
 	// InlineCapSlackBytes is omp's INLINE_CAP_SLACK_BYTES (2 KiB notice slack
 	// added to tools.artifactSpillThreshold in resolveInlineByteCapBudget,
 	// packages/coding-agent/src/tools/output-meta.ts:537,553).
@@ -450,9 +453,15 @@ type OutputSummary struct {
 
 // OutputSinkOptions configures an OutputSink.
 type OutputSinkOptions struct {
-	SpillThreshold    int
-	HeadBytes         int
-	TailBytes         int // 0 => spill - head (default OutputSink split); >0 caps rolling tail when smaller than spill-head
+	SpillThreshold int
+	HeadBytes      int
+	// TailBytes is the tail window kept inline once output exceeds
+	// SpillThreshold (0 => whatever the head window leaves of it). Output that
+	// fits the threshold stays whole (tools/streaming-output.ts v19.8.8).
+	TailBytes int
+	// TailLines is the number of lines kept in each of the head and tail
+	// windows once output exceeds SpillThreshold (0 => unbounded).
+	TailLines         int
 	MaxColumns        int
 	ArtifactMaxBytes  int // 0 => DefaultArtifactMaxBytes; <0 => unbounded
 	ArtifactHeadBytes int // 0 => DefaultArtifactHeadBytes
@@ -475,6 +484,8 @@ type OutputSink struct {
 	spillThreshold    int
 	headLimit         int
 	tailLimit         int
+	tailWindowBytes   int // 0 => the whole rolling tail
+	windowLines       int // 0 => unbounded
 	maxColumns        int
 	artifactMaxBytes  int
 	artifactHeadLimit int
@@ -533,10 +544,9 @@ func NewOutputSink(opts OutputSinkOptions) *OutputSink {
 	if head > spill/2 {
 		head = spill / 2
 	}
+	// The rolling tail shares the inline budget with the head; the configured
+	// tail window is applied only once the output overflowed (composeBodyLocked).
 	tail := spill - head
-	if opts.TailBytes > 0 && opts.TailBytes < tail {
-		tail = opts.TailBytes
-	}
 
 	artMax := opts.ArtifactMaxBytes
 	if artMax == 0 {
@@ -564,6 +574,8 @@ func NewOutputSink(opts OutputSinkOptions) *OutputSink {
 		spillThreshold:    spill,
 		headLimit:         head,
 		tailLimit:         tail,
+		tailWindowBytes:   opts.TailBytes,
+		windowLines:       opts.TailLines,
 		maxColumns:        opts.MaxColumns,
 		artifactMaxBytes:  artMax,
 		artifactHeadLimit: artHead,
@@ -895,15 +907,37 @@ func (s *OutputSink) composeBodyLocked() (body string, outputBytes, outputLines,
 	if s.sawData {
 		totalLines = s.totalLines + 1
 	}
-	headBytes := len(s.headBuf)
-	tailBytes := len(s.tailBuf)
 	headStr := string(s.headBuf)
 	tailStr := string(s.tailBuf)
+	headBytes := len(headStr)
 
 	headLines = s.headLines
 	if headBytes > 0 && !strings.HasSuffix(headStr, "\n") {
 		headLines++
 	}
+	// tailStartsLine: the tail window is known to start on a line boundary.
+	tailStartsLine := false
+	if s.truncated {
+		// Output exceeded the spill threshold: cut both windows to their configured budgets.
+		if s.windowLines > 0 {
+			if head := firstLines(headStr, s.windowLines); head != headStr {
+				headStr = head
+				headBytes = len(head)
+				headLines = strings.Count(head, "\n")
+			}
+		}
+		if s.tailWindowBytes > 0 && len(tailStr) > s.tailWindowBytes {
+			start := utf8BoundaryForward([]byte(tailStr), len(tailStr)-s.tailWindowBytes)
+			tailStr = tailStr[start:]
+		}
+		if s.windowLines > 0 {
+			if cut := lastLines(tailStr, s.windowLines); cut != tailStr {
+				tailStartsLine = true
+				tailStr = cut
+			}
+		}
+	}
+	tailBytes := len(tailStr)
 	if tailBytes > 0 {
 		tailLines = strings.Count(tailStr, "\n") + 1
 	}
@@ -920,7 +954,10 @@ func (s *OutputSink) composeBodyLocked() (body string, outputBytes, outputLines,
 		if headCut >= 0 {
 			head = headStr[:headCut+1]
 		}
-		tailCut := strings.IndexByte(tailStr, '\n')
+		tailCut := -1
+		if !tailStartsLine {
+			tailCut = strings.IndexByte(tailStr, '\n')
+		}
 		tail := tailStr
 		if tailCut >= 0 && tailCut < len(tailStr)-1 {
 			tail = tailStr[tailCut+1:]
@@ -965,6 +1002,38 @@ func (s *OutputSink) composeBodyLocked() (body string, outputBytes, outputLines,
 	outputBytes = tailBytes
 	outputLines = tailLines
 	return body, outputBytes, outputLines, 0, tailLines, 0, 0
+}
+
+// firstLines returns the first maxLines lines of text, each with its newline.
+func firstLines(text string, maxLines int) string {
+	pos := -1
+	for i := 0; i < maxLines; i++ {
+		next := strings.IndexByte(text[pos+1:], '\n')
+		if next < 0 {
+			return text
+		}
+		pos += next + 1
+	}
+	return text[:pos+1]
+}
+
+// lastLines returns the last maxLines lines of text; a trailing newline ends
+// the last line rather than starting another.
+func lastLines(text string, maxLines int) string {
+	pos := len(text)
+	if strings.HasSuffix(text, "\n") {
+		pos = len(text) - 1
+	}
+	for i := 0; i < maxLines; i++ {
+		if pos <= 0 {
+			return text
+		}
+		pos = strings.LastIndexByte(text[:pos], '\n')
+		if pos < 0 {
+			return text
+		}
+	}
+	return text[pos+1:]
 }
 
 // Preview returns the current inline view without finalizing the sink.
@@ -1421,26 +1490,48 @@ func formatSummaryNotice(summary OutputSummary) string {
 	return "\n\n[" + strings.Join(parts, ". ") + "]"
 }
 
-// formatWallTimeNotice mirrors packages/tui/src/tools/bash.ts:247.
+// formatWallTimeNotice mirrors tools/details/bash.ts formatWallTimeNotice.
 func formatWallTimeNotice(wallTimeMS float64) string {
-	return fmt.Sprintf("Wall time: %.2f seconds", wallTimeMS/1000.0)
+	return fmt.Sprintf("[took %.2fs]", wallTimeMS/1000.0)
 }
 
-// formatExitCodeNotice mirrors packages/tui/src/tools/bash.ts:252.
+// formatExitCodeNotice mirrors tools/details/bash.ts formatExitCodeNotice.
 func formatExitCodeNotice(exitCode int) string {
-	return fmt.Sprintf("Command exited with code %d", exitCode)
+	return fmt.Sprintf("[exit code %d]", exitCode)
 }
 
-// formatBackgroundNotice mirrors packages/tui/src/tools/bash.ts:69.
-func formatBackgroundNotice(jobID string, timeoutSec *int) string {
-	deadline := " (no deadline)"
-	if timeoutSec != nil {
-		deadline = fmt.Sprintf(" (killed once it has run %ds in total; `timeout: 0` disables the deadline)", *timeoutSec)
+// Sink notice bodies; OutputSink.Dump brackets them (exec/bash-executor.ts).
+const (
+	cancelledNoticeBody = "cancelled"
+	abortedNotice       = "[aborted]"
+)
+
+// formatTimeoutNoticeBody mirrors tools/details/bash.ts formatTimeoutNotice:
+// the body of the notice on a run its deadline ended. Callers bracket it.
+func formatTimeoutNoticeBody(timeoutSec *float64) string {
+	if timeoutSec == nil {
+		return "timed out"
 	}
-	return fmt.Sprintf(
-		"Backgrounded as job %s%s; its output is injected into the conversation as a follow-up the moment it finishes. Do NOT poll for it (no `sleep`, `ps`, `pgrep`, `top`, `pidwait`, log tailing): every poll is a wasted turn. Do other work, or end your reply and wait to be woken.",
-		jobID, deadline,
-	)
+	secs := int(math.Floor(*timeoutSec + 0.5))
+	if secs < 1 {
+		secs = 1
+	}
+	return fmt.Sprintf("timed out after %ds", secs)
+}
+
+// formatBackgroundNotice mirrors tools/details/bash.ts formatBackgroundNotice:
+// the effective timeout of a newly backgrounded call (nil when disabled), and
+// optionally why the call left the foreground early.
+func formatBackgroundNotice(jobID string, timeoutSec *float64, reason string) string {
+	deadline := "no deadline"
+	if timeoutSec != nil {
+		deadline = fmt.Sprintf("deadline %ss total", formatSecondsLabel(*timeoutSec))
+	}
+	why := ""
+	if reason != "" {
+		why = " (" + reason + ")"
+	}
+	return fmt.Sprintf("[backgrounded as %s%s, %s; result arrives as follow-up; never poll]", jobID, why, deadline)
 }
 
 // kbToBytes converts omp's KB-denominated output limit settings

@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
@@ -108,16 +109,19 @@ type Config struct {
 	// a negative value disables the wall-time notice (used by tests not
 	// testing the notice so slow/loaded CI machines never alter expected text).
 	WallTimeNoticeMinMS float64
-	AsyncEnabled        bool
-	LaunchEnabled       bool
-	MaxTimeoutSec       int
-	SpillThreshold      int
-	HeadBytes           int
-	TailBytes           int
-	MaxColumns          int
-	InterceptorEnabled  bool
-	InterceptorRules    []InterceptorRule
-	AvailableTools      []string
+	// AsyncEnabled is unused: v19.8.8 removed `async.enabled` and bash's `async` parameter.
+	AsyncEnabled   bool
+	LaunchEnabled  bool
+	MaxTimeoutSec  int
+	SpillThreshold int
+	HeadBytes      int
+	TailBytes      int
+	// TailLines mirrors tools.artifactTailLines (0 => unbounded).
+	TailLines          int
+	MaxColumns         int
+	InterceptorEnabled bool
+	InterceptorRules   []InterceptorRule
+	AvailableTools     []string
 	// PersistentState, when true, persists new/changed shell variables,
 	// functions, aliases, and shell options across calls per session while
 	// resetting cwd on every call to the explicit `cwd` parameter or the
@@ -141,6 +145,8 @@ func DefaultConfig() Config {
 		MaxTimeoutSec:           0,
 		SpillThreshold:          DefaultSpillThreshold,
 		HeadBytes:               DefaultHeadBytes,
+		TailBytes:               DefaultTailBytes,
+		TailLines:               DefaultTailLines,
 		MaxColumns:              DefaultMaxColumns,
 		InterceptorEnabled:      false,
 		InterceptorRules:        DefaultInterceptorRules,
@@ -163,8 +169,7 @@ func (t *BashTool) wallTimeNoticeMinMS() float64 {
 }
 
 type bashSchemaFlags struct {
-	includePty   bool
-	includeAsync bool
+	includePty bool
 }
 
 // Runtime holds the process-wide registries backing `bash` and `proc://`.
@@ -323,21 +328,14 @@ func Register(e *sdk.Extension) {
 	_ = urls.Register(NewProcProtocolHandler(defaultRuntime))
 
 	tool := NewBashTool(DefaultConfig(), defaultRuntime)
-	const defaultIncludeAsync = false
-	bashDef := schemaorder.Apply(tool.DefinitionForSession(tool.cfg.LaunchEnabled, defaultIncludeAsync))
+	bashDef := schemaorder.Apply(tool.DefinitionForSession(tool.cfg.LaunchEnabled, false))
 	e.RegisterTool(intent.Tool(bashDef))
 	intent.RegisterSync(e, bashDef)
 
 	syncBashSchema := func(ctx sdk.Context) {
 		launchEnabled := readSettingBool(ctx, "launch.enabled", tool.cfg.LaunchEnabled)
-		want := bashSchemaFlags{
-			includePty:   ctx.HasUI() || launchEnabled,
-			includeAsync: false, // omp 19.5.1 removed async from advertised bash schema unconditionally
-		}
-		baseline := bashSchemaFlags{
-			includePty:   tool.cfg.LaunchEnabled,
-			includeAsync: defaultIncludeAsync,
-		}
+		want := bashSchemaFlags{includePty: ctx.HasUI() || launchEnabled}
+		baseline := bashSchemaFlags{includePty: tool.cfg.LaunchEnabled}
 		sid := strictSessionID(ctx)
 		if sid != "" {
 			if !tool.runtime.shouldUpdateBashSchema(sid, want, baseline) {
@@ -346,7 +344,7 @@ func Register(e *sdk.Extension) {
 		} else if want == baseline {
 			return
 		}
-		ctx.RegisterTool(intent.ToolForContext(ctx, schemaorder.Apply(tool.DefinitionForSession(want.includePty, want.includeAsync))))
+		ctx.RegisterTool(intent.ToolForContext(ctx, schemaorder.Apply(tool.DefinitionForSession(want.includePty, false))))
 	}
 
 	// Note: EventToolCall approval veto for bash (and every other tool) is
@@ -354,8 +352,7 @@ func Register(e *sdk.Extension) {
 	// with internal/approval via init() so there is only ONE EventToolCall veto.
 	// See internal/approval/UPSTREAM.md and WIRING NEEDED.
 	// delivery, and adjust the bash schema for headless sessions (omit `pty`
-	// when no UI and services are disabled, matching tools/bash.ts:1035-1045)
-	// and conditional `async` (`async.enabled`, omitted by default as in v19.5.1).
+	// when no UI and services are disabled, matching tools/bash.ts).
 	e.OnSessionStart(func(ctx sdk.Context, _ map[string]any) (any, error) {
 		if sid := strictSessionID(ctx); sid != "" {
 			jobs.BindSession(sid, ctx)
@@ -390,12 +387,18 @@ func NewBashTool(cfg Config, rt *Runtime) *BashTool {
 // Runtime returns the Runtime backing this BashTool.
 func (t *BashTool) Runtime() *Runtime { return t.runtime }
 
+// foregroundWindowForTests, when non-zero, replaces the foreground window of
+// every call (negative: start as a background job at once). The window is a
+// constant in production (auto-background.ts FOREGROUND_WINDOW_MS); only tests
+// set this.
+var foregroundWindowForTests atomic.Int64
+
 // bashParametersSchema returns omp's JSON Schema for the `bash` tool:
 // when includePty is false (headless session without service launch), `pty` is
-// omitted; when includeAsync is false (default in v19.5.1), `async` is omitted.
-func bashParametersSchema(includePty, includeAsync bool) sdk.Schema {
+// omitted. v19.8.8 has no `async` parameter.
+func bashParametersSchema(includePty bool) sdk.Schema {
 	timeoutDesc := fmt.Sprintf(
-		"timeout in seconds; 0 disables the command deadline; nonzero values are clamped to %d-%d",
+		"timeout in seconds; 0 disables the command deadline unless tools.maxTimeout caps it; nonzero values are clamped to %d-%d",
 		MinTimeoutSec, MaxTimeoutSec,
 	)
 	readyProps := map[string]any{
@@ -411,7 +414,7 @@ func bashParametersSchema(includePty, includeAsync bool) sdk.Schema {
 		"name": map[string]any{
 			"type":        "string",
 			"pattern":     `^(?:\s*|[A-Za-z0-9][A-Za-z0-9._-]{0,47})$`,
-			"description": "starts a long-lived supervised service under this name; omit for finite commands, async jobs included. 1-48 of [A-Za-z0-9._-]",
+			"description": "starts a long-lived supervised service under this name; omit for finite commands. 1-48 of [A-Za-z0-9._-]",
 		},
 		"ready": map[string]any{
 			"type":                 "object",
@@ -419,9 +422,6 @@ func bashParametersSchema(includePty, includeAsync bool) sdk.Schema {
 			"properties":           readyProps,
 			"additionalProperties": false,
 		},
-	}
-	if includeAsync {
-		props["async"] = map[string]any{"type": "boolean"}
 	}
 	if includePty {
 		props["pty"] = map[string]any{"type": "boolean"}
@@ -435,8 +435,6 @@ func bashParametersSchema(includePty, includeAsync bool) sdk.Schema {
 }
 
 // Definition returns the sdk.ToolDefinition for omp's `bash` tool.
-// By default `async` is omitted from the advertised schema (matching v19.5.1);
-// sessions with `async.enabled: true` advertise `async` via OnSessionStart.
 func (t *BashTool) Definition() sdk.ToolDefinition {
 	return t.DefinitionForSession(t.cfg.LaunchEnabled, false)
 }
@@ -448,13 +446,14 @@ func (t *BashTool) DefinitionForUI(includePty bool) sdk.ToolDefinition {
 }
 
 // DefinitionForSession returns the ToolDefinition tailored to whether `pty`
-// and `async` should appear in the advertised `bash` tool schema.
-func (t *BashTool) DefinitionForSession(includePty, includeAsync bool) sdk.ToolDefinition {
+// should appear in the advertised `bash` tool schema. The second argument is
+// ignored: v19.8.8's bash has no `async` parameter.
+func (t *BashTool) DefinitionForSession(includePty, _ bool) sdk.ToolDefinition {
 	return sdk.ToolDefinition{
 		Name:          "bash",
 		Label:         "Bash",
 		Description:   strings.TrimSpace(bashDescription),
-		Parameters:    bashParametersSchema(includePty, includeAsync),
+		Parameters:    bashParametersSchema(includePty),
 		ExecutionMode: "parallel",
 		Execute:       t.Execute,
 		PrepareLoadout: func(loadout sdk.ToolLoadout) *sdk.ToolLoadoutChanges {
@@ -474,7 +473,6 @@ type bashInput struct {
 	Name       string
 	RawReady   map[string]any
 	Ready      *ServiceReady
-	Async      bool
 	Notify     string
 	HasPty     bool
 	Pty        bool
@@ -507,9 +505,6 @@ func parseBashInput(params map[string]any) (bashInput, error) {
 	}
 	if s, ok := params["name"].(string); ok {
 		in.Name = strings.TrimSpace(s)
-	}
-	if b, ok := params["async"].(bool); ok {
-		in.Async = b
 	}
 	if s, ok := params["notify"].(string); ok {
 		in.Notify = strings.TrimSpace(s)
@@ -594,16 +589,13 @@ func clampTimeoutFloat(requestedSec float64, maxTimeoutSec int) float64 {
 	return t
 }
 
-func formatTimeoutClampNotice(requestedSec, effectiveSec float64, maxTimeoutSec int) string {
+// formatTimeoutClampNotice mirrors tools/details/bash.ts formatTimeoutClampNotice.
+// maxTimeoutSec is unused: v19.8.8 no longer names the limit that clamped.
+func formatTimeoutClampNotice(requestedSec, effectiveSec float64, _ int) string {
 	if requestedSec == effectiveSec {
 		return ""
 	}
-	limit := fmt.Sprintf("allowed range %d-%ds", MinTimeoutSec, MaxTimeoutSec)
-	if maxTimeoutSec > 0 && effectiveSec == float64(maxTimeoutSec) && maxTimeoutSec < MaxTimeoutSec {
-		limit = fmt.Sprintf("global tools.maxTimeout ceiling %ds", maxTimeoutSec)
-	}
-	return fmt.Sprintf("Timeout clamped to %ss (requested %ss; %s).",
-		formatSecondsLabel(effectiveSec), formatSecondsLabel(requestedSec), limit)
+	return fmt.Sprintf("[timeout clamped: %ss → %ss]", formatSecondsLabel(requestedSec), formatSecondsLabel(effectiveSec))
 }
 
 func timeoutDetailValue(secs float64) any {
@@ -674,7 +666,6 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 	}
 
 	// Mode validation (upstream: bash.ts:1848-1894).
-	asyncRequested := in.Async || (in.Notify != "" && in.Name == "")
 	var pendingNotices []string
 
 	// Resolve live session settings at call time matching omp's upstream units:
@@ -691,11 +682,15 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 	// packages/coding-agent/src/tools/output-meta.ts:508-563;
 	// packages/coding-agent/src/tools/bash.ts:1009-1013,1856,1877,2044,2098-2105
 	launchEnabled := readSettingBool(ctx, "launch.enabled", t.cfg.LaunchEnabled)
-	asyncEnabled := readSettingBool(ctx, "async.enabled", t.cfg.AsyncEnabled)
-	autoBgEnabled := readSettingBool(ctx, "bash.autoBackground.enabled", t.cfg.AutoBackgroundEnabled)
+	// v19.8.8 removed `async.enabled`, `bash.autoBackground.enabled` and
+	// `bash.autoBackground.thresholdMs`: a non-pty call always leaves the
+	// foreground after the fixed window bash shares with eval
+	// (async/auto-background.ts FOREGROUND_WINDOW_MS). Config keeps the two
+	// fields for embedders and tests; no setting feeds them.
+	autoBgEnabled := t.cfg.AutoBackgroundEnabled
 	autoBgThreshold := t.cfg.AutoBackgroundThreshold
-	if rawMs := readSettingFloat(ctx, "bash.autoBackground.thresholdMs", -1); rawMs >= 0 {
-		autoBgThreshold = time.Duration(math.Floor(rawMs)) * time.Millisecond
+	if w := foregroundWindowForTests.Load(); w != 0 {
+		autoBgEnabled, autoBgThreshold = true, time.Duration(w)
 	}
 	spillThreshold := t.cfg.SpillThreshold
 	if rawKB := readSettingFloat(ctx, "tools.artifactSpillThreshold", -1); rawKB > 0 {
@@ -705,17 +700,17 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 	if rawKB := readSettingFloat(ctx, "tools.artifactHeadBytes", -1); rawKB >= 0 {
 		headBytes = kbToBytes(rawKB)
 	}
-	// tools.artifactTailBytes (KB, default 20): in omp OutputSink uses
-	// tailLimit = spillThreshold - headLimit (streaming-output.ts:1022-1023,1269)
-	// where default 50 KiB - 20 KiB = 30 KiB, while spillLargeResultToArtifact
-	// (output-meta.ts:646) uses headBytes + tailBytes. Honour an explicit smaller
-	// non-default tail cap when configured, without shrinking the default 50 KiB
-	// OutputSink budget (50 - 20 = 30 KiB) when settings holds the default 20.
+	// tools.artifactTailBytes (KB, default 20) and tools.artifactTailLines
+	// (default 500): the tail window, and the lines per head/tail window, kept
+	// inline once output exceeds the spill threshold (output-meta.ts
+	// resolveOutputSinkWindows, v19.8.8). Output within the threshold stays whole.
 	tailBytes := t.cfg.TailBytes
-	if rawKB := readSettingFloat(ctx, "tools.artifactTailBytes", -1); rawKB > 0 {
-		if rawKB != 20 {
-			tailBytes = kbToBytes(rawKB)
-		}
+	if rawKB := readSettingFloat(ctx, "tools.artifactTailBytes", -1); rawKB >= 0 {
+		tailBytes = kbToBytes(rawKB)
+	}
+	tailLines := t.cfg.TailLines
+	if raw := readSettingFloat(ctx, "tools.artifactTailLines", -1); raw >= 0 {
+		tailLines = int(math.Floor(raw))
 	}
 	maxColumns := t.cfg.MaxColumns
 	if rawCols := readSettingFloat(ctx, "tools.outputMaxColumns", -1); rawCols >= 0 {
@@ -729,23 +724,19 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 		if !serviceNameRE.MatchString(in.Name) {
 			return nil, sdk.NewToolError("Service name must be 1-48 letters, numbers, dots, underscores, or hyphens")
 		}
-		if in.Ready == nil && (in.Async || in.HasTimeout) {
-			return nil, sdk.NewToolError("`name` starts a long-lived service, which takes no async or timeout. Omit `name` for a finite command (async jobs included), or drop async/timeout to start a service.")
+		// Without a readiness condition nothing marks this as a service but
+		// `name`, while a timeout asks for a finite command: refuse rather than guess.
+		if in.Ready == nil && in.HasTimeout {
+			return nil, sdk.NewToolError("`name` starts a long-lived service, which takes no command timeout. Omit `name` for a finite command, or drop timeout to start a service.")
 		}
 		if in.HasTimeout {
-			pendingNotices = append(pendingNotices, "Ignored timeout: service-only; readiness follows ready.timeout.")
-		}
-		if in.Async {
-			pendingNotices = append(pendingNotices, "Ignored async: service-only; a service start is asynchronous already.")
+			pendingNotices = append(pendingNotices, "[timeout ignored: use ready.timeout]")
 		}
 		if in.Ready == nil && hasRawReadyHint(in.RawReady) {
-			pendingNotices = append(pendingNotices, "Ignored ready: it needs log or port; the service started without a readiness wait.")
+			pendingNotices = append(pendingNotices, "[ready ignored: needs log or port]")
 		}
 	} else if in.Ready != nil {
-		pendingNotices = append(pendingNotices, "Ignored ready: service-only, and no service name was given.")
-	}
-	if in.Name == "" && asyncRequested && !asyncEnabled {
-		return nil, sdk.NewToolError("Async bash execution is disabled. Enable async.enabled to use async mode.")
+		pendingNotices = append(pendingNotices, "[ready ignored: needs name]")
 	}
 
 	var notifyPattern *NotifyPattern
@@ -756,7 +747,7 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 		if compErr != nil {
 			return nil, sdk.NewToolError(compErr.Error())
 		}
-		notifyNotice = fmt.Sprintf("Output lines matching /%s/ arrive as follow-ups while it runs.", in.Notify)
+		notifyNotice = fmt.Sprintf("[/%s/ matches arrive as follow-ups]", in.Notify)
 	}
 
 	// Collect mounted/special tool command names for interceptor bypass and PTY refusal.
@@ -796,9 +787,16 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 		return nil, sdk.NewToolError(rgErr.Error())
 	}
 	// Checked BEFORE DirectCommand and before any spawn so nothing runs.
-	if in.Pty {
+	// A tool command exists only in the shell a finite bash call runs: neither a
+	// service's own shell process nor a pty's terminal can run it
+	// (tools/bash.ts v19.8.8). omp says "embedded shell"; here it is the call's
+	// shell, which alone gets the tool-command preamble.
+	if in.Name != "" || in.Pty {
 		if invoked := detectInvokedToolCommand(ctx, rawCommand, command, toolCmdSet); invoked != "" {
-			return nil, sdk.NewToolError(fmt.Sprintf("`%s` is a session tool command and cannot run in a PTY; run it without `pty`.", invoked))
+			if in.Name != "" {
+				return nil, sdk.NewToolError(fmt.Sprintf("`%s` runs only in the embedded shell and cannot run in a service; run it in a bash call without `name`.", invoked))
+			}
+			return nil, sdk.NewToolError(fmt.Sprintf("`%s` runs only in the embedded shell and cannot run in a PTY; run it without `pty`.", invoked))
 		}
 	}
 	// Resolve and validate working directory (upstream: bash.ts:686, 1944-1975).
@@ -900,12 +898,18 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 	if in.HasTimeout {
 		requestedTimeoutSec = in.Timeout
 	}
-	timeoutDisabled := in.HasTimeout && in.Timeout == 0
+	// `timeout: 0` asks for no deadline; a positive `tools.maxTimeout` caps it
+	// like any other value (tools/bash.ts v19.8.8, #21164).
+	timeoutDisabled := in.HasTimeout && in.Timeout == 0 && maxTimeoutSec <= 0
 	var timeoutSec *float64
 	var timeoutDur *time.Duration
 	var directTimeout time.Duration
 	if !timeoutDisabled {
-		eff := clampTimeoutFloat(requestedTimeoutSec, maxTimeoutSec)
+		toClamp := requestedTimeoutSec
+		if requestedTimeoutSec == 0 {
+			toClamp = float64(maxTimeoutSec)
+		}
+		eff := clampTimeoutFloat(toClamp, maxTimeoutSec)
 		timeoutSec = &eff
 		d := time.Duration(eff * float64(time.Second))
 		timeoutDur = &d
@@ -919,7 +923,7 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 	// invoking a tool command; never invoke DirectCommand when `in.Pty` is true
 	// so a misconfigured nil InvokedCommand/CommandNames can never execute a
 	// tool command under `pty: true`.
-	if in.Name == "" && !asyncRequested && !in.Pty && DirectCommand != nil {
+	if in.Name == "" && !in.Pty && DirectCommand != nil {
 		start := t.now()
 		if out, exitCode, timedOut, cancelled, handled := DirectCommand(ctx, command, commandCwd, directTimeout); handled {
 			wallMS := float64(t.now().Sub(start).Microseconds()) / 1000.0
@@ -932,6 +936,7 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 				SpillThreshold: spillThreshold,
 				HeadBytes:      headBytes,
 				TailBytes:      tailBytes,
+				TailLines:      tailLines,
 				MaxColumns:     maxColumns,
 				ArtifactStore:  t.runtime.Artifacts,
 				SessionID:      sessionKey,
@@ -941,10 +946,7 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 			var res ExecResult
 			switch {
 			case timedOut:
-				notice := "Command timed out"
-				if timeoutSec != nil {
-					notice = fmt.Sprintf("Command timed out after %s seconds", formatSecondsLabel(*timeoutSec))
-				}
+				notice := formatTimeoutNoticeBody(timeoutSec)
 				res = ExecResult{
 					OutputSummary: sink.Dump(notice),
 					Cancelled:     true,
@@ -952,7 +954,7 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 				}
 			case cancelled:
 				res = ExecResult{
-					OutputSummary: sink.Dump("Command cancelled"),
+					OutputSummary: sink.Dump(cancelledNoticeBody),
 					Cancelled:     true,
 				}
 			default:
@@ -1038,6 +1040,7 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 			spillThreshold:  spillThreshold,
 			headBytes:       headBytes,
 			tailBytes:       tailBytes,
+			tailLines:       tailLines,
 			maxColumns:      maxColumns,
 			direnvDiff:      direnvDiff,
 		})
@@ -1051,42 +1054,6 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 		if notice := formatTimeoutClampNotice(requestedTimeoutSec, *timeoutSec, maxTimeoutSec); notice != "" {
 			pendingNotices = append(pendingNotices, notice)
 		}
-	}
-
-	// Explicit async mode (or `notify` without `name`, upstream: bash.ts:2052).
-	if asyncRequested {
-		job, _, regErr := t.startManagedJob(ctx, managedJobParams{
-			command:             runCommand,
-			displayCommand:      command,
-			commandCwd:          commandCwd,
-			sessionKey:          sessionKey,
-			sessionFile:         sessionFile,
-			toolCallID:          toolCallID,
-			intent:              intent.For(ctx, toolCallID),
-			useSessionState:     false,
-			timeoutDur:          timeoutDur,
-			timeoutSec:          timeoutSec,
-			requestedTimeoutSec: requestedTimeoutSec,
-			notices:             pendingNotices,
-			foreground:          false,
-			notify:              notifyPattern,
-			preamble:            preambleText,
-			preambleRelease:     preambleRelease,
-			spillThreshold:      spillThreshold,
-			headBytes:           headBytes,
-			tailBytes:           tailBytes,
-			maxColumns:          maxColumns,
-			direnvDiff:          direnvDiff,
-		})
-		if regErr != nil {
-			return nil, sdk.NewToolError(regErr.Error())
-		}
-		releaseOwned = false // job goroutine calls preambleRelease on finish
-		startNotices := pendingNotices
-		if notifyNotice != "" {
-			startNotices = append(append([]string(nil), pendingNotices...), notifyNotice)
-		}
-		return stampCwd(buildBackgroundStartResult(job.id, "", timeoutSec, requestedTimeoutSec, startNotices)), nil
 	}
 
 	// Auto-background mode for non-PTY calls (upstream: bash.ts:2097).
@@ -1112,11 +1079,13 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 			requestedTimeoutSec: requestedTimeoutSec,
 			notices:             pendingNotices,
 			foreground:          !startBackgrounded,
+			notify:              notifyPattern,
 			preamble:            preambleText,
 			preambleRelease:     preambleRelease,
 			spillThreshold:      spillThreshold,
 			headBytes:           headBytes,
 			tailBytes:           tailBytes,
+			tailLines:           tailLines,
 			maxColumns:          maxColumns,
 			direnvDiff:          direnvDiff,
 		})
@@ -1124,8 +1093,14 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 			return nil, sdk.NewToolError(regErr.Error())
 		}
 		releaseOwned = false // job goroutine calls preambleRelease on finish
+		// `notify` reports matching lines only once the call is backgrounded;
+		// the notice says which output reaches the model before the command ends.
+		startNotices := pendingNotices
+		if notifyNotice != "" {
+			startNotices = append(append([]string(nil), pendingNotices...), notifyNotice)
+		}
 		if startBackgrounded {
-			return stampCwd(buildBackgroundStartResult(job.id, "", timeoutSec, requestedTimeoutSec, pendingNotices)), nil
+			return stampCwd(buildBackgroundStartResult(job.id, "", timeoutSec, requestedTimeoutSec, startNotices)), nil
 		}
 
 		timer := time.NewTimer(waitBudget)
@@ -1143,13 +1118,13 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 			t.runtime.Jobs.releaseForegroundJob(job.id)
 			latest := job.snapshot().ProgressText
 			if latest == "" {
-				latest = "Command aborted"
+				latest = abortedNotice
 			}
 			return nil, sdk.NewToolError(latest)
 		case <-timer.C:
 			t.runtime.Jobs.promoteToBackground(job.id)
 			latest := job.snapshot().ProgressText
-			return stampCwd(buildBackgroundStartResult(job.id, latest, timeoutSec, requestedTimeoutSec, pendingNotices)), nil
+			return stampCwd(buildBackgroundStartResult(job.id, latest, timeoutSec, requestedTimeoutSec, startNotices)), nil
 		}
 	}
 
@@ -1159,7 +1134,7 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 	// and run without a terminal (preventing password/interactive prompts from
 	// hanging until the deadline). Named services keep a real Unix PTY.
 	if in.Pty {
-		pendingNotices = append(pendingNotices, "pty requested but unavailable in this environment; ran without a terminal")
+		pendingNotices = append(pendingNotices, "[pty unavailable; ran without]")
 	}
 
 	runCtx, cancelRun := context.WithCancel(context.Background())
@@ -1204,6 +1179,7 @@ func (t *BashTool) Execute(ctx sdk.Context, params map[string]any) (any, error) 
 		SpillThreshold: spillThreshold,
 		HeadBytes:      headBytes,
 		TailBytes:      tailBytes,
+		TailLines:      tailLines,
 		MaxColumns:     maxColumns,
 		ArtifactStore:  t.runtime.Artifacts,
 		SessionID:      sessionKey,
@@ -1266,6 +1242,7 @@ type managedJobParams struct {
 	spillThreshold      int
 	headBytes           int
 	tailBytes           int
+	tailLines           int
 	maxColumns          int
 	direnvDiff          *DirenvExportDiff
 }
@@ -1335,6 +1312,11 @@ func (t *BashTool) startManagedJob(ctx sdk.Context, p managedJobParams) (*manage
 		var notifier *OutputNotifier
 		if p.notify != nil {
 			notifier = NewOutputNotifier(p.notify, func(batch NotifyBatch) {
+				// `notify` does not background a call: while the call still
+				// waits on the run in the foreground, its result carries the output.
+				if t.runtime.Jobs.isForeground(jobID) {
+					return
+				}
 				running := true
 				if j, ok := jobs.Get(p.sessionKey, jobID); ok {
 					running = j.Status() == "running"
@@ -1367,6 +1349,7 @@ func (t *BashTool) startManagedJob(ctx sdk.Context, p managedJobParams) (*manage
 			SpillThreshold: p.spillThreshold,
 			HeadBytes:      p.headBytes,
 			TailBytes:      p.tailBytes,
+			TailLines:      p.tailLines,
 			MaxColumns:     p.maxColumns,
 			ArtifactStore:  t.runtime.Artifacts,
 			SessionID:      p.sessionKey,
@@ -1479,12 +1462,12 @@ func buildCompletedResultWithOptions(
 		out := res.Output
 		var msg string
 		switch {
-		case strings.HasPrefix(out, "[Command cancelled]"):
+		case strings.HasPrefix(out, "["+cancelledNoticeBody+"]"):
 			msg = out
 		case out != "":
-			msg = out + "\n\n[Command aborted]"
+			msg = out + "\n\n" + abortedNotice
 		default:
-			msg = "Command aborted"
+			msg = abortedNotice
 		}
 		if res.ArtifactError != "" {
 			msg += "\n\n[" + formatArtifactErrorNotice(res.ArtifactError) + "]"
@@ -1546,10 +1529,7 @@ func buildCompletedResultWithOptions(
 
 	if res.TimedOut {
 		details["timedOut"] = true
-		msg := "Command timed out"
-		if timeoutSec != nil {
-			msg = fmt.Sprintf("Command timed out after %s seconds", formatSecondsLabel(*timeoutSec))
-		}
+		msg := formatTimeoutNoticeBody(timeoutSec)
 		if body != "["+msg+"]" && !strings.HasPrefix(body, "["+msg+"]\n") {
 			outputLines = append(outputLines, "", "["+msg+"]")
 		}
@@ -1567,7 +1547,7 @@ func buildCompletedResultWithOptions(
 		if res.ArtifactError != "" {
 			captureNotice = "\n\n[" + formatArtifactErrorNotice(res.ArtifactError) + "]"
 		}
-		return sdk.ToolResult{}, sdk.NewToolError(strings.Join(outputLines, "\n") + "\n\nCommand failed: missing exit status" + captureNotice)
+		return sdk.ToolResult{}, sdk.NewToolError(strings.Join(outputLines, "\n") + "\n\n[missing exit status]" + captureNotice)
 	}
 
 	capped := enforceInlineByteCap(strings.Join(outputLines, "\n"), inlineByteCap, res.ArtifactURL)
@@ -1595,7 +1575,6 @@ func buildBackgroundStartResult(
 			"type":  "bash",
 		},
 	}
-	var noticeTimeoutSec *int
 	if timeoutSec == nil {
 		details["timeoutDisabled"] = true
 	} else {
@@ -1603,8 +1582,6 @@ func buildBackgroundStartResult(
 		if requestedTimeoutSec != *timeoutSec {
 			details["requestedTimeoutSeconds"] = timeoutDetailValue(requestedTimeoutSec)
 		}
-		rounded := int(math.Round(*timeoutSec))
-		noticeTimeoutSec = &rounded
 	}
 	var lines []string
 	trimmedPreview := strings.TrimRight(previewText, " \t\r\n")
@@ -1615,7 +1592,7 @@ func buildBackgroundStartResult(
 		lines = append(lines, notices...)
 		lines = append(lines, "")
 	}
-	lines = append(lines, formatBackgroundNotice(jobID, noticeTimeoutSec))
+	lines = append(lines, formatBackgroundNotice(jobID, timeoutSec, ""))
 	return sdk.ToolResult{
 		Content: strings.Join(lines, "\n"),
 		Details: details,
@@ -1646,6 +1623,7 @@ type serviceExecParams struct {
 	spillThreshold  int
 	headBytes       int
 	tailBytes       int
+	tailLines       int
 	maxColumns      int
 	direnvDiff      *DirenvExportDiff
 }
@@ -1764,6 +1742,7 @@ func (t *BashTool) executeService(ctx sdk.Context, p serviceExecParams) (any, er
 		SpillThreshold: p.spillThreshold,
 		HeadBytes:      p.headBytes,
 		TailBytes:      p.tailBytes,
+		TailLines:      p.tailLines,
 		MaxColumns:     p.maxColumns,
 		ArtifactStore:  t.runtime.Artifacts,
 		SessionID:      p.sessionKey,
@@ -1850,6 +1829,7 @@ func (t *BashTool) executeService(ctx sdk.Context, p serviceExecParams) (any, er
 	_ = childSide.Close()
 
 	svc.pid = cmd.Process.Pid
+	RaiseChildOOMScore(svc.pid)
 	attachProcessGroup(svc.pid)
 	svc.usedPTY = usedPTY
 	svc.stdin = stdinW
@@ -2003,7 +1983,7 @@ func (t *BashTool) executeService(ctx sdk.Context, p serviceExecParams) (any, er
 			case <-svc.done:
 				goto settled
 			case <-ctx.Done():
-				return nil, sdk.NewToolError("Command aborted")
+				return nil, sdk.NewToolError(abortedNotice)
 			case <-deadline.C:
 				readyTimedOut = true
 				goto settled

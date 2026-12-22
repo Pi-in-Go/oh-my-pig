@@ -6,36 +6,24 @@ import (
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 )
 
-func TestBashReapBackgroundSetting(t *testing.T) {
+// v19.8.8 removed `bash.reapBackground`: an interactive session always stops
+// the shell children it left, and the setting can no longer turn that off.
+func TestBashReapBackgroundIgnoresTheRemovedSetting(t *testing.T) {
 	origSetting := Setting
 	t.Cleanup(func() { Setting = origSetting })
 
 	var ctx sdk.Context
-	// Default (unset) -> true.
 	Setting = func(_ sdk.Context, _ string) any { return nil }
 	if !shouldReapBackground(ctx, false) {
-		t.Fatal("expected bash.reapBackground default true")
+		t.Fatal("an interactive session must reap its background children")
 	}
-
-	// Explicit false -> false (disables PGID tracking/reap on EndSession).
 	Setting = func(_ sdk.Context, key string) any {
 		if key == "bash.reapBackground" {
 			return false
 		}
 		return nil
 	}
-	if shouldReapBackground(ctx, false) {
-		t.Fatal("expected bash.reapBackground=false to disable reaping")
-	}
-
-	// Explicit true -> true.
-	Setting = func(_ sdk.Context, key string) any {
-		if key == "bash.reapBackground" {
-			return true
-		}
-		return nil
-	}
 	if !shouldReapBackground(ctx, false) {
-		t.Fatal("expected bash.reapBackground=true to enable reaping")
+		t.Fatal("bash.reapBackground=false still disables reaping")
 	}
 }
