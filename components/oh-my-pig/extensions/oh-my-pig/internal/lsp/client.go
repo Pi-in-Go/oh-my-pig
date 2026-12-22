@@ -1518,6 +1518,47 @@ func (c *Client) saveIncludesText() bool {
 // timeout (falling back to 30s when neither ctx deadline nor timeout is set).
 // upstream: packages/coding-agent/src/lsp/client.ts:sendRequest
 func (c *Client) SendRequest(ctx context.Context, method string, params any, timeout time.Duration) (json.RawMessage, error) {
+	started := time.Now()
+	result, err := c.sendRequestOnce(ctx, method, params, timeout)
+	// A server cancels a request with ContentModified (-32801) when its state changed
+	// under it: another document was synced, a watched file changed, or a checkout
+	// added with didChangeWorkspaceFolders is being indexed. LSP asks clients to retry
+	// them. A command is never re-run: the server may have acted on it before cancelling.
+	var rpcErr *LspResponseError
+	if err == nil || !errors.As(err, &rpcErr) || !rpcErr.HasCode || rpcErr.Code != lspContentModified || method == "workspace/executeCommand" {
+		return result, err
+	}
+	// The retry waits out a project load in progress and spends what is left of the
+	// first attempt's budget, the default included.
+	budget := timeout
+	if budget <= 0 {
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			budget = defaultRequestTimeout
+		}
+	}
+	waitCtx, cancel := ctx, context.CancelFunc(func() {})
+	if budget > 0 {
+		waitCtx, cancel = context.WithDeadline(ctx, started.Add(budget))
+	}
+	waitErr := c.WaitForProjectLoaded(waitCtx)
+	cancel()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	if budget <= 0 {
+		if waitErr != nil {
+			return nil, err
+		}
+		return c.sendRequestOnce(ctx, method, params, 0)
+	}
+	remaining := time.Until(started.Add(budget))
+	if remaining <= 0 {
+		return nil, err
+	}
+	return c.sendRequestOnce(ctx, method, params, remaining)
+}
+
+func (c *Client) sendRequestOnce(ctx context.Context, method string, params any, timeout time.Duration) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1767,6 +1808,43 @@ func (c *Client) EnsureFileOpen(ctx context.Context, m *ClientManager, filePath 
 	}
 	c.trackOpenedFile(uri, langID, version, content)
 	return nil
+}
+
+// OpenEditedDocuments opens every existing file a workspace edit changes text
+// in that the client does not hold open; true when any was opened.
+//
+// A server answers for an unopened file from its own index, which trails an
+// edit made outside the agent until the file watcher reports it, so its ranges
+// can land on unrelated text (omp #23553). An opened document carries the disk
+// text: a caller that gets true re-issues its request to get ranges computed
+// against disk.
+// upstream: packages/coding-agent/src/lsp/client.ts:openEditedDocuments
+func (c *Client) OpenEditedDocuments(ctx context.Context, m *ClientManager, edit *WorkspaceEdit) (bool, error) {
+	isOpen := func(uri string) bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		_, ok := c.openFiles[canonicalURIKey(uri)]
+		return ok
+	}
+	opened := false
+	_, order := flattenWorkspaceTextEdits(edit)
+	for _, editedURI := range order {
+		if !strings.HasPrefix(editedURI, "file://") {
+			continue
+		}
+		filePath := uriToFile(editedURI)
+		uri := fileToUri(filePath)
+		if isOpen(uri) {
+			continue
+		}
+		if err := c.EnsureFileOpen(ctx, m, filePath); err != nil {
+			return opened, err
+		}
+		if isOpen(uri) {
+			opened = true
+		}
+	}
+	return opened, nil
 }
 
 // ReconcileFileFromDisk ensures the server holds the current disk contents of

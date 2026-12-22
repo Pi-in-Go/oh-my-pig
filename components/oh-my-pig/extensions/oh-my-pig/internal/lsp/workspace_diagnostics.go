@@ -17,9 +17,13 @@ import (
 // upstream: packages/coding-agent/src/lsp/workspace-diagnostics.ts
 
 type ProjectType struct {
-	Type        string
+	Type string
+	// Command is the checker argv; empty when no checker applies or its
+	// executable is not installed.
 	Command     []string
 	Description string
+	// Skipped is reported in place of checker output when Command is empty.
+	Skipped string
 }
 
 const maxConcurrentCheckers = 2
@@ -85,6 +89,8 @@ func resolveGoWorkspaceDiagnosticsCommand(ctx context.Context, cwd string) []str
 	return append([]string{"go", "build"}, patterns...)
 }
 
+const tscNotFound = "TypeScript check skipped: no `tsc` in node_modules/.bin or on PATH, so the workspace was not type checked. Install `typescript` to enable it."
+
 // detectProjectTypes collects every toolchain present at cwd in omp's priority order.
 // upstream: packages/coding-agent/src/lsp/workspace-diagnostics.ts:detectProjectTypes
 func detectProjectTypes(ctx context.Context, cwd string) []ProjectType {
@@ -101,11 +107,16 @@ func detectProjectTypes(ctx context.Context, cwd string) []ProjectType {
 		})
 	}
 	if marker("tsconfig.json") {
-		detected = append(detected, ProjectType{
-			Type:        "typescript",
-			Command:     []string{"npx", "tsc", "--noEmit"},
-			Description: "TypeScript (tsc --noEmit)",
-		})
+		// Resolve `tsc` like the language servers are resolved (project bin, then PATH).
+		// Never go through a package runner: `npx tsc` without a local `typescript`
+		// downloads and runs the unrelated registry package named `tsc`.
+		pt := ProjectType{Type: "typescript", Description: "TypeScript (tsc --noEmit)"}
+		if tsc := resolveCommand("tsc", cwd); tsc != "" {
+			pt.Command = []string{tsc, "--noEmit"}
+		} else {
+			pt.Skipped = tscNotFound
+		}
+		detected = append(detected, pt)
 	}
 	if marker("go.work") {
 		detected = append(detected, ProjectType{
@@ -143,6 +154,9 @@ func interpretEmptyDiagnosticsResult(exitCode int, command []string) string {
 
 func runProjectDiagnostics(ctx context.Context, cwd string, pt ProjectType) (string, error) {
 	if len(pt.Command) == 0 {
+		if pt.Skipped != "" {
+			return pt.Skipped, nil
+		}
 		return "Cannot detect project type. Supported: Rust (Cargo.toml), TypeScript (tsconfig.json), Go (go.work/go.mod), Python (pyproject.toml)", nil
 	}
 	cmd := exec.CommandContext(ctx, pt.Command[0], pt.Command[1:]...)
