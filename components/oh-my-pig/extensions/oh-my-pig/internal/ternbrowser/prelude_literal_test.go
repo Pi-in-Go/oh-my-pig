@@ -2,6 +2,7 @@ package ternbrowser
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -100,5 +101,39 @@ func TestEvaluateTreatsPreludeLiteralAsData(t *testing.T) {
 		Method: "route", Args: jsonArgs(lre, map[string]any{"abort": true}),
 	}}); err == nil || !strings.Contains(err.Error(), "requires a URL glob string or RegExp") {
 		t.Fatalf("route(literal) = %v, want the pattern error", err)
+	}
+}
+
+// The Python prelude sends ariaSnapshot(None, interactive=True) as [null, {interactive}]:
+// the null is an omitted selector and the options stay in the second slot.
+func TestOptionalSelectorArgsWithLeadingNull(t *testing.T) {
+	raw := func(items ...string) []json.RawMessage {
+		out := make([]json.RawMessage, len(items))
+		for i, s := range items {
+			out[i] = json.RawMessage(s)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name     string
+		args     []json.RawMessage
+		selector string
+		hasOpts  bool
+	}{
+		{"none", nil, "", false},
+		{"selector", raw(`"#a"`), "#a", false},
+		{"options", raw(`{"interactive":true}`), "", true},
+		{"selector and options", raw(`"#a"`, `{"interactive":true}`), "#a", true},
+		{"null and options", raw(`null`, `{"interactive":true}`), "", true},
+		{"null", raw(`null`), "", false},
+	} {
+		sel, opts, err := parseOptionalSelectorAndOpts(c.args)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if sel != c.selector || (opts["interactive"] == true) != c.hasOpts {
+			t.Errorf("%s: got (%q, %v)", c.name, sel, opts)
+		}
 	}
 }

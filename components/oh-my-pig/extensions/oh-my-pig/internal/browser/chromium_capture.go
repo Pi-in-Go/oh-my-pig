@@ -80,18 +80,28 @@ func (t *cdpTab) captureAriaSnapshot(ctx context.Context, args []any, ft frameTa
 	return &CallResult{Value: processed}, nil
 }
 
-func (t *cdpTab) extractReadable(ctx context.Context, args []any, ft frameTarget) (*CallResult, error) {
-	format := "markdown"
-	var opts map[string]any
-	if len(args) > 0 {
-		switch v := args[0].(type) {
-		case string:
-			format = v
-			opts = argMap(args, 1)
-		case map[string]any:
-			opts = v
-		}
+// extractArgs reads tab.extract's (format?, options?) arguments: (format),
+// (format, options), (options), or (null, options). The Python prelude sends
+// extract(None, selector="main") as [null, {selector}].
+// upstream: tools/browser/tab-worker.ts extractArgs
+func extractArgs(args []any) (format string, opts map[string]any) {
+	format = "markdown"
+	if len(args) == 0 {
+		return format, nil
 	}
+	switch v := args[0].(type) {
+	case string:
+		return v, argMap(args, 1)
+	case map[string]any:
+		return format, v
+	case nil:
+		return format, argMap(args, 1)
+	}
+	return format, nil
+}
+
+func (t *cdpTab) extractReadable(ctx context.Context, args []any, ft frameTarget) (*CallResult, error) {
+	format, opts := extractArgs(args)
 	var sel string
 	if opts != nil {
 		if f, ok := opts["format"].(string); ok && f != "" {

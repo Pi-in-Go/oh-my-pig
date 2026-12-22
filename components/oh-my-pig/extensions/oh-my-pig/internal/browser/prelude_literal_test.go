@@ -415,6 +415,32 @@ func TestAriaSnapshotArgs(t *testing.T) {
 	}
 }
 
+// The Python prelude keeps a leading None when keyword options follow, so
+// extract(None, selector="main") arrives as [null, {selector}]. Read as before,
+// the options in the second slot were dropped without a word.
+func TestExtractArgs(t *testing.T) {
+	opts := map[string]any{"selector": "main"}
+	cases := []struct {
+		name   string
+		args   []any
+		format string
+		opts   map[string]any
+	}{
+		{"none", nil, "markdown", nil},
+		{"format", []any{"text"}, "text", nil},
+		{"format and options", []any{"text", opts}, "text", opts},
+		{"options", []any{opts}, "markdown", opts},
+		{"null and options", []any{nil, opts}, "markdown", opts},
+		{"null", []any{nil}, "markdown", nil},
+	}
+	for _, c := range cases {
+		format, got := extractArgs(c.args)
+		if format != c.format || !reflect.DeepEqual(got, c.opts) {
+			t.Errorf("%s: got (%q, %v), want (%q, %v)", c.name, format, got, c.format, c.opts)
+		}
+	}
+}
+
 // upstream: tools/browser/attach.ts namesExactly (omp v19.8.8). browser.targets()
 // lists each page's URL as its `target`. Matched by substring alone, that URL
 // adopted the first page containing it, which another site can arrange by
