@@ -2,6 +2,10 @@
 
 Port of omp's opt-in experimental context management tools (`context_notes`, `new_context`), session-entry persistence (`experimental_context_notes`), and `<experimental-context-notes>` system prompt injection (`https://github.com/can1357/oh-my-pi`, MIT, release tag `v19.1.1`, commit `31ffee513f`).
 
+Re-checked at `v19.8.8`: the four prompt files are byte-identical and the tool's results and error texts are
+unchanged. Upstream now refuses a save when the journal does not track branch navigation and compares a
+navigation revision instead of the leaf id; the port's save is one synchronous host call and has neither.
+
 ## Upstream files followed (`v19.1.1`)
 
 - `packages/coding-agent/src/tools/context-notes.ts:1-184` → `ctxnotes.go` (`ContextNotesSchema`, `NewContextSchema`, `ExecuteContextNotes`, `ExecuteNewContext`, `Register`, `DefaultActive: false` + `toolcmd.RegisterAutoActivate` + `intent.Tool` + `intent.RegisterSync` + `schemaorder.Apply`).

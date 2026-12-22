@@ -1,6 +1,9 @@
 # Upstream: `internal/checkpoint`
 
-Ported from omp **`v19.1.1`** (`31ffee513f`).
+Ported from omp **`v19.1.1`** (`31ffee513f`). Re-checked at **`v19.8.8`**: the four prompt files are byte-identical,
+`checkpoint-entries.ts` is unchanged, and `tools/checkpoint.ts` changed only in layout and in its `summary` string
+(now "Mark a conversation checkpoint before exploratory work; rewind keeps only its report"), which the port does
+not show. omp's user-turn rewind (`session/user-turn-rewind.ts`, `/tree`) is the host's and not part of this package.
 
 ## Upstream files followed
 
