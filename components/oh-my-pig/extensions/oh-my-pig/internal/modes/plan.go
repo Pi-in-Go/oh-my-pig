@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/toolcmd"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
@@ -724,7 +725,7 @@ func (m *manager) buildPlanModeActivePrompt(ctx sdk.Context, st *sessionState) s
 		planPath = defaultPlanFileURL
 	}
 	_, planExists, _ := readPlanFile(ctx, planPath)
-	tools, _ := ctx.GetActiveTools()
+	tools, _ := activeset.Get(ctx)
 	hasTool := func(name string) bool {
 		return containsString(tools, name)
 	}
@@ -942,7 +943,7 @@ func (m *manager) enterPlanMode(ctx sdk.Context, sid, planFilePath string) {
 	if planFilePath == "" {
 		planFilePath = defaultPlanFileURL
 	}
-	prevTools, _ := ctx.GetActiveTools()
+	prevTools, _ := activeset.Get(ctx)
 
 	nextTools := append([]string(nil), prevTools...)
 	if !containsString(nextTools, "write") {
@@ -956,7 +957,7 @@ func (m *manager) enterPlanMode(ctx sdk.Context, sid, planFilePath string) {
 		}
 	}
 	if len(nextTools) > 0 && !containsString(prevTools, "write") && containsString(nextTools, "write") {
-		ctx.SetActiveTools(nextTools)
+		activeset.Set(ctx, nextTools)
 	}
 
 	m.mu.Lock()
@@ -1103,7 +1104,7 @@ func (m *manager) exitPlanMode(ctx sdk.Context, sid string, paused, silent bool)
 
 	if len(prevTools) > 0 {
 		if restored := removeString(prevTools, proposeToolName); len(restored) > 0 {
-			ctx.SetActiveTools(restored)
+			activeset.Set(ctx, restored)
 		}
 	}
 	// Let toolcmd deactivate `propose` if it was presented top-level while bash transport was off.
@@ -1631,10 +1632,10 @@ func restoreExecutionTools(ctx sdk.Context, prevTools []string) []string {
 		if !containsString(execTools, "read") {
 			execTools = append(execTools, "read")
 		}
-		ctx.SetActiveTools(execTools)
+		activeset.Set(ctx, execTools)
 		return execTools
 	}
-	active, _ := ctx.GetActiveTools()
+	active, _ := activeset.Get(ctx)
 	return active
 }
 

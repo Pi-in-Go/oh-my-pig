@@ -9,6 +9,7 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/schemaorder"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/toolcmd"
 )
@@ -152,7 +153,7 @@ func registerReportIssue(e *sdk.Extension) {
 	})
 	e.RegisterTool(def)
 	toolcmd.RegisterSpecialCommand("report_issue", func(ctx sdk.Context) bool {
-		if active, err := ctx.GetActiveTools(); err == nil {
+		if active, err := activeset.Get(ctx); err == nil {
 			for _, name := range active {
 				if name == "vibe_spawn" {
 					return false

@@ -22,6 +22,8 @@ systemPrompt:
 extensions:
   - name: oh-my-pig
     origins: [package:oh-my-pig]
+  # Keeps the tools of the user's MCP servers: a Piglet that lists extensions hides every MCP tool unless it names this entry.
+  - name: pig-mcp-adapter
 skills: []
 themes:
   - name: titanium

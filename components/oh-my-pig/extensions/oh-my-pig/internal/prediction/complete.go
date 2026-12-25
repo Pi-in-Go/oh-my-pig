@@ -9,6 +9,8 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 )
 
 // CompleteFunc executes the ephemeral prediction completion. Tests override it
@@ -216,7 +218,7 @@ func loadSessionContextMessages(ctx sdk.Context) ([]map[string]any, error) {
 // `json.RawMessage` so parameter declaration order stays identical to the main
 // session for prompt-cache hits.
 func buildActiveToolSchemas(ctx sdk.Context) []map[string]any {
-	activeNames, err := ctx.GetActiveTools()
+	activeNames, err := activeset.Get(ctx)
 	if err != nil || len(activeNames) == 0 {
 		return nil
 	}

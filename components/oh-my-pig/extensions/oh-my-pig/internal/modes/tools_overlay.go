@@ -8,6 +8,7 @@ import (
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ansi"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/legacykeys"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/toolcmd"
 )
 
@@ -335,7 +336,7 @@ func showToolsOverlay(ctx sdk.Context, active []sdk.ToolInfo, mounted []toolcmd.
 	ov := newToolsOverlay(ctx.UITheme(), active, mounted)
 	ov.heightFn = overlayHeight(ctx)
 	pct100 := sdk.OverlayPercent(100)
-	_, err := ctx.Custom(ov, sdk.RemoteOverlayOptions{
+	_, err := ctx.Custom(legacykeys.Of(ov), sdk.RemoteOverlayOptions{
 		Title:          "Available Tools",
 		Overlay:        true,
 		WidthFraction:  1.0,

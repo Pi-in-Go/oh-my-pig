@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 )
 
 // upstream: packages/coding-agent/src/internal-urls/help-protocol.ts,
@@ -193,7 +195,7 @@ func resolveToolTopics(c Context, tool string) (map[string]string, []string, err
 		// upstream: help-protocol.ts:70 — distinguish an active tool without doc topics
 		// from a tool absent in this session.
 		if c.SDK != (sdk.Context{}) {
-			if active, err := c.SDK.GetActiveTools(); err == nil {
+			if active, err := activeset.Get(c.SDK); err == nil {
 				for _, name := range active {
 					if name == tool {
 						return nil, nil, fmt.Errorf("Tool '%s' has no doc topics.", tool)

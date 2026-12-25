@@ -14,6 +14,7 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/commit"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/eval"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
@@ -74,7 +75,7 @@ func (m *manager) handleContextCommand(ctx sdk.Context, _ string) error {
 	}
 	toolsTokens := 0
 	if allTools, err := ctx.GetAllTools(); err == nil {
-		active, _ := ctx.GetActiveTools()
+		active, _ := activeset.Get(ctx)
 		advertised := toolcmd.AdvertisedTools(ctx, active)
 		activeSet := make(map[string]bool, len(advertised))
 		for _, a := range advertised {
@@ -168,7 +169,7 @@ func (m *manager) handleContextCommand(ctx sdk.Context, _ string) error {
 		sysItems = append(sysItems, ctxItem{label: "System prompt", tokens: sysTokens, content: sp})
 	}
 	if allTools, err := ctx.GetAllTools(); err == nil {
-		active, _ := ctx.GetActiveTools()
+		active, _ := activeset.Get(ctx)
 		advertised := toolcmd.AdvertisedTools(ctx, active)
 		activeSet := make(map[string]bool, len(advertised))
 		for _, a := range advertised {
@@ -532,7 +533,7 @@ func (m *manager) handleToolsCommand(ctx sdk.Context, _ string) error {
 		notifyError(ctx, fmt.Sprintf("Failed to list tools: %v", err))
 		return nil
 	}
-	activeList, _ := ctx.GetActiveTools()
+	activeList, _ := activeset.Get(ctx)
 	advertised := toolcmd.AdvertisedTools(ctx, activeList)
 	activeSet := make(map[string]bool, len(advertised))
 	for _, name := range advertised {
@@ -1172,7 +1173,7 @@ func (m *manager) handleForceCommand(ctx sdk.Context, args string) error {
 		notifyError(ctx, "Usage: /force:<tool-name> [prompt]")
 		return nil
 	}
-	active, _ := ctx.GetActiveTools()
+	active, _ := activeset.Get(ctx)
 	advertised := toolcmd.AdvertisedTools(ctx, active)
 	if len(active) > 0 && !containsString(advertised, toolName) {
 		notifyError(ctx, fmt.Sprintf("Tool %q is not currently active.", toolName))
@@ -1421,7 +1422,7 @@ func RenderCommitRequest(summary string, recent []string, instructions string) s
 // `commit` eval prelude is currently enabled for ctx.
 // upstream: packages/coding-agent/src/slash-commands/builtin-commit.ts:21
 func isCommitPreludeAdvertised(ctx sdk.Context) bool {
-	activeTools, err := ctx.GetActiveTools()
+	activeTools, err := activeset.Get(ctx)
 	if err != nil {
 		return false
 	}

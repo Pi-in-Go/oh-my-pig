@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/toolcmd"
 )
 
@@ -590,7 +591,7 @@ func (m *manager) onTurnEnd(ctx sdk.Context, data map[string]any) (any, error) {
 	// not an active tool).
 	todoGateOpen := todoSeen
 	if !todoGateOpen {
-		if activeTools, err := ctx.GetActiveTools(); err == nil && len(activeTools) > 0 && !containsString(activeTools, "todo") {
+		if activeTools, err := activeset.Get(ctx); err == nil && len(activeTools) > 0 && !containsString(activeTools, "todo") {
 			todoGateOpen = true
 		}
 	}

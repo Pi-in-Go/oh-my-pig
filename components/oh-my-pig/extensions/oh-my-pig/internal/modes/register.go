@@ -6,8 +6,10 @@ import (
 	"strings"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/legacykeys"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/schemaorder"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/toolcmd"
@@ -581,7 +583,7 @@ func (m *manager) onSessionStart(ctx sdk.Context, _ map[string]any) (any, error)
 	m.mu.Unlock()
 
 	// Only `goal` is managed directly here (`propose` is owned by internal/toolcmd).
-	if active, err := ctx.GetActiveTools(); err == nil && len(active) > 0 {
+	if active, err := activeset.Get(ctx); err == nil && len(active) > 0 {
 		next := append([]string(nil), active...)
 		changed := false
 		if !goalOn && containsString(next, goalToolName) {
@@ -592,7 +594,7 @@ func (m *manager) onSessionStart(ctx sdk.Context, _ map[string]any) (any, error)
 			changed = true
 		}
 		if changed {
-			ctx.SetActiveTools(next)
+			activeset.Set(ctx, next)
 		}
 	}
 
@@ -605,6 +607,11 @@ func (m *manager) onSessionStart(ctx sdk.Context, _ map[string]any) (any, error)
 	// Install Escape priority chain + legacy key fallback listener in interactive TUI mode.
 	if ctx.HasUI() && ctx.Mode() == "tui" {
 		_, _ = ctx.OnTerminalInput(func(data string) sdk.TerminalInputResult {
+			// Escape arrives as CSI 27 u from a terminal with the Kitty
+			// keyboard protocol on.
+			if isEscapeInput(data) {
+				data = "\x1b"
+			}
 			switch data {
 			case "\x1b":
 				if m.HandleEscapeChain(ctx) {
@@ -972,7 +979,7 @@ func (m *manager) onInput(ctx sdk.Context, data map[string]any) (any, error) {
 		}
 	}
 
-	activeTools, _ := ctx.GetActiveTools()
+	activeTools, _ := activeset.Get(ctx)
 	kwCtx := DefaultMagicKeywordContext(activeTools)
 	notices := BuildMagicKeywordNotices(text, kwCtx, kwSettings)
 	if len(notices) == 0 {
@@ -1310,4 +1317,11 @@ func (m *manager) onAgentEnd(ctx sdk.Context, data map[string]any) (any, error) 
 	}
 
 	return m.handlePreciseBeforeSettle(ctx, sid, data)
+}
+
+// isEscapeInput reports whether data is one Escape key press, in legacy or
+// Kitty form.
+func isEscapeInput(data string) bool {
+	legacy, ok := legacykeys.Data(data)
+	return ok && legacy == "\x1b"
 }

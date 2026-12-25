@@ -14,6 +14,7 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/skillshare"
 )
 
@@ -257,11 +258,11 @@ func (m *manager) handleLocalCommand(ctx sdk.Context, args string) error {
 func (m *manager) handleExtensionsCommand(ctx sdk.Context, _ string) error {
 	cmds, _ := ctx.GetCommands()
 	allTools, _ := ctx.GetAllTools()
-	activeTools, _ := ctx.GetActiveTools()
+	activeTools, _ := activeset.Get(ctx)
 	mcps, _ := ctx.GetMcpServers()
 	if ctx.HasUI() {
 		onToggle := func(it extDashItem) (bool, error) {
-			cur, err := ctx.GetActiveTools()
+			cur, err := activeset.Get(ctx)
 			if err != nil {
 				return it.active, err
 			}
@@ -277,7 +278,7 @@ func (m *manager) handleExtensionsCommand(ctx sdk.Context, _ string) error {
 			if !found {
 				next = append(next, it.name)
 			}
-			ctx.SetActiveTools(next)
+			activeset.Set(ctx, next)
 			return !found, nil
 		}
 		ov := newExtensionsOverlay(ctx.UITheme(), cmds, allTools, activeTools, onToggle)

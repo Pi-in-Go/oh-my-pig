@@ -12,6 +12,7 @@ import (
 	"time"
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/schemaorder"
@@ -98,7 +99,7 @@ func RegisterWithConfig(e *sdk.Extension, cfg Config) {
 		if ctx.HasUI() || cfg.AdvertiseHeadlessAsk {
 			return nil, nil
 		}
-		active, err := ctx.GetActiveTools()
+		active, err := activeset.Get(ctx)
 		if err != nil {
 			return nil, nil
 		}
@@ -112,7 +113,7 @@ func RegisterWithConfig(e *sdk.Extension, cfg Config) {
 			filtered = append(filtered, name)
 		}
 		if changed {
-			ctx.SetActiveTools(filtered)
+			activeset.Set(ctx, filtered)
 		}
 		return nil, nil
 	})

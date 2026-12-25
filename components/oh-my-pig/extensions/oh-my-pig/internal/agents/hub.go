@@ -11,6 +11,7 @@ import (
 
 	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/legacykeys"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/projecttrust"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/surface"
 )
@@ -691,7 +692,7 @@ func (rt *Runtime) handleAgentsCommand(ctx sdk.Context, args string) error {
 		ov := newAgentsHubOverlay(ctx.UITheme(), res.Agents)
 		ov.heightFn = func() int { return ctx.Height() }
 		pct100 := sdk.OverlayPercent(100)
-		_, err := ctx.Custom(ov, sdk.RemoteOverlayOptions{
+		_, err := ctx.Custom(legacykeys.Of(ov), sdk.RemoteOverlayOptions{
 			WidthFraction:  1.0,
 			HeightFraction: 1.0,
 			OverlayOptions: &sdk.OverlayOptions{
