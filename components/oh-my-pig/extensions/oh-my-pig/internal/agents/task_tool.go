@@ -1546,6 +1546,10 @@ type spawnPlan struct {
 	blocking         bool
 	progress         AgentProgress
 	inheritedContext string
+	// launchPeers snapshots the batch's peers after all children are registered
+	// and before any starts, so each child's `# Peers` lists its siblings even
+	// if one finishes before another's prompt is built.
+	launchPeers []PeerRosterEntry
 }
 
 func shortenHomePath(p string) string {
@@ -1930,6 +1934,10 @@ func (rt *Runtime) ExecuteTask(ctx sdk.Context, rawParams map[string]any) (sdk.T
 		rt.Registry.Register(ref)
 	}
 	for i := range plans {
+		sp := &plans[i]
+		sp.launchPeers = rt.Registry.CollectPeerRosterForSession(sessKey, sp.agentID).Peers
+	}
+	for i := range plans {
 		if plans[i].blocking {
 			syncPlans = append(syncPlans, &plans[i])
 		} else {
@@ -2096,6 +2104,7 @@ func (rt *Runtime) ExecuteTask(ctx sdk.Context, rawParams map[string]any) (sdk.T
 				MaxDepth:                   cfg.MaxRecursionDepth,
 				IRCEnabled:                 !planMode && cfg.PeerMessaging != "off",
 				KeepAlive:                  true,
+				BatchPeers:                 sp.launchPeers,
 				CustomTools:                sp.spec.customTools,
 				Semaphore:                  rt.sem,
 				OnProgress: func(p AgentProgress) {
@@ -2417,6 +2426,7 @@ func (rt *Runtime) runSyncFanout(
 				MaxDepth:                   cfg.MaxRecursionDepth,
 				IRCEnabled:                 !planMode && cfg.PeerMessaging != "off",
 				KeepAlive:                  false,
+				BatchPeers:                 sp.launchPeers,
 				CustomTools:                sp.spec.customTools,
 				Semaphore:                  rt.sem,
 				OnProgress: func(p AgentProgress) {

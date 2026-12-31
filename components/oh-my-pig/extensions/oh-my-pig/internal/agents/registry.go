@@ -1613,6 +1613,30 @@ func LoadSessionMessagesReadOnly(filePath string) ([]map[string]any, error) {
 	return msgs, nil
 }
 
+// mergeLaunchPeers keeps the launch-time batch siblings visible in the roster
+// even after one finished: CollectPeerRoster only lists running/idle refs, and
+// a fast sibling can turn parked before a later sibling builds its prompt.
+func mergeLaunchPeers(roster PeerRoster, launch []PeerRosterEntry, selfID string) PeerRoster {
+	if len(launch) == 0 {
+		return roster
+	}
+	seen := make(map[string]bool, len(roster.Peers)+len(launch)+1)
+	seen[selfID] = true
+	for _, p := range roster.Peers {
+		seen[p.ID] = true
+	}
+	merged := append([]PeerRosterEntry(nil), roster.Peers...)
+	for _, p := range launch {
+		if p.ID == "" || seen[p.ID] {
+			continue
+		}
+		seen[p.ID] = true
+		merged = append(merged, p)
+	}
+	roster.Peers = merged
+	return roster
+}
+
 // CollectPeerRoster formats live peers for a child agent's system prompt.
 // upstream: packages/coding-agent/src/task/executor.ts (collectIrcPeerRoster)
 type PeerRoster struct {
