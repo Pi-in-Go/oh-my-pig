@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
 )
 
@@ -692,8 +692,11 @@ func historyCurrentRoute(u urls.URL) (route string, err error) {
 		}
 		return "bare", nil
 	}
+	if u.Path == "/archive" && u.RawQuery == "" && !strings.Contains(u.RawHref, "#") {
+		return "archive", nil
+	}
 	if u.Path != "/full" || u.RawQuery != "" || strings.Contains(u.RawHref, "#") {
-		return "", errors.New("Invalid history://current route; use exactly history://current/full (selectors may follow it)")
+		return "", errors.New("Invalid history://current route; use history://current/full, optionally with ?detail=, ?budget= or ?turns=, or history://current/archive (selectors may follow either)")
 	}
 	return "full", nil
 }
@@ -703,7 +706,7 @@ func (h *HistoryURLHandler) Locate(c urls.Context, u urls.URL, _ urls.LocateOpti
 	if err != nil {
 		return "", false, err
 	}
-	if route == "full" {
+	if route == "full" || route == "archive" {
 		return "", false, nil
 	}
 	agentID := u.Host
@@ -764,6 +767,9 @@ func (h *HistoryURLHandler) Resolve(c urls.Context, u urls.URL) (*urls.Resource,
 	}
 	if route == "full" {
 		return h.resolveCurrentFull(c, u)
+	}
+	if route == "archive" {
+		return h.resolveCurrentArchive(c, u)
 	}
 
 	reg := h.registry()

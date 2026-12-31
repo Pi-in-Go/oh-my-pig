@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/PiG/extensions/sdk/kit"
-	sdktui "github.com/MichaelKinsy/PiG/extensions/sdk/tui"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/PiG/extensions/sdk/kit"
+	sdktui "github.com/Pi-in-Go/PiG/extensions/sdk/tui"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/surface"

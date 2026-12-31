@@ -6,19 +6,21 @@ import (
 	"testing"
 )
 
-// omp v19.8.8 retired these settings. A config written for an older version
-// that still sets them must load: no error, and the settings next to them
-// still apply.
+// omp retired these settings (v19.8.8 and v19.9.0's media.enabled replacing
+// generate_image.enabled/speechgen.enabled). A config written for an older
+// version that still sets them must load: no error, and the settings next to
+// them still apply.
 func TestConfigWithRetiredSettingsStillLoads(t *testing.T) {
 	retired := []string{
 		"async.enabled", "bash.autoBackground.enabled", "bash.autoBackground.thresholdMs",
 		"bash.reapBackground", "display.showTokenUsage", "display.showTurnTime",
 		"encourageEdits", "eval.autoBackground.enabled", "eval.autoBackground.thresholdMs",
 		"out.enabled", "provider.appendOnlyContext",
+		"generate_image.enabled", "speechgen.enabled",
 	}
 	for _, id := range retired {
 		if _, ok := Lookup(id); ok {
-			t.Errorf("%s is retired in omp v19.8.8 but still in the schema", id)
+			t.Errorf("%s is retired in omp v19.8.8/v19.9.0 but still in the schema", id)
 		}
 	}
 	dir := t.TempDir()
@@ -43,6 +45,10 @@ out:
   enabled: true
 provider:
   appendOnlyContext: true
+generate_image:
+  enabled: true
+speechgen:
+  enabled: true
 edit:
   mode: replace
 `

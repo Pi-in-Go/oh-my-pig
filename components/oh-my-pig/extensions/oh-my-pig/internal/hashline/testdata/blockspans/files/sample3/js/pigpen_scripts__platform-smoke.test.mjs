@@ -125,8 +125,8 @@ describe('helpers', () => {
       'goroutine 1 gp=0xc000 m=nil [select]:',
       'runtime.gopark(0x1?, 0x2?)',
       '\truntime/proc.go:474 +0xca fp=0xc1 sp=0xc2 pc=0xc3',
-      'github.com/MichaelKinsy/PiG/coding/extension/host/subprocess.(*Conn).Request(0x451f588?, {0x1?})',
-      '\tgithub.com/MichaelKinsy/PiG/coding/extension/host/subprocess/conn.go:661 +0x28 fp=0xc4 sp=0xc5 pc=0xc6',
+      'github.com/Pi-in-Go/PiG/coding/extension/host/subprocess.(*Conn).Request(0x451f588?, {0x1?})',
+      '\tgithub.com/Pi-in-Go/PiG/coding/extension/host/subprocess/conn.go:661 +0x28 fp=0xc4 sp=0xc5 pc=0xc6',
       '',
       'goroutine 2 gp=0xc001 m=nil [force gc (idle)]:',
       'runtime.gopark(0x1?)',
@@ -148,7 +148,7 @@ describe('helpers', () => {
     assert.doesNotMatch(report, /force gc|runtime\.gopark|created by|fp=0x/);
     assert.match(hangReport('only this on stderr'), /^stderr before the stop:\nonly this on stderr\nno goroutine dump/);
     assert.match(hangReport(''), /^nothing on stderr before the stop\nno goroutine dump/);
-    assert.ok(hangReport(`SIGQUIT: quit\n${'goroutine 5 [x]:\ngithub.com/MichaelKinsy/PiG/a.f()\n'.repeat(300)}`).split('\n').length <= 222);
+    assert.ok(hangReport(`SIGQUIT: quit\n${'goroutine 5 [x]:\ngithub.com/Pi-in-Go/PiG/a.f()\n'.repeat(300)}`).split('\n').length <= 222);
   });
 
   it('keeps nothing of the caller\'s PIG or credential variables', () => {

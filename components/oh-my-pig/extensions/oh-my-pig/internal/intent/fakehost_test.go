@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // fakeRegisteredTool captures the raw wire JSON of `parameters` so tests can
@@ -351,7 +351,7 @@ func (h *fakeHost) callTool(toolName, toolCallID string, rawArgs map[string]any)
 // pigValidateAndCoerce faithfully mirrors PiG's `ai.ValidateToolArgumentsJSON`
 // (`ai/validate.go:44-95`) and `schema` package (`schema/coerce.go:7-11, 684-889,
 // 1122-1239`; `schema/checks.go:20-66`; `schema/explain.go:88-133, 306-350`),
-// because `github.com/MichaelKinsy/PiG/ai` is in the host module and cannot be
+// because `github.com/Pi-in-Go/PiG/ai` is in the host module and cannot be
 // imported from the standalone extension SDK module (`extensions/sdk/go.mod`).
 //
 // Specifically it implements:

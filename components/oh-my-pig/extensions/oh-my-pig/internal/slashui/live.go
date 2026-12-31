@@ -5,9 +5,10 @@ import (
 	"math"
 	"strings"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
+	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/providerwire"
 )
 
 // LiveStateProvider supplies live session state for dynamic slash-command
@@ -16,6 +17,9 @@ import (
 type LiveStateProvider struct {
 	// Setting reads an omp extension setting value (wired to settings.Any).
 	Setting func(ctx sdk.Context, key string) any
+
+	// ExtendedContext reports the session-scoped /extended-context override, if set.
+	ExtendedContext func(ctx sdk.Context) (bool, bool)
 
 	// ModeState returns the current mode string from internal/modes.Current
 	// ("plan", "plan_paused", "goal", "goal_paused", "loop", "loop_paused", "").
@@ -102,25 +106,9 @@ func (s *snapshot) getContextUsage() *sdk.ContextUsage {
 	return s.usage
 }
 
-// effectiveContextUsage promotes BaselineTokens (system prompt + active tool
-// schemas) when the host reports 0 or nil session tokens before the first turn,
-// matching omp 19.4.7's pre-turn `/context` and `/compact` descriptions.
+// effectiveContextUsage returns the host's context usage as reported.
+// PiG's GetContextUsage has no BaselineTokens field, so a pre-turn 0 stays 0.
 func effectiveContextUsage(u *sdk.ContextUsage) *sdk.ContextUsage {
-	if u == nil {
-		return nil
-	}
-	if (u.Tokens == nil || *u.Tokens <= 0) && u.BaselineTokens != nil && *u.BaselineTokens > 0 {
-		bt := *u.BaselineTokens
-		cp := *u
-		cp.Tokens = &bt
-		if cp.ContextWindow > 0 {
-			pct := float64(bt) * 100.0 / float64(cp.ContextWindow)
-			cp.Percent = &pct
-		} else {
-			cp.Percent = nil
-		}
-		return &cp
-	}
 	return u
 }
 
@@ -338,10 +326,26 @@ func (s *snapshot) liveDescription(cmdName string) string {
 		return "Skill listing: off"
 
 	case "extended-context":
+		if s.state != nil && s.state.ExtendedContext != nil {
+			if v, ok := s.state.ExtendedContext(s.ctx); ok {
+				if v {
+					return "Extended context: on"
+				}
+				return "Extended context: off"
+			}
+		}
 		if s.settingBool("extendedContext", false) {
 			return "Extended context: on"
 		}
 		return "Extended context: off"
+
+	case "text-tools":
+		if m := s.getModel(); m != nil {
+			if providerwire.TextToolCallsAllowed(s.ctx, m.Provider, m.ID) {
+				return "Text tool calls: on (dangerous)"
+			}
+		}
+		return "Text tool calls: off"
 
 	case "advisor":
 		if s.settingBool("advisor.enabled", false) {

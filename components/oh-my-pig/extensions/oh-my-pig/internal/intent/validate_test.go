@@ -12,7 +12,7 @@ import (
 	"time"
 	"weak"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // loadCapturedSchemas reads the 25 real omp v19.1.1 captured wire schemas from

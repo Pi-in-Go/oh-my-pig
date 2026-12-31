@@ -3,7 +3,7 @@ package shell
 import (
 	"testing"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // v19.8.8 removed `bash.reapBackground`: an interactive session always stops

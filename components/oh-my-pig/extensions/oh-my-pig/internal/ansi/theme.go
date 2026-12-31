@@ -5,8 +5,8 @@ import (
 	"math"
 	"strings"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/PiG/extensions/sdk/tui"
 )
 
 // ompTitaniumTheme defines omp v19.4.7's default dark theme ("titanium") from
@@ -167,7 +167,7 @@ func useTitaniumPalette(t sdk.UITheme) bool {
 	return false
 }
 
-// extraColorFgAnsi resolves a token from theme.ExtraColors() to an ANSI
+// extraColorFgAnsi resolves a token from a theme color map to an ANSI
 // foreground SGR sequence in the theme's color mode.
 func extraColorFgAnsi(extra map[string]sdk.Color, token, mode string) (string, bool) {
 	if len(extra) == 0 {
@@ -180,7 +180,7 @@ func extraColorFgAnsi(extra map[string]sdk.Color, token, mode string) (string, b
 	return tui.ForegroundAnsi(sdkToTUIColor(c), tui.TerminalColorMode(mode)), true
 }
 
-// extraColorBgAnsi resolves a token from theme.ExtraColors() to an ANSI
+// extraColorBgAnsi resolves a token from a theme color map to an ANSI
 // background SGR sequence in the theme's color mode.
 func extraColorBgAnsi(extra map[string]sdk.Color, token, mode string) (string, bool) {
 	if len(extra) == 0 {
@@ -206,21 +206,14 @@ func sdkToTUIColor(c sdk.Color) tui.Color {
 	}
 }
 
-// themeTokenRGB extracts an RGB triplet for token from theme.Colors() or
-// theme.ExtraColors() when available.
+// themeTokenRGB extracts an RGB triplet for token from theme.Colors().
 func themeTokenRGB(t sdk.UITheme, token string) (rgbTriplet, bool) {
-	lookup := func(m map[string]sdk.Color) (rgbTriplet, bool) {
-		if c, ok := m[token]; ok && c != nil {
-			if rgb, ok := c.(sdk.RgbColorValue); ok {
-				return rgbTriplet{r: uint8(math.Round(rgb.R)), g: uint8(math.Round(rgb.G)), b: uint8(math.Round(rgb.B))}, true
-			}
+	if c, ok := t.Colors()[token]; ok && c != nil {
+		if rgb, ok := c.(sdk.RgbColorValue); ok {
+			return rgbTriplet{r: uint8(math.Round(rgb.R)), g: uint8(math.Round(rgb.G)), b: uint8(math.Round(rgb.B))}, true
 		}
-		return rgbTriplet{}, false
 	}
-	if rgb, ok := lookup(t.Colors()); ok {
-		return rgb, true
-	}
-	return lookup(t.ExtraColors())
+	return rgbTriplet{}, false
 }
 
 func rgbFgAnsi(c rgbTriplet, mode string) string {

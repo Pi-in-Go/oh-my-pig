@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // --- Wire fakeHost harness (net.Pipe + length-prefixed JSON framing) ---
@@ -507,10 +507,14 @@ func TestExtendedContextToggleAndBetaHeader(t *testing.T) {
 		t.Fatalf("expected no extended-context beta initially, got %#v", hdrsInit)
 	}
 
-	// Toggle on via /extended-context (bare toggle).
+	// Toggle on via /extended-context (bare toggle). Session-scoped: the
+	// persisted setting must not be written (upstream v19.8.15).
 	h.runCommand("extended-context", "")
-	if persisted["extendedContext"] != true {
-		t.Fatalf("expected extendedContext setting updated to true, got %#v", persisted["extendedContext"])
+	if _, ok := persisted["extendedContext"]; ok {
+		t.Fatalf("extendedContext must be session-scoped, but the setting was persisted: %#v", persisted["extendedContext"])
+	}
+	if v, ok := mgr.getSessionExtendedContext("sess-extctx"); !ok || !v {
+		t.Fatalf("session extended context override not set: %v %v", v, ok)
 	}
 	hdrsOn := h.emit(sdk.EventBeforeProviderHeaders, map[string]any{
 		"type":    "before_provider_headers",

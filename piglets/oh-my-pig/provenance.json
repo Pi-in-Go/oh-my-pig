@@ -8,7 +8,7 @@
       "name": "oh-my-pi",
       "authors": ["Can Bölük", "Stencil Labs, Inc.", "Mario Zechner"],
       "url": "https://github.com/can1357/oh-my-pi",
-      "revision": "70577af35713198c959a130d1bc7b650e6d0d3ad",
+      "revision": "ec57302d1316dac599fd11610135eebd3095c6b1",
       "path": "frontend",
       "license": "MIT",
       "licenseFile": "licenses/oh-my-pi-LICENSE",

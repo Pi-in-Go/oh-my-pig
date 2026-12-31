@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // Mention picker matching omp 19.4.7's `@` mention autocomplete popup:
@@ -188,15 +188,9 @@ func mentionFileItems(
 			for _, it := range sugg.Items {
 				isDir := strings.HasSuffix(it.Label, "/") || strings.HasSuffix(it.Value, "/")
 				if isDir {
-					it.Icon = "▸"
 					it.Description = "dir"
-				} else {
-					if it.Icon == "" {
-						it.Icon = "·"
-					}
-					if it.Description == it.Label || it.Description == strings.TrimSuffix(it.Label, "/") {
-						it.Description = ""
-					}
+				} else if it.Description == it.Label || it.Description == strings.TrimSuffix(it.Label, "/") {
+					it.Description = ""
 				}
 				out = append(out, it)
 			}
@@ -306,12 +300,10 @@ func scanMentionDirectory(cwd, rawQuery string) []sdk.AutocompleteItem {
 		}
 		relPath := displayDir + e.name
 		label := e.name
-		icon := "·"
 		desc := ""
 		if e.isDir {
 			label += "/"
 			relPath += "/"
-			icon = "▸"
 			desc = "dir"
 		}
 		val := "@" + relPath
@@ -326,7 +318,6 @@ func scanMentionDirectory(cwd, rawQuery string) []sdk.AutocompleteItem {
 			Value:       val,
 			Label:       label,
 			Description: desc,
-			Icon:        icon,
 		})
 		if len(out) >= 1000 {
 			break
@@ -365,7 +356,6 @@ func mentionModelItems(ctx sdk.Context, query string) []sdk.AutocompleteItem {
 			Value:       "^" + qual + " ",
 			Label:       label,
 			Description: qual,
-			Icon:        "✦",
 		})
 		if len(out) >= 20 {
 			break
@@ -398,7 +388,6 @@ func mentionChatItems(ctx sdk.Context, query string) []sdk.AutocompleteItem {
 		out = append(out, sdk.AutocompleteItem{
 			Value: "session://" + strings.TrimSuffix(name, ".jsonl") + " ",
 			Label: strings.TrimSuffix(name, ".jsonl"),
-			Icon:  "≡",
 		})
 		if len(out) >= 15 {
 			break
@@ -432,7 +421,6 @@ func mentionGitItems(ctx sdk.Context, query string) []sdk.AutocompleteItem {
 			Value:       "git://commit/" + sha + " ",
 			Label:       sha,
 			Description: subject,
-			Icon:        "⎇",
 		})
 	}
 	return out
@@ -457,7 +445,6 @@ func mentionMCPItems(ctx sdk.Context, query string) []sdk.AutocompleteItem {
 			Value:       "mcp://" + name + "/ ",
 			Label:       name,
 			Description: "MCP server",
-			Icon:        "⌁",
 		})
 	}
 	slices.SortFunc(out, func(a, b sdk.AutocompleteItem) int {
@@ -494,7 +481,6 @@ func mentionSSHItems(query string) []sdk.AutocompleteItem {
 			out = append(out, sdk.AutocompleteItem{
 				Value: "ssh://" + host + "/ ",
 				Label: host,
-				Icon:  "⇢",
 			})
 		}
 	}
@@ -542,7 +528,6 @@ func mentionSecretItems(ctx sdk.Context, query string) []sdk.AutocompleteItem {
 				Value:       fmt.Sprintf("@s:%s ", key),
 				Label:       key,
 				Description: "secret",
-				Icon:        "🔒",
 			})
 		}
 	}

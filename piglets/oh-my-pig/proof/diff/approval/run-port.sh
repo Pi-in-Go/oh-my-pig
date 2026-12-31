@@ -51,7 +51,7 @@ cd "$ext_dir"
 mod="$MODDIR/go.mod"
 cp go.mod "$mod"
 [ -f go.sum ] && cp go.sum "${mod%.mod}.sum"
-printf '\nreplace github.com/MichaelKinsy/PiG/extensions/sdk => %s\n' "$PIG_SRC/extensions/sdk" >> "$mod"
+printf '\nreplace github.com/Pi-in-Go/PiG/extensions/sdk => %s\n' "$PIG_SRC/extensions/sdk" >> "$mod"
 
 sed \
   -e 's/ompApprDiff/zzScratchApprDiff/g' \

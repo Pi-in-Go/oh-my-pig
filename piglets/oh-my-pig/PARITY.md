@@ -1,6 +1,6 @@
 # Parity with omp
 
-oh-my-pig began from omp release tag **`v19.1.1`** (commit `31ffee513f27a01bba7d4dfbe12bae239cdc646a`, 2026-11-23, omp 19.1.1) and now tracks **`v19.8.8`** (`70577af357`; see [v19.8.8 Update](#v1988-update), and before it [v19.6.0 Update](#v1960-update)). `proof/omp_version.sh` names `OMP_REFERENCE_VERSION="19.8.8"`.
+oh-my-pig began from omp release tag **`v19.1.1`** (commit `31ffee513f27a01bba7d4dfbe12bae239cdc646a`, 2026-11-23, omp 19.1.1) and now tracks **`v19.9.1`** (`ec57302d13`; see [v19.9.1 Update](#v1991-update), then [v19.8.8 Update](#v1988-update), and before it [v19.6.0 Update](#v1960-update)). `proof/omp_version.sh` names `OMP_REFERENCE_VERSION="19.9.1"`; the differential corpora under `proof/diff/` were built against the `v19.8.8` reference tree and still pin that tag.
 This file is the only claim of parity this Piglet makes.
 
 States used in this document:
@@ -14,6 +14,28 @@ States used in this document:
 - **absent**: not ported.
 
 ---
+
+## v19.9.1 Update
+
+The extension now follows omp release tag **`v19.9.1`** (commit `ec57302d1316dac599fd11610135eebd3095c6b1`) on PiG `1.0.0` (`main`, pre-1.0.0) with the Go SDK `v0.9.6`.
+
+| Area | Status | Notes |
+|---|---|---|
+| Settings schema | ported | `internal/settings/schema.json` regenerated from `v19.9.1`: **731 settings** (`TestSchemaCountMatchesTag`). Adds `thinkingTitles`, `tools.textToolCallModels`, `media.enabled`, `live.model`, `btw.ternActions`, `compaction.snapcompactReminder`, `features.yieldToAsk`, `spotlight.experiment.find`, `task.agentSpotlightOverrides`, `plugins.doctor.loadExtensions`, `auth.broker.extensions`, `auth.gateway.extensions`, `dev.perfPush.{endpoint,token}`. Retires `generate_image.enabled` and `speechgen.enabled`; old configs setting either still load (`TestConfigWithRetiredSettingsStillLoads`). |
+| Plain-text tool call gate (v19.8.12) | ported | `tools.textToolCalls` defaults **off** (was on); `tools.textToolCallModels` records per-model consent; `/text-tools [on\|off\|reset\|status]` is registered (`providerwire/text_tools.go`). Known native-tool-call hosts are never allowed. Since PiG's host never executes plain-text tool calls in the first place, the gate guards the extension's own consent state and `/text-tools` UI. |
+| Same-repo multi-file edit scope (v19.8.12) | ported | `internal/files/payload_scope.go` (`requireOnePlace`): every file a sloppy `@@`/magic edit payload names must share the repository (linked worktrees included) or place of the first file; cross-repo calls fail before any write. |
+| `/extended-context` session-scoped (v19.8.15) | ported | `/extended-context` sets a session override only and never persists `extendedContext` (`providerwire`); slash live description reads the session override. |
+| `--untrusted-project` (v19.8.15) | ported via host flag | `projecttrust` reads `untrusted-project` through `ctx.GetFlag` and forces every project config/prompt/code discovery to untrusted; project trust itself uses PiG's `ctx.IsProjectTrusted()`. |
+| `web_search` full excerpts via `local://` (v19.8.15) | ported | `internal/web/excerpts.go` (`linkFullExcerpts`): when any source snippet was cut to 240 chars, the complete excerpts are spilled to `local://<N>.log` and the result ends with `[n] local://<N>.log:from-to:raw` pointers. |
+| `history://current/archive` (v19.8.16) | ported | `internal/agents/history_archive.go`: reads the tool calls and results before the SnapCompact compaction's first kept entry on the caller's live branch (after the latest reset), hiding collapsed exchanges and escaping harness tags. |
+| `media.enabled` (v19.9.0) | settings ported; host-blocked for tools | Replaces `generate_image.enabled`/`speechgen.enabled` (default `true`). The `media.image.gen` / `media.image.edit` / `media.speech.speak` / `media.job.*` eval namespace is **not ported**: PiG SDK `v0.9.6` exposes only `ModelRegistry.GenerateImages` and has no speech/audio/video generation or hosted-job API. |
+| `thinkingTitles` (v19.8.13) | settings ported; host-blocked | Stored and validated; thinking-title streaming is provided by the host/provider (PiG does not expose Anthropic beta streaming options to extensions). |
+| `steeringTarget` (v19.8.12) | schema only | `v19.9.1`'s registry default is **`steer`** (the `aside` default was reverted); `aside`/`steer` remain the enum values. Message steering is host-side. |
+| `find` unreadable explicit file (v19.9.1) | ported | `find` now returns `find cannot judge the whole explicit file: …` when a named file cannot be read, instead of reporting no hits. |
+| `lsp` partial-symbol hint (v19.9.1) | ported | Symbol-not-found errors now name the nearest lines or the longer name when the symbol is only part of one (`nearest: line N`, `only part of "…" on line N`). |
+| `wait` ignores `/tan` (v19.9.1) | ported | `/tan` jobs carry their user request (`jobs.RequestJob`), do not hold the owner's run, and are skipped by `wait` (neither watched, reported, nor consumed). |
+| Extension approval hooks (`getApprovalMode`, `tool_call_final`, `tool_approval_requested`, `resolveToolApproval(...,{reason})`) | host-blocked | `v19.8.16`; not present in PiG SDK `v0.9.6`. |
+| Audio/video/3D `read`, paste >2,000-line menu, `recording:transcript`, Tern questions above composer | host-blocked / not present | No host API or existing port in this repository for these. |
 
 ## v19.8.8 Update
 

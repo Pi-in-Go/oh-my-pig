@@ -2,7 +2,7 @@ package ohmypig
 
 import (
 	"context"
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"math"
 	"path/filepath"
 	"strings"
@@ -113,6 +113,7 @@ func wireSettings() {
 	browser.SetSetting = func(ctx sdk.Context, key string, value any) error {
 		return settings.Set(ctx, key, value, true)
 	}
+	providerwire.OperatorSetting = settings.OperatorAny
 	modes.Setting = settings.Any
 	modes.SetSetting = settings.Set
 	modes.ResolveRole = providerwire.ResolveRoleWithThinking
@@ -134,6 +135,7 @@ func wireSettings() {
 			ModelSelector:    req.ModelSelector,
 			ShareParentLocal: req.ShareParentLocal,
 			SkipDelivery:     req.SkipDelivery,
+			Request:          req.Request,
 		})
 		if err != nil {
 			return modes.DetachedTaskResult{}, err
@@ -649,6 +651,7 @@ func wireSpillAndURLs() {
 	// session's `local://` directory (upstream: session/artifacts.ts:86-163).
 	shell.LocalSpillRoot = urls.LocalRoot
 	jobs.SpillFunc = shell.WriteSessionSpill
+	web.WriteSpill = shell.WriteSessionSpill
 	spillAdapter := func(ctx sdk.Context, _ string, content string) string {
 		url, err := shell.WriteSessionSpill(ctx, []byte(content))
 		if err != nil {
@@ -723,9 +726,10 @@ func wirePlanAndDiagnostics() {
 
 func wireSlashUI() {
 	slashui.State = &slashui.LiveStateProvider{
-		Setting:    settings.Any,
-		ModeState:  modes.Current,
-		VibeActive: vibe.Active,
+		Setting:         settings.Any,
+		ExtendedContext: providerwire.SessionExtendedContext,
+		ModeState:       modes.Current,
+		VibeActive:      vibe.Active,
 		TodoCounts: func(ctx sdk.Context) (total, open, inProgress, done int, ok bool) {
 			enabled, phases := todo.CurrentPhases(ctx)
 			if !enabled {

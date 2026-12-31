@@ -3,7 +3,7 @@ package ompdropin_test
 import (
 	"encoding/binary"
 	"encoding/json"
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"io"
 	"net"
 	"os"

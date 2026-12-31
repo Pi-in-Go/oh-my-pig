@@ -5,8 +5,8 @@ package frontend
 import (
 	"errors"
 
-	fe "github.com/MichaelKinsy/PiG/extensions/sdk/frontend"
 	ternfe "github.com/MichaelKinsy/pigpen/piglets/pig-tern/frontend"
+	fe "github.com/Pi-in-Go/PiG/extensions/sdk/frontend"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/surface"
 )
 

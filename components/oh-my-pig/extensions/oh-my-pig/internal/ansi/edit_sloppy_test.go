@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 const sloppyOneFile = "@@:open src/queue.ts\n@@:find\nfunction drain() {\n  flush(1);\n@@:rep\nfunction drain() {\n  flush(2);\n"

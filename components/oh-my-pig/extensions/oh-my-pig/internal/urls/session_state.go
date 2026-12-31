@@ -3,7 +3,7 @@ package urls
 import (
 	"sync"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // sessionState holds all per-session state owned by internal/urls in one table

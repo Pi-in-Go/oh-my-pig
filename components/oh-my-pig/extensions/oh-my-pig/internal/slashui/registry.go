@@ -66,6 +66,7 @@ var ompSpecs = []commandSpec{
 	{name: "slow", icon: "⚡", desc: "Toggle slow mode: flex tier on OpenAI/Google; on Anthropic, continue at low priority after the Claude session limit"},
 	{name: "skillful", icon: "🧭", desc: "Toggle listing available skills in the system prompt (session only)"},
 	{name: "extended-context", icon: "⤢", desc: "Toggle extended context windows"},
+	{name: "text-tools", icon: "🧭", desc: "Dangerously allow the current model to call tools by writing them as text (saved per model)"},
 	{name: "computer", icon: "🖥", desc: "Toggle computer use for this session"},
 	{name: "ratchet", icon: "↻", desc: "Build (or reuse) an eval for an LLM flow, then hillclimb it"},
 	{name: "prewalk", icon: "🏃", desc: "Arm, restart, or cancel a one-shot model handoff"},

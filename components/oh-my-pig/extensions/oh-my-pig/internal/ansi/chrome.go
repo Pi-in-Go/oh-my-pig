@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/PiG/extensions/sdk/tui"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/brand"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ompsession"
@@ -2224,24 +2224,10 @@ func (s *chromeState) updateContext(ctx sdk.Context) bool {
 	}
 	tokens := usage.Tokens
 	percent := usage.Percent
-	// PiG's GetContextUsage returns tokens=0 / percent=0 before any turn has
-	// recorded usage; when the host provides BaselineTokens (system prompt +
-	// active tool schemas), use it as the pre-turn estimate (matching omp
-	// 19.4.7's `─2%─` pre-turn context figure). Otherwise treat 0 as unknown.
+	// PiG's GetContextUsage has no pre-turn baseline field: treat 0/nil as unknown.
 	if tokens == nil || *tokens <= 0 {
-		if usage.BaselineTokens != nil && *usage.BaselineTokens > 0 {
-			bt := *usage.BaselineTokens
-			tokens = &bt
-			if usage.ContextWindow > 0 {
-				pct := float64(bt) / float64(usage.ContextWindow) * 100.0
-				percent = &pct
-			} else {
-				percent = nil
-			}
-		} else {
-			tokens = nil
-			percent = nil
-		}
+		tokens = nil
+		percent = nil
 	}
 	s.mu.Lock()
 	s.data.ContextTokens = tokens

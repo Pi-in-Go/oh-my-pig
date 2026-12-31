@@ -6,15 +6,15 @@ import (
 	"strconv"
 	"strings"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/PiG/extensions/sdk/tui"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/ansi"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/settings"
 )
 
 // Live omp-style `/settings` overlay backed strictly by PiG's sdk.SettingsManager
-// and Context.ApplySetting(id, value). Covers every setting ID exposed by PiG's
-// built-in SettingsSelectorComponent, including the warnings, notices, and
+// (each row's own setter) and internal/settings. Covers every setting ID exposed by
+// PiG's built-in SettingsSelectorComponent, including the warnings, notices, and
 // model-thinking submenus.
 
 type liveSettingRow struct {
@@ -129,6 +129,14 @@ func buildLiveSettingsTabsWithContext(ctx sdk.Context, sm sdk.SettingsManager, a
 				ompSettingRow(ctx, "statusLine.transparent", "Status Line", "Transparent Status Line", []string{"false", "true"}),
 				ompSettingRow(ctx, "statusLine.compactThinkingLevel", "Status Line", "Compact Thinking Level", []string{"true", "false"}),
 				ompSettingRow(ctx, "statusLine.showHookStatus", "Status Line", "Show Hook Status", []string{"true", "false"}),
+				// PiG's /settings exposes show-link-urls; its host-only config maps
+				// to omp's tui.showLinkUrl setting here (same meaning, default true).
+				{
+					id: "show-link-urls", section: "Display", label: "Show Link URLs",
+					values: []string{"true", "false"},
+					get:    func() (string, error) { return boolStr(settings.Bool(ctx, "tui.showLinkUrl")), nil },
+					set:    func(v string) error { return settings.Set(ctx, "tui.showLinkUrl", parseBoolStr(v), true) },
+				},
 				{
 					id: "tui-mode", section: "Display", label: "TUI Mode",
 					values: []string{"regular", "fullscreen"},
@@ -390,15 +398,6 @@ func buildLiveSettingsTabsWithContext(ctx sdk.Context, sm sdk.SettingsManager, a
 					values: []string{"default", "no-tools", "user-only", "labeled-only", "all"},
 					get:    func() (string, error) { return sm.GetTreeFilterMode() },
 					set:    func(v string) error { return sm.SetTreeFilterMode(v) },
-				},
-				{
-					id: "mask-secret-input", section: "Input", label: "Mask Secret Input",
-					values: []string{"true", "false"},
-					get: func() (string, error) {
-						v, err := sm.GetMaskSecretInput()
-						return boolStr(v), err
-					},
-					set: func(v string) error { return sm.SetMaskSecretInput(parseBoolStr(v)) },
 				},
 				ompSettingRow(ctx, "tools.approvalMode", "Approvals", "Tool Approval", []string{"yolo", "write", "always-ask-cached", "always-ask"}),
 				ompSettingRow(ctx, "toolInterceptor.enabled", "Approvals", "Tool Interceptor", []string{"true", "false"}),
@@ -1043,12 +1042,9 @@ func (m *manager) handleSettingsCommand(ctx sdk.Context, _ string) error {
 	}
 	ov := newLiveSettingsOverlay(ctx.UITheme(), buildLiveSettingsTabsWithContext(ctx, sm, specs...))
 	ov.heightFn = overlayHeight(ctx)
-	ov.onApply = func(id, value string) error {
-		if strings.Contains(id, ".") {
-			return nil // internal/settings.Set already persisted and fired OnChange
-		}
-		return ctx.ApplySetting(id, value)
-	}
+	// Every row applies its own change through sdk.SettingsManager or
+	// internal/settings; onApply is a notification only.
+	ov.onApply = func(id, value string) error { return nil }
 	_, err = showFullscreenOverlay(ctx, "Settings", ov)
 	return err
 }

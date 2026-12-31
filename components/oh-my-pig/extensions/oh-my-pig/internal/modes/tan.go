@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"unicode"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // upstream: packages/coding-agent/src/slash-commands/builtin-lifecycle.ts:439-451
@@ -36,6 +36,7 @@ type DetachedTaskRequest struct {
 	ModelSelector    string // Optional model override (e.g. "@smol")
 	ShareParentLocal bool   // Share parent session's local:// artifacts root
 	SkipDelivery     bool   // Suppress async-result followUp injection into parent conversation
+	Request          string // User's /tan request (marks the job as a tangent)
 }
 
 // DetachedTaskResult identifies the spawned detached background task.
@@ -158,6 +159,7 @@ func (m *manager) handleTanCommand(ctx sdk.Context, args string) error {
 		Task:             work,
 		SolutionSpace:    "tangential background work forked from parent session",
 		ShareParentLocal: true,
+		Request:          work,
 	})
 	if err != nil {
 		notifyError(ctx, fmt.Sprintf("Failed to start /tan: %v", err))

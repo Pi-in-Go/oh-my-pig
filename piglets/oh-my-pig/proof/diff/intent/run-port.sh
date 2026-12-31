@@ -52,7 +52,7 @@ cd "$ext_dir"
 mod="$MODDIR/go.mod"
 cp go.mod "$mod"
 [ -f go.sum ] && cp go.sum "${mod%.mod}.sum"
-printf '\nreplace github.com/MichaelKinsy/PiG/extensions/sdk => %s\n' "$PIG_SRC/extensions/sdk" >> "$mod"
+printf '\nreplace github.com/Pi-in-Go/PiG/extensions/sdk => %s\n' "$PIG_SRC/extensions/sdk" >> "$mod"
 
 tags=()
 files=("zz_ompdiff_test.go")
@@ -63,7 +63,7 @@ if [ "$host" -eq 1 ]; then
   fi
   cat "$PIG_SRC/go.sum" "$PIG_SRC/extensions/sdk/go.sum" >> "${mod%.mod}.sum" 2>/dev/null || true
   sort -u -o "${mod%.mod}.sum" "${mod%.mod}.sum"
-  printf 'require github.com/MichaelKinsy/PiG v0.0.0\nreplace github.com/MichaelKinsy/PiG => %s\n' "$PIG_SRC" >> "$mod"
+  printf 'require github.com/Pi-in-Go/PiG v0.0.0\nreplace github.com/Pi-in-Go/PiG => %s\n' "$PIG_SRC" >> "$mod"
   tags=(-tags pighost)
   files+=("zz_ompdiff_host_test.go")
 fi

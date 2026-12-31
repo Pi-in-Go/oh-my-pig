@@ -3,7 +3,7 @@ package legacykeys
 import (
 	"testing"
 
-	"github.com/MichaelKinsy/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // A terminal with the Kitty keyboard protocol on (Tern, kitty, ghostty)

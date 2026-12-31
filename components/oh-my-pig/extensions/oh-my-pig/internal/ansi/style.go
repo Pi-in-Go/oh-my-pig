@@ -24,8 +24,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/PiG/extensions/sdk/tui"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
 )
 
@@ -599,7 +599,6 @@ const (
 // to the host's sdk.UITheme on light themes or unknown tokens.
 type palette struct {
 	theme    sdk.UITheme
-	extra    map[string]sdk.Color
 	titanium bool
 	mode     string
 }
@@ -619,16 +618,12 @@ func newPalette(ctx sdk.Context) (p palette) {
 func paletteFromTheme(t sdk.UITheme) palette {
 	return palette{
 		theme:    t,
-		extra:    t.ExtraColors(),
 		titanium: useTitaniumPalette(t),
 		mode:     t.GetColorMode(),
 	}
 }
 
 func (p palette) fgAnsi(token string) string {
-	if ansi, ok := extraColorFgAnsi(p.extra, token, p.mode); ok {
-		return ansi
-	}
 	if p.titanium {
 		if c, ok := titaniumFgColors[token]; ok {
 			return rgbFgAnsi(c, p.mode)
@@ -647,9 +642,6 @@ func (p palette) fgAnsi(token string) string {
 }
 
 func (p palette) bgAnsi(token string) string {
-	if ansi, ok := extraColorBgAnsi(p.extra, token, p.mode); ok {
-		return ansi
-	}
 	if p.titanium {
 		if c, ok := titaniumBgColors[token]; ok {
 			return rgbBgAnsi(c, p.mode)
@@ -681,12 +673,6 @@ func (p palette) fg(token, text string) string {
 	if text == "" {
 		return ""
 	}
-	if ansi, ok := extraColorFgAnsi(p.extra, token, p.mode); ok {
-		if ansi == "" {
-			return wrapForeground("\x1b[39m", text)
-		}
-		return wrapForeground(ansi, text)
-	}
 	if p.titanium {
 		if c, ok := titaniumFgColors[token]; ok {
 			return wrapForeground(rgbFgAnsi(c, p.mode), text)
@@ -709,9 +695,6 @@ func (p palette) fg(token, text string) string {
 func (p palette) bg(token, text string) string {
 	if text == "" {
 		return ""
-	}
-	if ansi, ok := extraColorBgAnsi(p.extra, token, p.mode); ok && ansi != "" {
-		return ansi + text + "\x1b[49m"
 	}
 	if p.titanium {
 		if c, ok := titaniumBgColors[token]; ok {

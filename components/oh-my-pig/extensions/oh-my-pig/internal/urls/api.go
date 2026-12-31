@@ -14,7 +14,7 @@ package urls
 import (
 	"net/url"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // Backing says how a scheme's resources exist. upstream: types.ts SchemeBacking.

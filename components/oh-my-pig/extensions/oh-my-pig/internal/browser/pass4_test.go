@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // --- Pass-4 Finding 1 (deterministic unit): ZERO CDP commands sent between Page.frameRequestedNavigation and commit ---

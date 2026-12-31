@@ -3,12 +3,12 @@ module github.com/Pi-in-Go/oh-my-pig/piglets/oh-my-pig/frontend
 go 1.26.0
 
 // PiG resolves this requirement to the version-matched staged SDK at build time.
-require github.com/MichaelKinsy/PiG/extensions/sdk v0.9.0
+require github.com/Pi-in-Go/PiG/extensions/sdk v0.9.6
 
 require (
 	// pig-tern's frontend package, which holds the Tern drawing and omp's look (Options.Omp).
 	// The pin is the last commit on pigpen's feat/oh-my-pig branch that touches it.
-	github.com/MichaelKinsy/pigpen/piglets/pig-tern/frontend v0.0.0-20261222043152-de6496c25a40
+	github.com/MichaelKinsy/pigpen/piglets/pig-tern/frontend v0.0.0-20261231190005-0bd69f8cc46f
 	github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig v0.0.0
 )
 

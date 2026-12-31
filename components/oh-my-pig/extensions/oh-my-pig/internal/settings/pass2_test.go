@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 )
 
@@ -399,15 +399,11 @@ func TestTrustCheckedOnceAndRefreshedAtTurnStart(t *testing.T) {
 		Cwd:       cwd,
 		SessionID: "sess-n4",
 		OnCall: func(method string, _ map[string]any) (map[string]any, string) {
-			if method == "projectTrustState" {
+			if method == "isProjectTrusted" {
 				trustedMu.Lock()
 				v := isTrusted
 				trustedMu.Unlock()
-				st := "refused"
-				if v {
-					st = "trusted"
-				}
-				return map[string]any{"state": st}, ""
+				return map[string]any{"trusted": v}, ""
 			}
 			return nil, ""
 		},
@@ -418,10 +414,10 @@ func TestTrustCheckedOnceAndRefreshedAtTurnStart(t *testing.T) {
 		t.Fatalf("settings must not hook project_trust event; got handlers %v", host.handlers[sdk.EventProjectTrust])
 	}
 
-	// 50 reads must result in exactly 1 projectTrustState host call.
+	// 50 reads must result in exactly 1 isProjectTrusted host call.
 	_, _ = host.callTool("reads", map[string]any{"override": true})
-	if trustCalls := len(host.callsTo("projectTrustState")); trustCalls != 1 {
-		t.Fatalf("expected exactly 1 projectTrustState call across 50 reads, got %d", trustCalls)
+	if trustCalls := len(host.callsTo("isProjectTrusted")); trustCalls != 1 {
+		t.Fatalf("expected exactly 1 isProjectTrusted call across 50 reads, got %d", trustCalls)
 	}
 	if gotDark != "titanium" || !gotAdvisor {
 		t.Fatalf("before trust: dark=%q advisor=%v, want titanium/true", gotDark, gotAdvisor)

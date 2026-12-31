@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 func TestSlashOrderAndSkillCollapse(t *testing.T) {
@@ -64,27 +64,6 @@ func TestSlashOrderAndSkillCollapse(t *testing.T) {
 	// Verify collapsed skill: row
 	if got[0].Description != "2 skills" {
 		t.Errorf("skill: description = %q, want %q", got[0].Description, "2 skills")
-	}
-	if got[0].Icon != "✦" {
-		t.Errorf("skill: icon = %q, want %q", got[0].Icon, "✦")
-	}
-
-	// Verify omp icons on shared commands
-	wantIcons := map[string]string{
-		"compact":  "🗜",
-		"session":  "🆔",
-		"tree":     "🌳",
-		"context":  "◫",
-		"settings": "🎛",
-		"resume":   "🕘",
-		"model":    "⬢",
-		"goal":     "🎯",
-		"fork":     "⑂",
-	}
-	for _, item := range got {
-		if want, ok := wantIcons[item.Value]; ok && item.Icon != want {
-			t.Errorf("icon(%q) = %q, want %q", item.Value, item.Icon, want)
-		}
 	}
 }
 

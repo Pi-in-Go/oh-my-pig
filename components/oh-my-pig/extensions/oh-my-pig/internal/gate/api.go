@@ -15,7 +15,7 @@ package gate
 import (
 	"sync"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // Op is what a tool is about to do.

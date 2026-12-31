@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 /**
  * Generates schema.json (embedded into internal/settings) from the pinned omp
- * source tree at tag v19.8.8 (commit 70577af357).
+ * source tree at tag v19.9.1 (commit ec57302d13).
  *
  * Usage:
  *   OMP_SRC=/path/to/omp-v19.8.8 bun internal/settings/gen/extract.ts [omp-root] [out.json]
  *
  * Environment / defaults:
- *   OMP_SRC:  path to omp v19.8.8 (commit 70577af35713198c959a130d1bc7b650e6d0d3ad) source (required unless passed as arg 1)
+ *   OMP_SRC:  path to omp v19.9.1 (commit ec57302d1316dac599fd11610135eebd3095c6b1) source (required unless passed as arg 1)
  *   out path: internal/settings/schema.json
  */
 import { plugin } from "bun";
@@ -16,7 +16,7 @@ import * as path from "node:path";
 
 const ompRoot = process.argv[2] ?? process.env.OMP_SRC ?? "";
 if (!ompRoot) {
-	console.error("OMP_SRC is not set; set OMP_SRC (or pass arg 1) to omp tag v19.8.8 (commit 70577af35713198c959a130d1bc7b650e6d0d3ad)");
+	console.error("OMP_SRC is not set; set OMP_SRC (or pass arg 1) to omp tag v19.9.1 (commit ec57302d1316dac599fd11610135eebd3095c6b1)");
 	process.exit(1);
 }
 const outPath = process.argv[3] ?? path.resolve(import.meta.dir, "..", "schema.json");

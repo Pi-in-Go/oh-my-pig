@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
 )
 
@@ -139,6 +139,11 @@ func (rt *Runtime) ExecuteWait(ctx sdk.Context) (sdk.ToolResult, error) {
 	heldAtEntry := map[string]bool{}
 
 	for _, j := range all {
+		// A user's /tan job reports through its own delivery: wait neither
+		// watches, reports, nor consumes it (upstream tools/wait.ts:331-339).
+		if jobs.JobRequest(j) != "" {
+			continue
+		}
 		st := j.Status()
 		if st == "running" {
 			running = append(running, j)

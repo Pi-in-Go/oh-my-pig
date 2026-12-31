@@ -12,7 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // upstream: packages/tui/src/tools/streaming-output.ts, packages/tui/src/tools/output-meta.ts, packages/utils/src/spill-url.ts, packages/utils/src/format.ts

@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/MichaelKinsy/PiG/extensions/sdk/kit"
-	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
+	"github.com/Pi-in-Go/PiG/extensions/sdk/kit"
+	"github.com/Pi-in-Go/PiG/extensions/sdk/tui"
 )
 
 // clampViewLines creates a kit.Lines node whose rows are all guaranteed to

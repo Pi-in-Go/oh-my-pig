@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 func decodeBase64PNG(t *testing.T, data string) (int, int) {

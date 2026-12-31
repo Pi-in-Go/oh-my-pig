@@ -304,7 +304,7 @@
     "type": "number",
     "hasDefault": true,
     "default": 25,
-    "description": "When a conversation holds more images (or image bytes) than the provider accepts, drop the oldest ones in steps of this percent of the limit. Larger steps drop more at once but rewrite the cached prompt less often; 0 drops exactly what is over, which breaks the prompt cache on every new image past the limit."
+    "description": "When a conversation holds more images, image bytes or decoded audio than the provider accepts, drop the oldest ones in steps of this percent of the limit. Larger steps drop more at once but rewrite the cached prompt less often; 0 drops exactly what is over, which breaks the prompt cache on every new image or recording past the limit."
   },
   {
     "id": "images.noAutoResize",
@@ -408,7 +408,7 @@
     "type": "boolean",
     "hasDefault": true,
     "default": true,
-    "description": "Report whether the agent is working, waiting on you, done, or failed over OSC 7501, for terminal tab indicators and agent inboxes"
+    "description": "Report over OSC 7501 whether the agent is working and on what, waiting on you, done, or failed, and which background jobs run, for terminal tab indicators and agent inboxes"
   },
   {
     "id": "tui.textSizing",
@@ -484,7 +484,7 @@
     "type": "boolean",
     "hasDefault": true,
     "default": true,
-    "description": "Show the agent run state in the terminal title's separator — an animated spinner while working (a static ':' under WSL and VS Code), '>' when it's your turn, '!' when the agent is waiting on you"
+    "description": "Show the agent run state in the terminal title's separator — an animated spinner while working (a static ':' under WSL and VS Code), '>' when it's your turn, '!' when the agent is waiting on you. Left out in terminals that show the run state themselves over OSC 7501"
   },
   {
     "id": "tui.titlePrefix",
@@ -746,8 +746,15 @@
     "id": "btw.inject",
     "type": "boolean",
     "hasDefault": true,
-    "default": false,
-    "description": "When you ask /btw for a steering prompt, it drafts one in <inject> tags, highlighted in the answer; Alt+I (app.btw.inject) sends it to the main session"
+    "default": true,
+    "description": "When /btw gets an actionable request, correction, or preference for the main session, offer a drafted steer in <inject> tags to send with a click or Alt+I (app.btw.inject)"
+  },
+  {
+    "id": "btw.ternActions",
+    "type": "boolean",
+    "hasDefault": true,
+    "default": true,
+    "description": "In Tern, let /btw and aside answers open new blocks, tabs, sessions and files when you ask. They never launch a command in them, or type into, move or close blocks"
   },
   {
     "id": "steeringTarget",
@@ -758,7 +765,7 @@
       "steer",
       "aside"
     ],
-    "description": "What Enter does while the agent works: steer sends the message to the agent; aside answers it right away in the agent's voice, from one side conversation per run, and steers the agent only with requests it must act on"
+    "description": "What Enter does while the agent works: steer sends the message to the agent; aside answers it right away in the agent's voice, from one side conversation per run, and steers the agent only with requests it must act on (press Enter twice quickly to send straight to the agent)"
   },
   {
     "id": "tui.vimMode",
@@ -987,14 +994,14 @@
     "type": "number",
     "hasDefault": true,
     "default": 100,
-    "description": "When a paste reaches this many lines, offer a menu to wrap it in a code block, wrap it in XML tags, or save it to a file. 0 disables the menu (large pastes still collapse to a chip); pastes over paste.autoFileThreshold lines skip the menu and save to a local:// file."
+    "description": "When a paste reaches this many lines, offer a menu to wrap it in a code block, wrap it in XML tags, or save it to a file. 0 disables the menu (large pastes still collapse to a chip)."
   },
   {
     "id": "paste.autoFileThreshold",
     "type": "number",
     "hasDefault": true,
     "default": 2000,
-    "description": "Pastes over this many lines skip the large-paste menu and save straight to a local:// file. 0 disables auto-saving."
+    "description": "For pastes over this many lines, the large-paste menu lists \"Attach as local file\" first and selects it. 0 keeps the usual order."
   },
   {
     "id": "startup.quiet",
@@ -1318,6 +1325,13 @@
     "hasDefault": true,
     "default": false,
     "description": "Show the short progress notes a model writes between tool calls instead of thinking summaries (Claude Fable 5, Mythos 5.1+, Opus 5.5, Sonnet 5.5)"
+  },
+  {
+    "id": "thinkingTitles",
+    "type": "boolean",
+    "hasDefault": true,
+    "default": false,
+    "description": "Show short live titles of what the model is working on instead of thinking summaries (Claude 4 and later on the Anthropic API; beta, rejected for HIPAA-enabled organizations)"
   },
   {
     "id": "externalThinking",
@@ -1726,7 +1740,7 @@
       "standard",
       "priority"
     ],
-    "description": "Serving path for Fireworks requests. Priority sends `service_tier: \"priority\"` for higher reliability during peak traffic at a higher price; Standard omits it. Fast (`-fast`) models ignore this — Fast is its own serving path."
+    "description": "Serving path for Fireworks and Fireworks Nexus requests. Priority sends `service_tier: \"priority\"` for higher reliability during peak traffic at a higher price; Standard omits it. Fast (`-fast`), Ultrafast, Flex, and router models without a Priority lane ignore this."
   },
   {
     "id": "providers.tinyModelDevice",
@@ -1799,6 +1813,18 @@
       "smart"
     ],
     "description": "Automatically recover when the assistant stops without a visible message. Smart also classifies text-only stops with a small model."
+  },
+  {
+    "id": "features.yieldToAsk",
+    "type": "enum",
+    "hasDefault": true,
+    "default": "auto",
+    "enum": [
+      "auto",
+      "on",
+      "off"
+    ],
+    "description": "Detect when the assistant yields in prose asking for confirmation or a choice and open an interactive ask form before marking the turn complete."
   },
   {
     "id": "providers.kimiApiFormat",
@@ -2221,6 +2247,18 @@
     "credential": true
   },
   {
+    "id": "auth.broker.extensions",
+    "type": "boolean",
+    "hasDefault": true,
+    "default": false
+  },
+  {
+    "id": "auth.gateway.extensions",
+    "type": "boolean",
+    "hasDefault": true,
+    "default": false
+  },
+  {
     "id": "auth.encrypt",
     "type": "boolean",
     "hasDefault": false,
@@ -2389,8 +2427,8 @@
     "hasDefault": true,
     "default": [
       "remote",
-      "snapcompact",
       "handoff",
+      "snapcompact",
       "spotlight",
       "shake",
       "smolscan",
@@ -2437,6 +2475,13 @@
     "hasDefault": true,
     "default": 0,
     "description": "Seconds a handoff document may take to generate before it fails and automatic compaction tries the next method; 0 disables the limit"
+  },
+  {
+    "id": "compaction.snapcompactReminder",
+    "type": "boolean",
+    "hasDefault": true,
+    "default": false,
+    "description": "After SnapCompact, remind the model that it can grep and read earlier tool calls and output at history://current/archive"
   },
   {
     "id": "compaction.remoteStreamingV2Enabled",
@@ -2557,11 +2602,17 @@
     "description": "Experimental: render large tool results, the newest one included, as dense PNG image(s) instead of text (vision models only). Saves tokens on accumulated search and command output; read results stay text unless the model is known to edit exactly from images."
   },
   {
+    "id": "tools.textToolCallModels",
+    "type": "record",
+    "hasDefault": true,
+    "default": {}
+  },
+  {
     "id": "tools.textToolCalls",
     "type": "boolean",
     "hasDefault": true,
-    "default": true,
-    "description": "Recover tool calls a model writes as text instead of calling the tool: DeepSeek, Kimi K2 and Qwen-on-Ollama calls, tool calling for models without tool support (see Tool Calling Mode), and edit payloads written in a reply. Warning: this recovery is not sound. A call the model repeats from a file, a web page or an image cannot always be told from one it meant, and may run. Turn it off to have such calls reported as failed instead; only the models above are affected"
+    "default": false,
+    "description": "Run tool calls a model writes as text instead of calling the tool: DeepSeek, Kimi K2 and Qwen-on-Ollama calls, tool calling for models without tool support (see Tool Calling Mode), and edit payloads written in a reply. Danger: a file, web page or image can get the model to write out a call, and omp cannot tell it from one the model meant. Off, such calls are reported as failed and the first one asks whether to enable them for that model, unless it has made a regular tool call before; set this to false yourself to never be asked. /text-tools switches the current model. A call without the intent its tool asks for is refused even if this is on. Project settings cannot set this"
   },
   {
     "id": "tools.format",
@@ -3331,7 +3382,7 @@
     "type": "boolean",
     "hasDefault": true,
     "default": true,
-    "description": "For models that write tool calls as text, run edit payloads the model writes as plain text by converting them into edit tool calls. Follows Run Tool Calls Written As Text, and shares its warning"
+    "description": "For models that write tool calls as text, run edit payloads the model writes as plain text by converting them into edit tool calls. Follows Dangerously Enable In-Band Text Tool Calls, and shares its warning"
   },
   {
     "id": "edit.blockAutoGenerated",
@@ -3980,14 +4031,14 @@
       "xhigh",
       "max"
     ],
-    "description": "Maximum reasoning effort allowed for the task tool's per-spawn effort hint or a per-call model. An explicit `:level` is clamped to the highest supported effort at or below this ceiling, and an omitted `:level` inherits the agent's thinking level capped at this value; cold revival re-applies the cap. Unset, `:inherit` and `:off` keep their existing meaning. A per-call model must support an effort at or below this ceiling; even `max` excludes persistent mode."
+    "description": "Maximum reasoning effort allowed for the task tool's per-spawn effort hint or a per-call model. An explicit `:level` is mapped through the model's effort aliases and clamped to the highest supported effort at or below this ceiling, and an omitted `:level` inherits the agent's thinking level capped at this value; cold revival re-applies the cap. Unset, `:inherit` and `:off` keep their existing meaning. A per-call model must support an effort at or below this ceiling; even `max` excludes persistent mode."
   },
   {
     "id": "task.capEffortAtParent",
     "type": "boolean",
     "hasDefault": true,
     "default": true,
-    "description": "Keep subagents from thinking harder than the session that spawned them: the parent's thinking level caps the child's own level, `effort` hints and later effort changes, also after a revive, and a parent thinking `off` spawns its subagents with thinking off. Disable to let each subagent think at its own configured level. A user's `^model:level` tag is never capped."
+    "description": "Keep subagents from thinking harder than the session that spawned them: the parent's thinking level caps the child's own level, `effort` hints and later agent-originated effort changes, also after a revive, and a parent thinking `off` spawns its subagents with thinking off. Disable to let each subagent think at its own configured level. Explicit user effort changes (including a `^model:level` tag) are never capped and survive a revive."
   },
   {
     "id": "task.maxEffortByModel",
@@ -4021,6 +4072,12 @@
   },
   {
     "id": "task.agentCacheRetentionOverrides",
+    "type": "record",
+    "hasDefault": true,
+    "default": {}
+  },
+  {
+    "id": "task.agentSpotlightOverrides",
     "type": "record",
     "hasDefault": true,
     "default": {}
@@ -4475,18 +4532,11 @@
     "default": true
   },
   {
-    "id": "speechgen.enabled",
+    "id": "media.enabled",
     "type": "boolean",
     "hasDefault": true,
-    "default": false,
-    "description": "Enable the tts tool for on-device (Phonon) or xAI Grok Voice speech-file synthesis"
-  },
-  {
-    "id": "generate_image.enabled",
-    "type": "boolean",
-    "hasDefault": true,
-    "default": false,
-    "description": "Enable the generate_image tool (text-to-image generation and editing). Mounted as a tool command when tools.commands is on."
+    "default": true,
+    "description": "Enable media in eval: images, speech and transcription, audio, video, 3D meshes, and hosted jobs. Available actions depend on local models and provider logins"
   },
   {
     "id": "computer.enabled",
@@ -4573,7 +4623,7 @@
     "type": "number",
     "hasDefault": true,
     "default": 300000,
-    "description": "Per-request timeout for the vision-model call behind read's ?q= image questions, in milliseconds. A stalled provider fails fast with a timeout error instead of blocking until manual abort. Set to 0 to disable the timeout."
+    "description": "Per-request timeout for the model call behind read's ?q= image questions and :transcript, in milliseconds. A stalled provider fails fast with a timeout error instead of blocking until manual abort. Set to 0 to disable the timeout."
   },
   {
     "id": "images.questionRouting",
@@ -4584,7 +4634,7 @@
       "auto",
       "active"
     ],
-    "description": "Which model answers read's ?q= image questions. Auto tries the vision role, the default role and the active model, then any available vision model, possibly on another provider. Active only uses the active model and fails if it cannot read images."
+    "description": "Which model answers read's ?q= image questions and writes its :transcript of a recording. Auto sends images to the vision role, the default role, the active model, then any available vision model, possibly on another provider; recordings go to the active model, else only to a model you set for the vision or default role. Active only uses the active model and fails if it cannot."
   },
   {
     "id": "checkpoint.enabled",
@@ -5007,6 +5057,12 @@
     "hasDefault": true,
     "default": false,
     "description": "Let extensions draw transcript blocks such as tool calls in full, as one compact row, or hidden; the session, exports and model context are unchanged"
+  },
+  {
+    "id": "plugins.doctor.loadExtensions",
+    "type": "boolean",
+    "hasDefault": true,
+    "default": false
   },
   {
     "id": "exa.enabled",
@@ -5442,7 +5498,7 @@
     "type": "number",
     "hasDefault": true,
     "default": 1,
-    "description": "Speaking rate of the local TTS backend (tts tool, omp say). 1 = normal; clamped to 0.8–1.3"
+    "description": "Speaking rate of the local TTS backend (media.speech.speak, omp say). 1 = normal; clamped to 0.8–1.3"
   },
   {
     "id": "speech.enabled",
@@ -5544,11 +5600,22 @@
     "description": "Service that runs live voice calls; live.endpoint overrides it"
   },
   {
+    "id": "live.model",
+    "type": "enum",
+    "hasDefault": true,
+    "default": "openai/gpt-live-1.1",
+    "enum": [
+      "openai/gpt-live-1.1",
+      "xai/grok-voice-3.0"
+    ],
+    "description": "Voice model of live calls on Stencil Cloud; Codex and a custom live endpoint use their own"
+  },
+  {
     "id": "live.voice",
     "type": "string",
     "hasDefault": true,
     "default": "",
-    "description": "Voice of realtime voice sessions, by id or name; empty uses the voice selected in your ChatGPT account (Stencil Cloud: marin). Stencil Cloud and a custom live endpoint take other names (set in config)"
+    "description": "Voice of realtime voice sessions, by id or name; empty uses the voice selected in your ChatGPT account (Stencil Cloud: marin, Grok Voice: eve). Stencil Cloud and a custom live endpoint take other names (set in config); Grok Voice speaks as eve under a name it lacks"
   },
   {
     "id": "live.inputDevice",
@@ -5823,6 +5890,13 @@
     "envName": "PI_SPOTLIGHT_EXPERIMENT"
   },
   {
+    "id": "spotlight.experiment.find",
+    "type": "boolean",
+    "hasDefault": true,
+    "default": true,
+    "envName": "PI_SPOTLIGHT_FIND"
+  },
+  {
     "id": "spotlight.experiment.holdout",
     "type": "number",
     "hasDefault": true,
@@ -5884,6 +5958,21 @@
     "default": false,
     "description": "While an agent run is active, CPU-profile every thread for 5-20 s at random intervals; the daemon aggregates CPU hotspots and event-loop stalls into perf/perf.db under the agent dir",
     "envName": "PI_PERF_SAMPLING"
+  },
+  {
+    "id": "dev.perfPush.endpoint",
+    "type": "string",
+    "hasDefault": false,
+    "description": "Full URL that receives a summary of the CPU samples every 12 hours while Background CPU Sampling is on; needs the digest token too. It names omp's own functions, threads and times, never your projects, prompts or commands",
+    "envName": "PI_PERF_PUSH_URL"
+  },
+  {
+    "id": "dev.perfPush.token",
+    "type": "string",
+    "hasDefault": false,
+    "description": "Bearer token sent to the CPU sampling digest endpoint",
+    "envName": "PI_PERF_PUSH_TOKEN",
+    "credential": true
   },
   {
     "id": "models.noJudge",
