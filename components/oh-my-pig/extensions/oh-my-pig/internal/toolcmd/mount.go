@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 )
@@ -841,6 +841,81 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 			}
 		}
 	}
+	mountables, specials, autoActivates := r.snapshotRegistrations()
+	mountableByName := make(map[string]mountableEntry, len(mountables))
+	for _, m := range mountables {
+		mountableByName[m.name] = m
+	}
+	specialByName := make(map[string]specialEntry, len(specials))
+	for _, sp := range specials {
+		specialByName[sp.name] = sp
+	}
+
+	toolInfoByName := make(map[string]sdk.ToolInfo, len(allTools))
+	toolMap := make(map[string]*ToolDescriptor, len(allTools))
+	builtInNames := make(map[string]bool)
+	for _, info := range allTools {
+		toolInfoByName[info.Name] = info
+		isBuiltin := BuiltinToolNames[info.Name] || info.Source == "builtin"
+		if isBuiltin {
+			builtInNames[info.Name] = true
+		}
+		lm := BuiltinLoadMode(info.Name)
+		if _, declared := mountableByName[info.Name]; declared && !SpecialToolNames[info.Name] {
+			lm = LoadModeDiscoverable
+		}
+		summary := BuiltinToolSummaries[info.Name]
+		toolMap[info.Name] = &ToolDescriptor{
+			Name:           info.Name,
+			Label:          info.Name,
+			Summary:        summary,
+			Description:    info.Description,
+			HasDescription: info.Description != "",
+			Parameters:     json.RawMessage(info.Parameters),
+			BuiltIn:        isBuiltin,
+			LoadMode:       lm,
+			MCP:            !isBuiltin && (isMCPTool(info.Name, info.Source) || isMCPTool("", info.SourceInfo.Source)),
+		}
+	}
+
+	// Evaluate enabled/applies predicates BEFORE taking the active-list gate:
+	// predicates such as ast's resolveApplies and report_issue call
+	// activeset.Get themselves, which would deadlock under the write lock.
+	mountableEnabled := make(map[string]bool, len(mountables))
+	for _, m := range mountables {
+		if _, registered := toolInfoByName[m.name]; !registered {
+			continue
+		}
+		isEnabled := true
+		if m.enabled != nil {
+			isEnabled = m.enabled(ctx)
+		}
+		mountableEnabled[m.name] = isEnabled
+	}
+	specialApplies := make(map[string]bool, len(specials))
+	for _, sp := range specials {
+		applies := true
+		if sp.applies != nil {
+			applies = sp.applies(ctx)
+		}
+		specialApplies[sp.name] = applies
+	}
+	autoEnabled := make(map[string]bool, len(autoActivates))
+	for _, aa := range autoActivates {
+		enabled := true
+		if aa.enabled != nil {
+			enabled = aa.enabled(ctx)
+		}
+		autoEnabled[aa.name] = enabled
+	}
+
+	// Hold the active-list gate across the read-modify-write of the host's
+	// active tools: another area doing activeset.Update (or Get/Set) cannot
+	// read before this sync's write and write back a stale list after it,
+	// dropping tools this sync activated (e.g. ast_edit/debug/lsp).
+	releaseActive := activeset.Lock()
+	defer releaseActive()
+
 	activeTools, err := ctx.GetActiveTools()
 	if err != nil {
 		return
@@ -856,16 +931,6 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 		commandsEnabled = Enabled(ctx, "tools.commands", true)
 	}
 	transportActive := commandsEnabled && activeSet["bash"]
-
-	mountables, specials, autoActivates := r.snapshotRegistrations()
-	mountableByName := make(map[string]mountableEntry, len(mountables))
-	for _, m := range mountables {
-		mountableByName[m.name] = m
-	}
-	specialByName := make(map[string]specialEntry, len(specials))
-	for _, sp := range specials {
-		specialByName[sp.name] = sp
-	}
 
 	// Snapshot per-session state from previous syncs.
 	sess.mu.RLock()
@@ -910,46 +975,6 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 				delete(externallyDeactivated, name)
 			}
 		}
-	}
-
-	toolInfoByName := make(map[string]sdk.ToolInfo, len(allTools))
-	toolMap := make(map[string]*ToolDescriptor, len(allTools))
-	builtInNames := make(map[string]bool)
-	for _, info := range allTools {
-		toolInfoByName[info.Name] = info
-		isBuiltin := BuiltinToolNames[info.Name] || info.Source == "builtin"
-		if isBuiltin {
-			builtInNames[info.Name] = true
-		}
-		lm := BuiltinLoadMode(info.Name)
-		if _, declared := mountableByName[info.Name]; declared && !SpecialToolNames[info.Name] {
-			lm = LoadModeDiscoverable
-		}
-		summary := BuiltinToolSummaries[info.Name]
-		toolMap[info.Name] = &ToolDescriptor{
-			Name:           info.Name,
-			Label:          info.Name,
-			Summary:        summary,
-			Description:    info.Description,
-			HasDescription: info.Description != "",
-			Parameters:     json.RawMessage(info.Parameters),
-			BuiltIn:        isBuiltin,
-			LoadMode:       lm,
-			MCP:            !isBuiltin && (isMCPTool(info.Name, info.Source) || isMCPTool("", info.SourceInfo.Source)),
-		}
-	}
-
-	// Evaluate enabled predicates for declared mountable tools.
-	mountableEnabled := make(map[string]bool, len(mountables))
-	for _, m := range mountables {
-		if _, registered := toolInfoByName[m.name]; !registered {
-			continue
-		}
-		isEnabled := true
-		if m.enabled != nil {
-			isEnabled = m.enabled(ctx)
-		}
-		mountableEnabled[m.name] = isEnabled
 	}
 
 	mountedNames := make(map[string]bool)
@@ -1106,7 +1131,7 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 				}
 			}
 		} else if !hasExplicitList {
-			applies := sp.applies == nil || sp.applies(ctx)
+			applies := specialApplies[sp.name]
 			if applies {
 				if !activeSet[sp.name] && !addToActiveSet[sp.name] {
 					addToActive = append(addToActive, sp.name)
@@ -1156,7 +1181,7 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 			if _, registered := toolInfoByName[aa.name]; !registered {
 				continue
 			}
-			enabled := aa.enabled == nil || aa.enabled(ctx)
+			enabled := autoEnabled[aa.name]
 			if enabled {
 				if fromSessionStart || !externallyDeactivated[aa.name] {
 					if !activeSet[aa.name] && !addToActiveSet[aa.name] && !removeFromActive[aa.name] {
@@ -1283,7 +1308,7 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 		// `report_issue` alone, for the rest of the session. A run that is
 		// already under way keeps its list as it is, in the host's order.
 		if fromSessionStart && len(keptActive) > 0 && needsActiveToolReorder(activeTools, keptActive) && sessionIsIdle(ctx) {
-			activeset.Replace(ctx, keptActive)
+			activeset.ReplaceLocked(ctx, keptActive)
 		} else {
 			ctx.SetActiveTools(keptActive)
 		}

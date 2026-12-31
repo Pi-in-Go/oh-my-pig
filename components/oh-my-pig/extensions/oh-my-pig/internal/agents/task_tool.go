@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/projecttrust"
@@ -51,6 +51,10 @@ type AgentJob struct {
 	// deliveryGroup is the wave key shared by the jobs one `task` call started
 	// with `wake: "all"`; set before the job is registered.
 	deliveryGroup string
+	// request is the user's /tan request this job carries out; empty for
+	// every other job. A /tan job reports through its own delivery and does
+	// not hold the owner's run or a wait.
+	request string
 }
 
 // Compile-time assertions: AgentJob implements jobs.Job, jobs.JobDetailer, and jobs.WidgetProvider.
@@ -79,6 +83,16 @@ func NewAgentJob(id, label string, cancel context.CancelFunc, initial AgentProgr
 
 // DeliveryGroup implements jobs.WaveMember.
 func (j *AgentJob) DeliveryGroup() string { return j.deliveryGroup }
+
+// Request implements jobs.RequestJob: non-empty for a user's /tan tangent.
+func (j *AgentJob) Request() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.request
+}
+
+// HoldsRun implements jobs.RunHolder: a /tan job never holds the owner's run.
+func (j *AgentJob) HoldsRun() bool { return j.Request() == "" }
 
 func (j *AgentJob) ID() string            { return j.id }
 func (j *AgentJob) Kind() jobs.Kind       { return jobs.KindAgent }
@@ -1532,6 +1546,10 @@ type spawnPlan struct {
 	blocking         bool
 	progress         AgentProgress
 	inheritedContext string
+	// launchPeers snapshots the batch's peers after all children are registered
+	// and before any starts, so each child's `# Peers` lists its siblings even
+	// if one finishes before another's prompt is built.
+	launchPeers []PeerRosterEntry
 }
 
 func shortenHomePath(p string) string {
@@ -1916,6 +1934,10 @@ func (rt *Runtime) ExecuteTask(ctx sdk.Context, rawParams map[string]any) (sdk.T
 		rt.Registry.Register(ref)
 	}
 	for i := range plans {
+		sp := &plans[i]
+		sp.launchPeers = rt.Registry.CollectPeerRosterForSession(sessKey, sp.agentID).Peers
+	}
+	for i := range plans {
 		if plans[i].blocking {
 			syncPlans = append(syncPlans, &plans[i])
 		} else {
@@ -2082,6 +2104,7 @@ func (rt *Runtime) ExecuteTask(ctx sdk.Context, rawParams map[string]any) (sdk.T
 				MaxDepth:                   cfg.MaxRecursionDepth,
 				IRCEnabled:                 !planMode && cfg.PeerMessaging != "off",
 				KeepAlive:                  true,
+				BatchPeers:                 sp.launchPeers,
 				CustomTools:                sp.spec.customTools,
 				Semaphore:                  rt.sem,
 				OnProgress: func(p AgentProgress) {
@@ -2403,6 +2426,7 @@ func (rt *Runtime) runSyncFanout(
 				MaxDepth:                   cfg.MaxRecursionDepth,
 				IRCEnabled:                 !planMode && cfg.PeerMessaging != "off",
 				KeepAlive:                  false,
+				BatchPeers:                 sp.launchPeers,
 				CustomTools:                sp.spec.customTools,
 				Semaphore:                  rt.sem,
 				OnProgress: func(p AgentProgress) {
@@ -2543,6 +2567,8 @@ type DetachedSpawnRequest struct {
 	ModelSelector    string
 	ShareParentLocal bool
 	SkipDelivery     bool
+	// Request is the user's /tan request when this spawn is a tangent; empty otherwise.
+	Request string
 }
 
 // SpawnDetached launches a detached background subagent under the default
@@ -2635,6 +2661,7 @@ func SpawnDetached(ctx sdk.Context, req DetachedSpawnRequest) (jobID, agentID st
 	}
 	job := NewAgentJob(jobID, displayLabel, jobCancel, initial)
 	job.skipDelivery = req.SkipDelivery
+	job.request = strings.TrimSpace(req.Request)
 	jobs.Add(sessKey, job)
 
 	softBudget := ResolveSoftRequestBudget(ag.Name, cfg.SoftRequestBudget, cfg.AgentSoftRequestBudget)

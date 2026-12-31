@@ -3,7 +3,7 @@ package snapcompact
 import (
 	"testing"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // upstream: packages/coding-agent/src/session/snapcompact-inline.ts planInlineSwaps (`decided`), fa42b655ce

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 func TestLiveSettingsOverlayRoundTripAllTabs(t *testing.T) {
@@ -39,7 +39,6 @@ func TestLiveSettingsOverlayRoundTripAllTabs(t *testing.T) {
 		"follow-up-mode":                "one-at-a-time",
 		"double-escape-action":          "tree",
 		"tree-filter-mode":              "default",
-		"mask-secret-input":             "true",
 		"quiet-startup":                 "header",
 		"collapse-changelog":            "false",
 		"default-project-trust":         "ask",
@@ -204,7 +203,7 @@ func TestLiveSettingsOverlayCoversAllPiGSelectorIDs(t *testing.T) {
 	// module resolves into. A staged or published SDK carries no PiG source.
 	pigRoot := os.Getenv("PIG_SOURCE_ROOT")
 	if pigRoot == "" {
-		out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/MichaelKinsy/PiG/extensions/sdk").Output()
+		out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/Pi-in-Go/PiG/extensions/sdk").Output()
 		if err != nil {
 			t.Fatalf("cannot resolve PiG SDK module dir: %v", err)
 		}
@@ -242,13 +241,17 @@ func TestLiveSettingsOverlayCoversAllPiGSelectorIDs(t *testing.T) {
 		}
 	}
 
+	// PiG selector rows with no SDK v0.9.6 SettingsManager getter/setter:
+	// mask-secret-input is PiG-host-only (D80) and cannot be read or written by extensions.
+	sdkOmitted := map[string]bool{"mask-secret-input": true}
+
 	var missing []string
 	for _, m := range matches {
 		id := m[1]
 		if id == "" {
 			id = m[2]
 		}
-		if !have[id] {
+		if !have[id] && !sdkOmitted[id] {
 			missing = append(missing, id)
 		}
 	}

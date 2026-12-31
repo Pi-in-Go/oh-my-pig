@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"strings"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // openURLFn is an injectable hook for tests. Defaults to launching the OS

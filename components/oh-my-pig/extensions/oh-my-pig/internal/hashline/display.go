@@ -1,6 +1,6 @@
 package hashline
 
-import sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+import sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 
 // AnchorsEnabled reports whether a session's file-like output (read, grep,
 // ast_grep, ast_edit) carries `[path#TAG]` headers and `LINE:TEXT` rows. Only

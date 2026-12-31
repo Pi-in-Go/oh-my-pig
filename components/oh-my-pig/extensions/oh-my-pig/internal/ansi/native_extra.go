@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/PiG/extensions/sdk/kit"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/PiG/extensions/sdk/kit"
 )
 
 // Native views for remaining omp tools: `web_search`, `lsp`, `github`, `debug`,

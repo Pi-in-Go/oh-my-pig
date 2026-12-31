@@ -24,7 +24,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // Setting reads an oh-my-pig setting by dotted key (wired in wiring.go -> settings.Any).

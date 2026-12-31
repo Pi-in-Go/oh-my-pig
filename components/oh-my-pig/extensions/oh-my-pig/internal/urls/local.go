@@ -16,7 +16,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // upstream: packages/coding-agent/src/internal-urls/local-root.ts, local-protocol.ts

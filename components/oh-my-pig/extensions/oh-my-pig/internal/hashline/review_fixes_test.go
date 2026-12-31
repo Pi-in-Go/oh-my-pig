@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // Tests covering every finding from OH-MY-PIG-REVIEW-OmpEdit-rewrite.md and integrator decisions:

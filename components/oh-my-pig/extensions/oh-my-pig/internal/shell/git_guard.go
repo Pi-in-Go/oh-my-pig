@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // upstream: crates/shell/src/git/guard.rs, crates/shell/src/git/mod.rs,

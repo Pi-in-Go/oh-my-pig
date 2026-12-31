@@ -8,9 +8,9 @@ package intent_test
 // Adds PiG's real host validator to TestZZOmpDifferential. The extension module does not require the PiG
 // host module, so this file only builds with a modfile that adds it (run-port.sh --host does that):
 //
-//	require github.com/MichaelKinsy/PiG v0.0.0
-//	replace github.com/MichaelKinsy/PiG => <PIG_SRC>
+//	require github.com/Pi-in-Go/PiG v0.0.0
+//	replace github.com/Pi-in-Go/PiG => <PIG_SRC>
 
-import "github.com/MichaelKinsy/PiG/ai"
+import "github.com/Pi-in-Go/PiG/ai"
 
 func init() { ompDiffHostValidate = ai.ValidateToolArgumentsJSON }

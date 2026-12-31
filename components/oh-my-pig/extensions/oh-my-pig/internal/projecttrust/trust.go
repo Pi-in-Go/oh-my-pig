@@ -1,10 +1,10 @@
 // Package projecttrust evaluates explicit project trust for oh-my-pig via PiG's
-// three-state ctx.ProjectTrustState() API (extensions/sdk/context.go:2620-2640).
+// ctx.IsProjectTrusted() API, with the `--untrusted-project` flag (read through
+// ctx.GetFlag) forcing an untrusted project.
 //
-// Project files load only when the host reports sdk.ProjectTrustStateTrusted
-// ("trusted"). "refused", "undecided", any unknown value, or any host/transport
-// error (including an older host that does not implement projectTrustState)
-// loads nothing from the project.
+// Project files load only when the host reports trusted. Untrusted, either
+// through the flag or the host's answer, or any host/transport error loads
+// nothing from the project.
 package projecttrust
 
 import (
@@ -15,13 +15,23 @@ import (
 	"strings"
 	"sync"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
+)
+
+// TrustState mirrors omp's three trust outcomes. The PiG host API answers a
+// boolean (ctx.IsProjectTrusted); an untrusted answer is recorded as refused.
+type TrustState string
+
+const (
+	TrustStateTrusted   TrustState = "trusted"
+	TrustStateRefused   TrustState = "refused"
+	TrustStateUndecided TrustState = "undecided"
 )
 
 type sessionEntry struct {
 	cwd     string
-	state   sdk.ProjectTrustState
+	state   TrustState
 	trusted bool
 	warned  bool
 	ignored map[string]int
@@ -62,17 +72,16 @@ func ResetForTests() {
 	mu.Unlock()
 }
 
-// IsTrusted reports whether ctx's project is explicitly trusted
-// (ctx.ProjectTrustState() == sdk.ProjectTrustStateTrusted).
+// IsTrusted reports whether ctx's project is explicitly trusted.
 // The decision is cached per session and refreshed when cwd changes.
 func IsTrusted(ctx sdk.Context) bool {
 	trusted, _ := Check(ctx)
 	return trusted
 }
 
-// State reports the host's three-state project trust decision for ctx,
-// returning ("", err) on host/transport error or an empty context.
-func State(ctx sdk.Context) (sdk.ProjectTrustState, error) {
+// State reports the project trust decision for ctx, returning ("", err) on
+// host/transport error or an empty context.
+func State(ctx sdk.Context) (TrustState, error) {
 	var zero sdk.Context
 	if ctx == zero {
 		return "", fmt.Errorf("empty sdk context")
@@ -95,7 +104,7 @@ func State(ctx sdk.Context) (sdk.ProjectTrustState, error) {
 	if err != nil {
 		return "", err
 	}
-	trusted := st == sdk.ProjectTrustStateTrusted
+	trusted := st == TrustStateTrusted
 
 	if sid != "" {
 		mu.Lock()
@@ -117,7 +126,7 @@ func State(ctx sdk.Context) (sdk.ProjectTrustState, error) {
 }
 
 // Check evaluates explicit project trust for ctx, returning any host error from
-// ctx.ProjectTrustState() so callers that must distinguish transient host errors
+// ctx.IsProjectTrusted() so callers that must distinguish transient host errors
 // from a false decision can do so. When cached for the same session+cwd,
 // returns the cached boolean and nil error.
 func Check(ctx sdk.Context) (bool, error) {
@@ -125,7 +134,7 @@ func Check(ctx sdk.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return st == sdk.ProjectTrustStateTrusted, nil
+	return st == TrustStateTrusted, nil
 }
 
 // Refresh forces a fresh trust evaluation for ctx (e.g. on session_start) and
@@ -141,7 +150,7 @@ func Refresh(ctx sdk.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	trusted := st == sdk.ProjectTrustStateTrusted
+	trusted := st == TrustStateTrusted
 	if sid != "" {
 		mu.Lock()
 		ent := sessions[sid]
@@ -440,14 +449,44 @@ func isRegularFile(p string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func safeHostProjectTrustState(ctx sdk.Context) (state sdk.ProjectTrustState, err error) {
+func safeHostProjectTrustState(ctx sdk.Context) (state TrustState, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			state = ""
 			err = fmt.Errorf("context inactive: %v", r)
 		}
 	}()
-	return ctx.ProjectTrustState()
+	// `--untrusted-project` (omp's flag) forces every project-supplied config,
+	// prompt and code to be ignored without touching the host's own decision.
+	if forced, flagErr := ctx.GetFlag("untrusted-project"); flagErr == nil && truthyFlag(forced) {
+		return TrustStateRefused, nil
+	}
+	trusted, err := ctx.IsProjectTrusted()
+	if err != nil {
+		return "", err
+	}
+	if trusted {
+		return TrustStateTrusted, nil
+	}
+	return TrustStateRefused, nil
+}
+
+// truthyFlag reports whether a CLI flag value is set to a true-ish value.
+func truthyFlag(v any) bool {
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "true", "1", "yes", "on":
+			return true
+		}
+	case float64:
+		return t != 0
+	case int:
+		return t != 0
+	}
+	return false
 }
 
 func safeSessionID(ctx sdk.Context) string {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
 )
 
@@ -42,6 +42,10 @@ var Setting func(ctx sdk.Context, key string) any
 
 // SetSetting updates an extension setting for ctx (wired by wiring.go to settings.Set).
 var SetSetting func(ctx sdk.Context, key string, value any, persist bool) error
+
+// OperatorSetting reads an extension setting from operator layers only (wired
+// by wiring.go to settings.OperatorAny), falling back to Setting when nil.
+var OperatorSetting func(ctx sdk.Context, key string) any
 
 type wireFamily int
 
@@ -113,13 +117,23 @@ func registerWithManager(e *sdk.Extension, m *manager) {
 		Handler: m.handleSlowCommand,
 	})
 	e.RegisterCommand("extended-context", sdk.CommandOptions{
-		Description: "Toggle extended context windows",
+		Description: "Toggle extended context windows for this session",
 		GetArgumentCompletions: staticCompletions([]sdk.AutocompleteItem{
 			{Value: "on", Label: "on", Description: "Enable larger context windows"},
 			{Value: "off", Label: "off", Description: "Use default or standard-pricing context windows"},
 			{Value: "status", Label: "status", Description: "Show extended context status"},
 		}),
 		Handler: m.handleExtendedContextCommand,
+	})
+	e.RegisterCommand("text-tools", sdk.CommandOptions{
+		Description: "Dangerously allow the current model to call tools by writing them as text (saved per model)",
+		GetArgumentCompletions: staticCompletions([]sdk.AutocompleteItem{
+			{Value: "on", Label: "on", Description: "Dangerous: run calls this model writes as text"},
+			{Value: "off", Label: "off", Description: "Refuse them without notices"},
+			{Value: "reset", Label: "reset", Description: "Forget what is saved for this model"},
+			{Value: "status", Label: "status", Description: "Show whether they run"},
+		}),
+		Handler: m.handleTextToolsCommand,
 	})
 	e.RegisterCommand("role", sdk.CommandOptions{
 		Description: "Inspect or switch to a configured model role (@smol, @slow, @plan, @commit, @task, …)",
@@ -1064,16 +1078,21 @@ func (m *manager) handleExtendedContextCommand(ctx sdk.Context, args string) err
 		return nil
 	}
 
+	// Session-scoped override: a persisted write would resize every running
+	// instance's window (upstream builtin-modes.ts /extended-context).
 	m.setSessionExtendedContext(sid, next)
-	if SetSetting != nil {
-		_ = SetSetting(ctx, "extendedContext", next, false)
-	}
 	if next {
-		notify(ctx, "Extended context enabled.", "info")
+		notify(ctx, "Extended context enabled for this session.", "info")
 	} else {
-		notify(ctx, "Extended context disabled.", "info")
+		notify(ctx, "Extended context disabled for this session.", "info")
 	}
 	return nil
+}
+
+// SessionExtendedContext returns the session-scoped /extended-context override
+// for ctx, if one is set.
+func SessionExtendedContext(ctx sdk.Context) (bool, bool) {
+	return defaultManager.getSessionExtendedContext(sessionIDOf(ctx))
 }
 
 func (m *manager) handleRoleCommand(ctx sdk.Context, args string) error {

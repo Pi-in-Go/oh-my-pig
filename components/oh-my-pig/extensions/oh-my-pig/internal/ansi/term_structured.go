@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
-	"github.com/MichaelKinsy/PiG/extensions/sdk/kit"
-	"github.com/MichaelKinsy/PiG/extensions/sdk/tui"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
+	"github.com/Pi-in-Go/PiG/extensions/sdk/kit"
+	"github.com/Pi-in-Go/PiG/extensions/sdk/tui"
 )
 
 func init() {
@@ -1093,10 +1093,6 @@ func (p palette) agentColored(st *chromeState, agentID, text string) string {
 	slot := 0
 	if st != nil {
 		slot = st.agentSlot(agentID)
-	}
-	subTok := fmt.Sprintf("subagent%d", (slot%6)+1)
-	if ansi, ok := extraColorFgAnsi(p.extra, subTok, p.mode); ok && ansi != "" {
-		return wrapForeground(ansi, text)
 	}
 	if p.titanium && len(titaniumSubagentPalette) > 0 {
 		c := titaniumSubagentPalette[slot%len(titaniumSubagentPalette)]

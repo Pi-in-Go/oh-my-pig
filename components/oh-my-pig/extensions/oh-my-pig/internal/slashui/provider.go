@@ -5,7 +5,7 @@ import (
 	"sync"
 	"unicode"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // State is wired by the integrator (`wiring.go`) to supply live session state

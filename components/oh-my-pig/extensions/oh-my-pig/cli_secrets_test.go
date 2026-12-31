@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/MichaelKinsy/PiG/extensions/sdk/clihook"
+	"github.com/Pi-in-Go/PiG/extensions/sdk/clihook"
 )
 
 // TestCLIHookDispatchesSecretsCommand checks `oh-my-pig secrets rename <old> <new>`

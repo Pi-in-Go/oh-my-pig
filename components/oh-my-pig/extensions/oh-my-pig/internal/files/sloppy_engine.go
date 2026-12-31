@@ -3,7 +3,7 @@ package files
 import (
 	"strings"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 )
@@ -289,6 +289,9 @@ func executeSloppy(ctx sdk.Context, store *hashline.Store, cwd, input string) (s
 	}
 	if strings.TrimSpace(input) == "" {
 		return fail(hashline.ParseError(sloppyMissingTarget))
+	}
+	if err := requireOnePlace(SloppyEditTargets(input), cwd, "`@@\u200b:open` row", "prefix that row with `\\`"); err != nil {
+		return editErrorResult("policy", err.Error()), nil
 	}
 	staged, stageErr := stageSloppy(input, fileSrc, store)
 	if stageErr != nil {

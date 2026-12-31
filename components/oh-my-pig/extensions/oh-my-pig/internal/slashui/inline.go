@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // upstream: packages/coding-agent/src/autocomplete/emoji-completion.ts
@@ -146,7 +146,6 @@ func modelMentionSuggestions(ctx sdk.Context, query, fullPrefix string) *sdk.Aut
 			Value:       "^" + qual + " ",
 			Label:       "^" + qual,
 			Description: desc,
-			Icon:        "⬢",
 		})
 		if len(items) >= 20 {
 			break

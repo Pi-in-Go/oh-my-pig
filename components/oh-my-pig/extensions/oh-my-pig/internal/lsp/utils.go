@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // upstream: packages/coding-agent/src/lsp/utils.ts, packages/tui/src/lang-from-path.ts,
@@ -945,6 +946,133 @@ func findSymbolMatchIndexes(lineText, symbol string, caseInsensitive bool) []int
 	return indexes
 }
 
+// findSymbolMatchIndex returns the byte index of the first word-boundary-respecting
+// match of needle in haystack at or after fromIndex, or -1.
+func findSymbolMatchIndex(haystack, needle string, requireWordBoundary bool, fromIndex int) int {
+	if needle == "" || fromIndex < 0 || fromIndex > len(haystack) {
+		return -1
+	}
+	idx := strings.Index(haystack[fromIndex:], needle)
+	if idx == -1 {
+		return -1
+	}
+	matchIndex := fromIndex + idx
+	for matchIndex != -1 && requireWordBoundary {
+		beforeBad := matchIndex > 0 && isIdentifierByte(haystack[matchIndex-1])
+		afterIdx := matchIndex + len(needle)
+		afterBad := afterIdx < len(haystack) && isIdentifierByte(haystack[afterIdx])
+		if !beforeBad && !afterBad {
+			break
+		}
+		rel := strings.Index(haystack[matchIndex+1:], needle)
+		if rel == -1 {
+			return -1
+		}
+		matchIndex += 1 + rel
+	}
+	return matchIndex
+}
+
+// findNearestSymbolLines returns up to three lines nearest to line (1-indexed)
+// holding symbol, lower line first on a tie. Case-insensitive search only runs
+// when the case-sensitive pass finds nothing.
+// upstream: packages/coding-agent/src/lsp/utils.ts:findNearestSymbolLines
+func findNearestSymbolLines(lines []string, line int, symbol string) []int {
+	var nearest []int
+	requireWordBoundary := bareIdentifierRe.MatchString(symbol)
+	for _, caseInsensitive := range []bool{false, true} {
+		needle := symbol
+		if caseInsensitive {
+			needle = strings.ToLower(needle)
+		}
+		before := min(len(lines), line-1)
+		after := line + 1
+		for len(nearest) < 3 && (before >= 1 || after <= len(lines)) {
+			takeBefore := after > len(lines) || (before >= 1 && line-before <= after-line)
+			var candidate int
+			if takeBefore {
+				candidate = before
+				before--
+			} else {
+				candidate = after
+				after++
+			}
+			text := lines[candidate-1]
+			hay := text
+			if caseInsensitive {
+				hay = strings.ToLower(hay)
+			}
+			if findSymbolMatchIndex(hay, needle, requireWordBoundary, 0) != -1 {
+				nearest = append(nearest, candidate)
+			}
+		}
+		if len(nearest) > 0 {
+			break
+		}
+	}
+	return nearest
+}
+
+// maxSuggestedNameLength: longer words are data (a hash, minified code), not names to suggest.
+const maxSuggestedNameLength = 100
+
+// identifierWords returns the identifier-like words (letters, digits, _, $, marks) in text.
+func identifierWords(text string) []string {
+	var words []string
+	var b strings.Builder
+	flush := func() {
+		if b.Len() > 0 {
+			words = append(words, b.String())
+			b.Reset()
+		}
+	}
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) || r == '_' || r == '$' {
+			b.WriteRune(r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return words
+}
+
+// describePartialName names the longer name a symbol is only part of, nearest
+// to line (1-indexed).
+// upstream: packages/coding-agent/src/lsp/utils.ts:describePartialName
+func describePartialName(lines []string, symbol string, line int) string {
+	if line < 1 {
+		line = 1
+	}
+	part := strings.ToLower(symbol)
+	nearestName, nearestLine := "", 0
+	for index, text := range lines {
+		if nearestLine != 0 && absInt(index+1-line) >= absInt(nearestLine-line) {
+			continue
+		}
+		if !strings.Contains(strings.ToLower(text), part) {
+			continue
+		}
+		for _, word := range identifierWords(text) {
+			if len([]rune(word)) <= maxSuggestedNameLength && strings.Contains(strings.ToLower(word), part) {
+				nearestName, nearestLine = word, index+1
+				break
+			}
+		}
+	}
+	if nearestName == "" {
+		return ""
+	}
+	return fmt.Sprintf("only part of %q on line %d", nearestName, nearestLine)
+}
+
+func absInt(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
 // resolveSymbolColumn resolves the 0-based column of symbolSpec on 1-indexed line in filePath.
 // upstream: packages/coding-agent/src/lsp/utils.ts:resolveSymbolColumn
 func resolveSymbolColumn(filePath string, line int, symbolSpec string) (int, error) {
@@ -973,7 +1101,25 @@ func resolveSymbolColumn(filePath string, line int, symbolSpec string) (int, err
 		matches = findSymbolMatchIndexes(targetLine, symbol, true)
 	}
 	if len(matches) == 0 {
-		return 0, fmt.Errorf(`Symbol "%s" not found on line %d`, symbol, lineNumber)
+		nearest := findNearestSymbolLines(lines, lineNumber, symbol)
+		hint := ""
+		if len(nearest) == 0 {
+			hint = describePartialName(lines, symbol, lineNumber)
+			if hint == "" {
+				hint = "occurs nowhere in the file"
+			}
+		} else {
+			word := "lines"
+			if len(nearest) == 1 {
+				word = "line"
+			}
+			parts := make([]string, len(nearest))
+			for i, n := range nearest {
+				parts[i] = strconv.Itoa(n)
+			}
+			hint = fmt.Sprintf("nearest: %s %s", word, strings.Join(parts, ", "))
+		}
+		return 0, fmt.Errorf(`Symbol "%s" not found on line %d; %s`, symbol, lineNumber, hint)
 	}
 	if occurrence > len(matches) {
 		return 0, fmt.Errorf(`Symbol "%s" occurrence %d is out of bounds on line %d (found %d)`,
@@ -1009,6 +1155,10 @@ func findSymbolInFile(filePath, symbolSpec string) (line int, character int, err
 			return 0, 0, fmt.Errorf(`Symbol "%s" occurrence %d is out of bounds in %s (found %d)`,
 				symbol, occurrence, filePath, seen)
 		}
+	}
+	hint := describePartialName(lines, symbol, 1)
+	if hint != "" {
+		return 0, 0, fmt.Errorf(`Symbol "%s" not found in %s; %s`, symbol, filePath, hint)
 	}
 	return 0, 0, fmt.Errorf(`Symbol "%s" not found in %s`, symbol, filePath)
 }

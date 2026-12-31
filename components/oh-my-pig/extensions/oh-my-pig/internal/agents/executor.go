@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/lifecycle"
@@ -150,8 +150,12 @@ type RunRequest struct {
 	MaxDepth                   int
 	IRCEnabled                 bool
 	KeepAlive                  bool
-	WorkPoolItems              []WorkPoolYieldItem
-	CustomTools                []sdk.ToolDefinition
+	// BatchPeers is the launch-time peer roster of a multi-task batch, so a
+	// sibling that finishes before this child's prompt is built is still
+	// listed in `# Peers` (all siblings are registered before any starts).
+	BatchPeers    []PeerRosterEntry
+	WorkPoolItems []WorkPoolYieldItem
+	CustomTools   []sdk.ToolDefinition
 	// Semaphore, if non-nil, is acquired for monitored wake turns as well.
 	Semaphore *Semaphore
 	// OnProgress reports progress updates to the owning task/job.
@@ -1095,6 +1099,7 @@ func RunSubagent(ctx context.Context, reg *Registry, req RunRequest) SingleResul
 	roster := PeerRoster{}
 	if reg != nil && effectiveIRC {
 		roster = reg.CollectPeerRosterForSession(req.ParentSessionID, req.ID)
+		roster = mergeLaunchPeers(roster, req.BatchPeers, req.ID)
 	}
 	subagentSysPrompt := RenderSubagentSystemPrompt(reqForPrompt, roster, structured)
 

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/agents"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/jobs"
@@ -390,10 +390,7 @@ func (c *controller) reconcileFromBranch(ctx sdk.Context, sid string) {
 	c.mu.Unlock()
 	if wasEnabled {
 		c.reg.SuspendScope(oldScope)
-		if active, err := activeset.Get(ctx); err == nil {
-			filtered := removeVibeTools(active)
-			activeset.Set(ctx, filtered)
-		}
+		_ = activeset.Update(ctx, func(active []string) []string { return removeVibeTools(active) })
 		if ctx.HasUI() {
 			ctx.ClearStatus(statusKeyVibe)
 		}

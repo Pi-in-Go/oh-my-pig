@@ -344,7 +344,7 @@ func formatForLLM(response SearchResponse, notes []string) string {
 		}
 		parts = append(parts, fmt.Sprintf("[%d] %s%s\n    %s", i+1, src.Title, agePart, src.URL))
 		if src.Snippet != "" {
-			parts = append(parts, "    "+truncateText(src.Snippet, 240))
+			parts = append(parts, "    "+truncateText(src.Snippet, snippetChars))
 		}
 	}
 

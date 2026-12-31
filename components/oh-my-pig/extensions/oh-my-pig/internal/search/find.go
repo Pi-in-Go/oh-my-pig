@@ -20,7 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/urls"
@@ -2251,6 +2251,7 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 	}
 
 	// Read selected files and slice into windows.
+	singleFile := !opts.root.isDir
 	progress(fmt.Sprintf("reading %d files", len(selected)))
 	var plans []findFilePlan
 	for _, node := range selected {
@@ -2258,6 +2259,11 @@ func runFindCascade(parentCtx context.Context, opts findCascadeOptions) (findCas
 		text, trunc, failKind, rErr := readFindText(opts.urlfs, e.path, findReadLimit)
 		if rErr != nil {
 			if failKind == "io" {
+				if singleFile {
+					// An explicitly named file that cannot be read is an
+					// error, not a miss (upstream jfind/cascade.ts #24853).
+					return findCascadeResult{lastPhase: getLastPhase()}, fmt.Errorf("find cannot judge the whole explicit file: %v", rErr)
+				}
 				recordFailure("read "+e.rel, rErr)
 			}
 			continue

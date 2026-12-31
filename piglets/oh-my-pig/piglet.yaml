@@ -10,7 +10,6 @@ name: oh-my-pig
 description: "An homage to omp (oh-my-pi) on PiG: omp's tools, prompt and commands as a Go extension, drawn natively in Tern with omp's look. Unofficial; parity with omp is a goal, not a promise."
 release:
   version: 0.1.0
-  changelog: ./CHANGELOG.md
 build:
   extensionRealization: fused
   targets: [linux/amd64, linux/arm64, darwin/arm64, darwin/amd64, windows/amd64]
@@ -239,37 +238,10 @@ discovery:
   extensions: [user, workspace]
   skills: [user, workspace]
 contextFiles: trusted-only
-projectTrust:
-  paths:
-    - .omp
-    - .mcp.json
-    - ssh.json
-    - .ssh.json
-    - lsp.json
-    - .lsp.json
-    - lsp.yaml
-    - .lsp.yaml
-    - lsp.yml
-    - .lsp.yml
-    - dap.json
-    - .dap.json
-    - dap.yaml
-    - .dap.yaml
-    - dap.yml
-    - .dap.yml
-    - WATCHDOG.yml
-    - WATCHDOG.yaml
-    - WATCHDOG.md
 # Match omp's inline flow (composer sits directly below the welcome banner, not pinned
 # to the bottom of an alt-screen void) and suppress verbose [Context]/[Skills]/[Extensions]
 # resource dumps while keeping the welcome header visible.
 settings:
   tuiMode: regular
   quietStartup: header
-  startupNoticeStyle: framed
-  autocompleteStyle: modern
-  autocompleteMaxVisible: 10
-  clearOnStart: true
-  startupChangelogMode: summary
-  showHardwareCursor: true
   theme: titanium

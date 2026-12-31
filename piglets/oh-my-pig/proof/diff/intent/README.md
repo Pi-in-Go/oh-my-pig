@@ -7,7 +7,7 @@ No corpus (`corpus.jsonl`, `cases.jsonl`), symlink shim (`nm/`), or measurement 
 ## Prerequisites
 
 - **`OMP_SRC`** (default: `$HOME/work/omp-v19.8.8`): read-only omp source tree at **tag `v19.8.8`** (commit `70577af35713198c959a130d1bc7b650e6d0d3ad`). `make-corpus.sh` and `mknm.py` fail loudly with the expected tag and commit if absent, wrong version, or wrong git HEAD.
-- **`PIG_SRC`** (default: `$HOME/work/pig-080-link13`): PiG checkout providing `extensions/sdk` (always) and the full `github.com/MichaelKinsy/PiG` host module (for `run-port.sh --host` and `measure.sh`).
+- **`PIG_SRC`** (default: `$HOME/work/pig-080-link13`): PiG checkout providing `extensions/sdk` (always) and the full `github.com/Pi-in-Go/PiG` host module (for `run-port.sh --host` and `measure.sh`).
 - **`bun`** on `PATH` (tested with **`bun 1.4.2`**) plus third-party npm packages that omp's `coding-agent` sources import at module load time (resolved via `OMP_DIFF_NODE_MODULES`, default `$HOME/.bun/install/global/node_modules`). Specifically, omp's `coding-agent` imports `@babel/parser`, `@opentelemetry/{api,api-logs,context-async-hooks,exporter-logs-otlp-proto,exporter-metrics-otlp-proto,exporter-trace-otlp-proto,resources,sdk-logs,sdk-metrics,sdk-trace-base,sdk-trace-node}`, `axe-core`, and `puppeteer-core` (an existing global install of `@oh-my-pi/pi-coding-agent` via `bun install -g @oh-my-pi/pi-coding-agent` provides all of them; the `@oh-my-pi/*` workspace packages themselves always resolve to `$OMP_SRC` through `$DIFF_OUT/nm/`, never from global `node_modules`).
 - **`python3`** (stdlib only) and **`go`** (tested with Go 1.27).
 - **`DIFF_OUT`** (default: `/tmp/omp-intent-diff`): scratch directory for `nm/`, `real_wire.json`, `cases.jsonl`, `corpus.jsonl`, and `results/`.

@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // --- Pass-2 Finding 4 (unit): waitFor / waitForSelector returns true/false ---

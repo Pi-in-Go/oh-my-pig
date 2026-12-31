@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
@@ -99,22 +99,16 @@ func RegisterWithConfig(e *sdk.Extension, cfg Config) {
 		if ctx.HasUI() || cfg.AdvertiseHeadlessAsk {
 			return nil, nil
 		}
-		active, err := activeset.Get(ctx)
-		if err != nil {
-			return nil, nil
-		}
-		filtered := make([]string, 0, len(active))
-		changed := false
-		for _, name := range active {
-			if name == "ask" {
-				changed = true
-				continue
+		_ = activeset.Update(ctx, func(active []string) []string {
+			filtered := make([]string, 0, len(active))
+			for _, name := range active {
+				if name == "ask" {
+					continue
+				}
+				filtered = append(filtered, name)
 			}
-			filtered = append(filtered, name)
-		}
-		if changed {
-			activeset.Set(ctx, filtered)
-		}
+			return filtered
+		})
 		return nil, nil
 	})
 }

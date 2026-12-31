@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 const skillNamespace = "skill:"
@@ -249,7 +249,6 @@ func rankSlashCommandsWithUsage(entries []candidateEntry, lowerPrefix string, us
 				Value:       value,
 				Label:       label,
 				Description: desc,
-				Icon:        e.icon,
 			},
 		})
 	}

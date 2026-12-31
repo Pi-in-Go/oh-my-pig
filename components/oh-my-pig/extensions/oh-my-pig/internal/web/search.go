@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/schemaorder"
 )
@@ -910,6 +910,11 @@ func handleWebSearch(ctx sdk.Context, params map[string]any) (any, error) {
 	})
 	if goCtx.Err() != nil {
 		return nil, goCtx.Err()
+	}
+	if WriteSpill != nil {
+		text = linkFullExcerpts(text, details, func(data []byte) (string, error) {
+			return WriteSpill(ctx, data)
+		})
 	}
 	return sdk.ToolResult{
 		Content: text,

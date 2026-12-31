@@ -32,7 +32,7 @@ are not run yet.
 
 Until then there is no published index entry, release Binary or remote install command
 ([RELEASE-BLOCKERS.md](RELEASE-BLOCKERS.md)). From a local checkout and PiG 0.4.1 (`pig --version` prints `0.4.1+1.0.3`;
-`go install github.com/MichaelKinsy/PiG/cmd/pig@v0.4.1` installs it).
+`go install github.com/Pi-in-Go/PiG/cmd/pig@v0.4.1` installs it).
 
 ```sh
 cd <your checkout of this repository>
@@ -68,16 +68,16 @@ its pin. "Original" means written for Pigpen. Upstream credit and license for ev
 
 | Package | What it is | Origin | Upstream, pinned commit, license, author |
 |---|---|---|---|
-| `extension-port` | Test-first Skill for porting Pi TypeScript extensions to Go | moved | PiG porter, [MichaelKinsy/PiG](https://github.com/MichaelKinsy/PiG) `d86eb93f217e`, MIT, Michael Kinsy |
+| `extension-port` | Test-first Skill for porting Pi TypeScript extensions to Go | moved | PiG porter, [MichaelKinsy/PiG](https://github.com/Pi-in-Go/PiG) `d86eb93f217e`, MIT, Michael Kinsy |
 | `extension-equivalence` | `pigeq`: differential harness (Pi vs PiG traces), SDK gap scan, mutation check | original | none |
 | `dirty-repo-guard` | Go port of Pi's dirty-repo-guard example | port | [earendil-works/pi](https://github.com/earendil-works/pi) `f07218c4d4bb`, MIT, Mario Zechner |
 | `herdr` | Reports PiG idle, working and blocked to the herdr terminal workspace manager, and the resume command herdr 0.9.2+ restores a pane with | original | none |
 | `ollama-native` | Ollama as a model provider through its native `/api/chat`: models read from the server, streaming with tool calls, no network at start-up | original | none (started by Peder Munksgaard, pull request 3) |
 | `acp` | Agent Client Protocol: the `pig-acp` companion and `/acp`; lets an editor such as Zed drive PiG | port | [svkozak/pi-acp](https://github.com/svkozak/pi-acp) `b0581c9c1d67`, MIT, Sergii Kozak; [Agent Client Protocol typescript-sdk](https://github.com/agentclientprotocol/typescript-sdk) `73bc30649b65`, Apache-2.0, Zed Industries |
-| `pig-play` | Shared pig sprite, pixel rasterizer, arcade scenery, terminal plumbing (library) | moved | [MichaelKinsy/PiG](https://github.com/MichaelKinsy/PiG) `d86eb93f217e`, MIT, Michael Kinsy |
+| `pig-play` | Shared pig sprite, pixel rasterizer, arcade scenery, terminal plumbing (library) | moved | [MichaelKinsy/PiG](https://github.com/Pi-in-Go/PiG) `d86eb93f217e`, MIT, Michael Kinsy |
 | `pig-runner` | PiG Runner, `/runner` and `/pig-runner` | moved | same as `pig-play` |
 | `angry-pigs` | Angry Pigs, `/angry-pigs` | moved | same as `pig-play` |
-| `pig-snake` | Pig Snake, `/pig-snake` and `/snake`: a herd forms behind the head | original game, adapted PiG code and art | [MichaelKinsy/PiG](https://github.com/MichaelKinsy/PiG) `d86eb93f217e`, MIT, Michael Kinsy |
+| `pig-snake` | Pig Snake, `/pig-snake` and `/snake`: a herd forms behind the head | original game, adapted PiG code and art | [MichaelKinsy/PiG](https://github.com/Pi-in-Go/PiG) `d86eb93f217e`, MIT, Michael Kinsy |
 | `session-ingest` | `read_session`: token-safe queries over Pi and PiG session transcripts | original | none |
 | `context-info` | `/context`, `/tools`, `/cost`, `/prompts`, opt-in footer | original | none |
 | `dev-skills` | Development Skills adapted from public sources | adapted | [mattpocock/skills](https://github.com/mattpocock/skills) `d81f3a183412`, MIT, Matt Pocock; [mitsuhiko/agent-stuff](https://github.com/mitsuhiko/agent-stuff) `0865c849befd`, Apache-2.0, Armin Ronacher (the pins are the reference copies kept in the Package; the earlier revision the adaptations were made from was not recorded, see its `CREDITS.md`) |

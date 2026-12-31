@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 // Setting reads an omp extension setting for ctx's session.

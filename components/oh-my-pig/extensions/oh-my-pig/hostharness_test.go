@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 type fakeRegisteredTool struct {
@@ -545,20 +545,17 @@ func (h *fakeHost) answerCall(f fakeWireFrame) {
 	case "configHome":
 		result = map[string]any{"path": h.configHome}
 	case "isProjectTrusted":
-		result = map[string]any{"trusted": h.projectTrusted}
-	case "projectTrustState":
 		if h.oldHost {
-			errMsg = "unknown host method: projectTrustState"
+			errMsg = "unknown host method: isProjectTrusted"
 		} else {
-			st := h.projectTrustState
-			if st == "" {
-				if h.projectTrusted {
-					st = "trusted"
-				} else {
-					st = "refused"
-				}
+			trusted := h.projectTrusted
+			switch h.projectTrustState {
+			case "trusted":
+				trusted = true
+			case "refused", "undecided":
+				trusted = false
 			}
-			result = map[string]any{"state": st}
+			result = map[string]any{"trusted": trusted}
 		}
 	case "getSettings":
 		result = map[string]any{"settings": map[string]any{}}

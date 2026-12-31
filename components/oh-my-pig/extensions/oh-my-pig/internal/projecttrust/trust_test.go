@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/projecttrust"
 )
 
@@ -165,15 +165,15 @@ func (h *trustFakeHost) answer(f trustWireFrame) {
 	var errMsg string
 
 	switch f.Call.Method {
-	case "projectTrustState":
+	case "getFlag":
+		res = map[string]any{"value": nil}
+	case "isProjectTrusted":
 		h.trustCalls.Add(1)
 		if h.oldHost {
-			errMsg = "unknown host method: projectTrustState"
+			errMsg = "unknown host method: isProjectTrusted"
 		} else {
-			res = map[string]any{"state": h.trustState}
+			res = map[string]any{"trusted": h.trustState == "trusted"}
 		}
-	case "isProjectTrusted":
-		res = map[string]any{"trusted": h.trustState == "trusted"}
 	case "sessionRead":
 		m, _ := args["method"].(string)
 		switch m {
@@ -303,7 +303,7 @@ func TestProjectTrustStateRuleAndCaching(t *testing.T) {
 				t.Fatalf("IsTrusted = %v, want %v", got, tc.wantTrusted)
 			}
 			if h.trustCalls.Load() != tc.wantCalls {
-				t.Fatalf("projectTrustState calls = %d, want %d", h.trustCalls.Load(), tc.wantCalls)
+				t.Fatalf("isProjectTrusted calls = %d, want %d", h.trustCalls.Load(), tc.wantCalls)
 			}
 		})
 	}

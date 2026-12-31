@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  PIG_COMMIT: 'e7186534c817a2fde1c085338335a1b5064af8c0' # PiG feat/piglet-lock
+  PIG_COMMIT: '0bb694b81fec37c898384b1b33948f79711cb67d' # PiG main (pre-1.0.0)
 
 jobs:
   verify:
@@ -28,7 +28,7 @@ jobs:
       - name: Check out PiG
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          repository: MichaelKinsy/PiG
+          repository: Pi-in-Go/PiG
           ref: ${{ env.PIG_COMMIT }}
           path: .pig-src
           persist-credentials: false
@@ -58,7 +58,7 @@ jobs:
             $PWD/components/oh-my-pig/extensions/oh-my-pig
             $PWD/piglets/oh-my-pig/frontend
           )
-          replace github.com/MichaelKinsy/PiG/extensions/sdk => $PWD/.pig-src/extensions/sdk
+          replace github.com/Pi-in-Go/PiG/extensions/sdk => $PWD/.pig-src/extensions/sdk
           EOF
           export GOWORK="$WORK_DIR/go.work"
           go -C components/oh-my-pig/extensions/oh-my-pig vet ./...

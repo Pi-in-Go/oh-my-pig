@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 )
 
 func TestMentionPickerTabsAndScopes(t *testing.T) {
@@ -32,8 +32,8 @@ func TestMentionPickerTabsAndScopes(t *testing.T) {
 	if len(sugg.Items) < 1 {
 		t.Fatalf("expected file item, got %+v", sugg.Items)
 	}
-	if sugg.Items[0].Label != "notes.txt" || sugg.Items[0].Icon != "·" {
-		t.Fatalf("file item = %+v, want notes.txt with · icon", sugg.Items[0])
+	if sugg.Items[0].Label != "notes.txt" {
+		t.Fatalf("file item = %+v, want notes.txt", sugg.Items[0])
 	}
 
 	// Empty scope (e.g. `@s:` with no secrets) shows "No matching mentions".

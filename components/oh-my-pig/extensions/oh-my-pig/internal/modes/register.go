@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/activeset"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/intent"
@@ -583,20 +583,19 @@ func (m *manager) onSessionStart(ctx sdk.Context, _ map[string]any) (any, error)
 	m.mu.Unlock()
 
 	// Only `goal` is managed directly here (`propose` is owned by internal/toolcmd).
-	if active, err := activeset.Get(ctx); err == nil && len(active) > 0 {
+	_ = activeset.Update(ctx, func(active []string) []string {
+		if len(active) == 0 {
+			return active
+		}
 		next := append([]string(nil), active...)
-		changed := false
 		if !goalOn && containsString(next, goalToolName) {
-			next = removeString(next, goalToolName)
-			changed = true
-		} else if goalOn && !containsString(next, goalToolName) {
-			next = append(next, goalToolName)
-			changed = true
+			return removeString(next, goalToolName)
 		}
-		if changed {
-			activeset.Set(ctx, next)
+		if goalOn && !containsString(next, goalToolName) {
+			return append(next, goalToolName)
 		}
-	}
+		return next
+	})
 
 	// omp v19.3.0: apply `--preset <name>` on startup if passed.
 	m.maybeApplyStartupPreset(ctx)

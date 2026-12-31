@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	sdk "github.com/MichaelKinsy/PiG/extensions/sdk"
+	sdk "github.com/Pi-in-Go/PiG/extensions/sdk"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/dirs"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/gate"
 	"github.com/Pi-in-Go/oh-my-pig/components/oh-my-pig/extensions/oh-my-pig/internal/hashline"
@@ -497,6 +497,11 @@ func executeEditApplyPatch(ctx sdk.Context, store *hashline.Store, cwd, input st
 func tryExecuteSloppyOrMagic(ctx sdk.Context, store *hashline.Store, cwd, input string) (sdk.ToolResult, bool, error) {
 	if !strings.Contains(input, "<<<<<<<") || !strings.Contains(input, "=======") || !strings.Contains(input, ">>>>>>>") {
 		return sdk.ToolResult{}, false, nil
+	}
+	if targets, has := magicBlockTargets(input); has {
+		if err := requireOnePlace(targets, cwd, "path line", "put it in a code fence"); err != nil {
+			return editErrorResult("policy", err.Error()), true, nil
+		}
 	}
 	lines := strings.Split(strings.ReplaceAll(input, "\r\n", "\n"), "\n")
 	var currentFile string

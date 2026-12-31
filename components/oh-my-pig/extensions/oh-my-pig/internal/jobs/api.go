@@ -69,6 +69,25 @@ func JobHoldsRun(j Job) bool {
 	return true
 }
 
+// RequestJob is an optional interface a Job may implement to report the user's
+// /tan request it carries out. Wait ignores these jobs: they report through
+// their own delivery, not a wait result, and do not hold the owner's run.
+// upstream: packages/coding-agent/src/async/job-manager.ts:204-210
+type RequestJob interface {
+	Request() string
+}
+
+// JobRequest returns the /tan request carried by j, or "" for other jobs.
+func JobRequest(j Job) string {
+	if j == nil {
+		return ""
+	}
+	if r, ok := j.(RequestJob); ok {
+		return r.Request()
+	}
+	return ""
+}
+
 // HoldingJobs returns running jobs in sessionID that hold the run open.
 func HoldingJobs(sessionID string) []Job {
 	all := List(sessionID)
