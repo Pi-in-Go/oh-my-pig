@@ -390,10 +390,7 @@ func (c *controller) reconcileFromBranch(ctx sdk.Context, sid string) {
 	c.mu.Unlock()
 	if wasEnabled {
 		c.reg.SuspendScope(oldScope)
-		if active, err := activeset.Get(ctx); err == nil {
-			filtered := removeVibeTools(active)
-			activeset.Set(ctx, filtered)
-		}
+		_ = activeset.Update(ctx, func(active []string) []string { return removeVibeTools(active) })
 		if ctx.HasUI() {
 			ctx.ClearStatus(statusKeyVibe)
 		}

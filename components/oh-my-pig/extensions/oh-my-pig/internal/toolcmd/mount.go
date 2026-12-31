@@ -808,6 +808,12 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 	// so the first request of a run goes out after the session-start sync.
 	sess.syncMu.Lock()
 	defer sess.syncMu.Unlock()
+	// Hold the active-list gate across the whole read-modify-write: another
+	// area doing activeset.Update (or Get/Set) cannot read before this sync's
+	// write and write back a stale list after it, dropping tools this sync
+	// activated (e.g. mountables such as ast_edit/debug/lsp).
+	releaseActive := activeset.Lock()
+	defer releaseActive()
 
 	allTools, err := ctx.GetAllTools()
 	if err != nil {
@@ -1283,7 +1289,7 @@ func (r *cmdRuntime) syncSession(ctx sdk.Context, applyActiveTools, fromSessionS
 		// `report_issue` alone, for the rest of the session. A run that is
 		// already under way keeps its list as it is, in the host's order.
 		if fromSessionStart && len(keptActive) > 0 && needsActiveToolReorder(activeTools, keptActive) && sessionIsIdle(ctx) {
-			activeset.Replace(ctx, keptActive)
+			activeset.ReplaceLocked(ctx, keptActive)
 		} else {
 			ctx.SetActiveTools(keptActive)
 		}

@@ -237,14 +237,12 @@ func registerHeadlessOutputSchemaHooks(e *sdk.Extension, rt *Runtime, d *headles
 		}))
 		ctx.RegisterTool(intent.ToolForContext(ctx, yieldDef))
 
-		if active, err := activeset.Get(ctx); err == nil {
-			if !slices.Contains(active, "yield") {
-				next := append(slices.Clone(active), "yield")
-				activeset.Set(ctx, next)
+		_ = activeset.Update(ctx, func(active []string) []string {
+			if slices.Contains(active, "yield") {
+				return active
 			}
-		} else {
-			activeset.Set(ctx, []string{"yield"})
-		}
+			return append(slices.Clone(active), "yield")
+		})
 		return nil, nil
 	})
 

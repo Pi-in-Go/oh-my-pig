@@ -164,48 +164,35 @@ func (m *manager) endSession(sessionID string) {
 }
 
 func (m *manager) syncActiveTools(ctx sdk.Context, enable bool) {
-	active, err := activeset.Get(ctx)
-	if err != nil {
-		return
-	}
 	expSet := make(map[string]bool, len(ExperimentToolNames))
 	for _, name := range ExperimentToolNames {
 		expSet[name] = true
 	}
-	var next []string
-	if enable {
-		seen := make(map[string]bool, len(active)+len(ExperimentToolNames))
-		for _, name := range active {
-			if !seen[name] {
-				seen[name] = true
-				next = append(next, name)
+	_ = activeset.Update(ctx, func(active []string) []string {
+		var next []string
+		if enable {
+			seen := make(map[string]bool, len(active)+len(ExperimentToolNames))
+			for _, name := range active {
+				if !seen[name] {
+					seen[name] = true
+					next = append(next, name)
+				}
+			}
+			for _, name := range ExperimentToolNames {
+				if !seen[name] {
+					seen[name] = true
+					next = append(next, name)
+				}
+			}
+		} else {
+			for _, name := range active {
+				if !expSet[name] {
+					next = append(next, name)
+				}
 			}
 		}
-		for _, name := range ExperimentToolNames {
-			if !seen[name] {
-				seen[name] = true
-				next = append(next, name)
-			}
-		}
-	} else {
-		for _, name := range active {
-			if !expSet[name] {
-				next = append(next, name)
-			}
-		}
-	}
-	changed := len(next) != len(active)
-	if !changed {
-		for i := range next {
-			if next[i] != active[i] {
-				changed = true
-				break
-			}
-		}
-	}
-	if changed {
-		activeset.Set(ctx, next)
-	}
+		return next
+	})
 }
 
 func (m *manager) setMode(ctx sdk.Context, enabled bool, goal *string, mode string) {

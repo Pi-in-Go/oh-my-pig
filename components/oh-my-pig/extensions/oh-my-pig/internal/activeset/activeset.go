@@ -17,6 +17,7 @@
 package activeset
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -71,6 +72,49 @@ func Replace(ctx sdk.Context, names []string) {
 	}
 	gate.Lock()
 	defer gate.Unlock()
+	ReplaceLocked(ctx, names)
+}
+
+// ReplaceLocked is Replace for a caller that already holds Lock. It performs
+// no locking, so a multi-step read-modify-write (toolcmd's sync) can hold the
+// gate across its whole read and write.
+func ReplaceLocked(ctx sdk.Context, names []string) {
+	if len(names) == 0 {
+		return
+	}
 	ctx.SetActiveTools([]string{})
 	ctx.SetActiveTools(names)
+}
+
+// Lock acquires the active-list gate for a read-modify-write that spans other
+// work between its read and write (internal/toolcmd's session sync). While it
+// is held, Get, Set, Update and the non-Locked Replace wait. The holder talks
+// to the host directly and must not call those helpers until it releases.
+func Lock() (release func()) {
+	gate.Lock()
+	var once sync.Once
+	return func() { once.Do(gate.Unlock) }
+}
+
+// Update reads the active tool names, applies mutate, and writes the result
+// as one atomic read-modify-write under the gate: a concurrent sync cannot
+// interleave, so a caller that appends or removes a tool never writes back a
+// list that drops what a sync just activated. mutate receives a copy and must
+// return the complete new list.
+func Update(ctx sdk.Context, mutate func([]string) []string) error {
+	gate.Lock()
+	defer gate.Unlock()
+	list, err := ctx.GetActiveTools()
+	if err != nil {
+		return err
+	}
+	next := mutate(append([]string(nil), list...))
+	if slices.Equal(next, list) {
+		return nil
+	}
+	if next == nil {
+		next = []string{}
+	}
+	ctx.SetActiveTools(next)
+	return nil
 }

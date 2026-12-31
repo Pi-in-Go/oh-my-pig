@@ -846,27 +846,30 @@ func (m *manager) sendGoalBudgetLimitSteer(ctx sdk.Context, sid string, g Goal) 
 }
 
 func (m *manager) ensureGoalToolActive(ctx sdk.Context, sid string) {
-	active, err := activeset.Get(ctx)
-	if err != nil {
+	added := false
+	if err := activeset.Update(ctx, func(active []string) []string {
+		if containsString(active, goalToolName) {
+			return active
+		}
+		added = true
+		return append(active, goalToolName)
+	}); err != nil {
 		return
 	}
-	if containsString(active, goalToolName) {
-		return
+	if added {
+		m.mu.Lock()
+		m.stateLocked(sid).goalToolAddedByMode = true
+		m.mu.Unlock()
 	}
-	m.mu.Lock()
-	m.stateLocked(sid).goalToolAddedByMode = true
-	m.mu.Unlock()
-	activeset.Set(ctx, append(active, goalToolName))
 }
 
 func (m *manager) removeGoalTool(ctx sdk.Context) {
-	active, err := activeset.Get(ctx)
-	if err != nil {
-		return
-	}
-	if containsString(active, goalToolName) {
-		activeset.Set(ctx, removeString(active, goalToolName))
-	}
+	_ = activeset.Update(ctx, func(active []string) []string {
+		if !containsString(active, goalToolName) {
+			return active
+		}
+		return removeString(active, goalToolName)
+	})
 }
 
 func (m *manager) finalizeCompletedGoal(ctx sdk.Context, sid string) {

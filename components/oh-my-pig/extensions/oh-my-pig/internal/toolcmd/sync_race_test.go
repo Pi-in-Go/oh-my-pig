@@ -91,14 +91,12 @@ func startRaceHost(t *testing.T, setup raceSetup) *fakeHost {
 	})
 	// What another area does to the list: read it, change it, write it back.
 	ext.OnEvent("probe_add_goal", func(ctx sdk.Context, _ map[string]any) (any, error) {
-		list, err := activeset.Get(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if !slices.Contains(list, "goal") {
-			activeset.Set(ctx, append(list, "goal"))
-		}
-		return nil, nil
+		return nil, activeset.Update(ctx, func(list []string) []string {
+			if slices.Contains(list, "goal") {
+				return list
+			}
+			return append(list, "goal")
+		})
 	})
 	sessionID := setup.sessionID
 	if sessionID == "" {
