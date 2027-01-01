@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Pi-in-Go/oh-my-pig/main/assets/card.webp" alt="oh-my-pig — PiG Piglet" width="100%">
+</p>
+
 # oh-my-pig
 
 An homage to [omp](https://omp.sh) (oh-my-pi, by Can Bölük and Stencil Labs) on PiG: omp's tools, prompt and

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Pi-in-Go/oh-my-pig/main/assets/card.webp" alt="oh-my-pig — PiG Piglet" width="100%">
+</p>
+
 <h1 align="center">oh-my-pig</h1>
 
 <p align="center">
