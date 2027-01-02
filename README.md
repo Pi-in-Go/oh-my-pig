@@ -92,4 +92,4 @@ Unofficial homage; not affiliated with or endorsed by omp's authors, and they ha
 
 ## Trademark
 
-PiG is an independent project inspired by Pi. Pi is a trademark of Earendil Inc. PiG is not affiliated with, endorsed by, or sponsored by Earendil Inc.
+Pig is an independent project inspired by Pi. Pi is a trademark of Earendil Inc. Pig is not affiliated with, endorsed by, or sponsored by Earendil Inc.
