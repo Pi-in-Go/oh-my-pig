@@ -89,3 +89,7 @@ This code was developed in [pigpen](https://github.com/Pi-in-Go/pigpen) on the `
 ## Upstream and license
 
 Unofficial homage; not affiliated with or endorsed by omp's authors, and they have not reviewed it. Licensed under [MIT](LICENSE). omp is MIT-licensed, copyright Can Bölük and Stencil Labs, Inc., and is a fork of pi by Mario Zechner. Upstream notices and pinned commits are in `components/oh-my-pig/CREDITS.md`, `components/oh-my-pig/provenance.json`, and `components/oh-my-pig/licenses/`.
+
+## Trademark
+
+PiG is an independent project inspired by Pi. Pi is a trademark of Earendil Inc. PiG is not affiliated with, endorsed by, or sponsored by Earendil Inc.
